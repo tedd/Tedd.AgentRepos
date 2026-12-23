@@ -17,16 +17,16 @@ public sealed partial class Attributor : IAttributor
     {
         if (snapshot.State != RepoState.Ok) return new Dictionary<string, ItemAttribution>();
         var r = _records;
-        if (r is null || r.Store != evidence || r.Version != evidence.Version) _records = r = new(evidence);
+        if (r is null || r.Store != evidence || r.Version != evidence.RecordsVersion) _records = r = new(evidence);
         return new Run(snapshot, openCommits, r).Execute();
     }
 
-    /// <summary>The records that every repository needs. They are read again only after the index has changed.</summary>
+    /// <summary>The records that every repository needs. They are read again only after one of them has changed: the index changes with every message of an agent.</summary>
     sealed class Records(IEvidenceStore store)
     {
         public readonly IEvidenceStore Store = store;
         // Read first: a change during the next lines gives a new version, so these records are not used again.
-        public readonly long Version = store.Version;
+        public readonly long Version = store.RecordsVersion;
         public readonly List<GitActionRow> Actions = [.. store.GetRefActions().OrderBy(a => a.StartedAt ?? DateTimeOffset.MinValue)];
         public readonly IReadOnlyList<AgentWorktreeRow> Registry = store.GetAgentWorktrees();
         public readonly IReadOnlyList<BranchLinkRow> Links = store.GetBranchLinks();

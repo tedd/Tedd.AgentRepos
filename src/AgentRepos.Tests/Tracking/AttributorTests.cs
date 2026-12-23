@@ -496,6 +496,40 @@ public sealed class AttributorTests : IDisposable
         Assert.Single(a.Attribute(s, [], _s));
     }
 
+    /// <summary>An index where an agent writes messages all the time. Only the members that these tests need.</summary>
+    sealed class BusyStore : IEvidenceStore
+    {
+        public int Reads;
+        public long Records;
+        public long Version => ++_version;
+        public long RecordsVersion => Records;
+        long _version;
+        public IReadOnlyList<GitActionRow> GetRefActions() { Reads++; return []; }
+        public IReadOnlyList<AgentWorktreeRow> GetAgentWorktrees() { Reads++; return []; }
+        public IReadOnlyList<BranchLinkRow> GetBranchLinks() { Reads++; return []; }
+        public IReadOnlyList<GitActionRow> GetCommitActions(DateTimeOffset from, DateTimeOffset to) => [];
+        public IReadOnlyList<PathUseRow> GetEdits(string folderKey, IReadOnlyList<string> exceptUnder) => [];
+        public IReadOnlyList<PathUseRow> GetSessions(string folderKey, IReadOnlyList<string> exceptUnder) => [];
+        public IReadOnlyDictionary<string, (string Agent, long ConversationId, DateTimeOffset? At)> GetLastEditors(IReadOnlyCollection<string> fileKeys) => new Dictionary<string, (string, long, DateTimeOffset?)>();
+        public IReadOnlyList<CommitClaimRow> GetCommitClaims(IReadOnlyCollection<string> oids) => [];
+        public IReadOnlyList<PullRequestRow> GetPullRequests() => [];
+        public string? GetConversationTitle(long conversationId) => null;
+        public long? FindConversation(string agent, string sourceIdPrefix) => null;
+    }
+
+    [Fact]
+    public void Records_are_read_again_only_when_one_of_them_changed()
+    {
+        var a = new Attributor();
+        var store = new BusyStore();
+        var s = new RepoSnapshot { RepoId = "r", Path = Main, State = RepoState.Ok, Branches = [B("feat/x", T)], Worktrees = [M()] };
+        for (int i = 0; i < 5; i++) a.Attribute(s, [], store);
+        Assert.Equal(3, store.Reads);
+        store.Records++;
+        a.Attribute(s, [], store);
+        Assert.Equal(6, store.Reads);
+    }
+
     [Fact]
     public void Rebased_commit_is_found_by_the_author_time()
     {

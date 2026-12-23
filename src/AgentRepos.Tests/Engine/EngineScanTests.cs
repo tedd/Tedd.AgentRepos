@@ -446,6 +446,35 @@ public sealed class EngineScanTests : IDisposable
         Assert.Single((await e.GetDetailsAsync("r1", "worktree:away", TestContext.Current.CancellationToken))!.Commits);
     }
 
+    /// <summary>The monitor saves its position also while a repository is not monitored. Then nobody reports the changes of this time later.</summary>
+    [Theory] [InlineData(true)] [InlineData(false)]
+    public async Task Work_from_a_time_without_monitoring_is_found_also_when_the_app_closes_before_the_scan_ends(bool scanWasRunning)
+    {
+        _h.Add("r1", _h.Tree("a"));
+        await _h.RunOnceAsync();
+        void Monitored(TrackerEngine e, bool on) => e.Settings.Update(s => s with { Repos = [.. s.Repos.Select(r => r with { Monitored = on })] });
+        DateTimeOffset SavedFull() { using var i = new IndexStore(_h.Dir["data/index.db"]); return JsonDocument.Parse(i.LoadSnapshots()["r1"]).RootElement.GetProperty("LastFull").GetDateTimeOffset(); }
+        Assert.NotEqual(default, SavedFull());
+        var e = await _h.StartAsync();
+        await WatchingAsync(e);
+        TaskCompletionSource first = new(), second = new(); int reads = 0;
+        _h.Git.BeforeRead = _ => Interlocked.Increment(ref reads) == 1 && scanWasRunning ? first.Task : second.Task;
+        if (scanWasRunning) { e.Refresh("r1"); await Until(() => reads == 1, "full scan"); }
+        Monitored(e, false);
+        await Until(() => SavedFull() == default, "saved without a full scan");
+        Monitored(e, true);
+        if (scanWasRunning) { first.SetResult(); await Until(() => reads == 2, "end of the old scan"); } // it read the folder before the work came
+        _h.ChangeTree("r1", "a", w => w with { Work = Dirty() });
+        await e.DisposeAsync();
+        Assert.Equal(default, SavedFull());
+        _h.Git.BeforeRead = null;
+        await using var again = await _h.StartAsync();
+        await Until(() => again.GetRepo("r1")!.Snapshot.Worktrees.Single(w => w.Id == "a").Dirty, "uncommitted work");
+        await IdleAsync(again);
+        again.SaveNow();
+        Assert.NotEqual(default, SavedFull());
+    }
+
     [Fact]
     public async Task Details_say_when_the_state_can_be_old()
     {

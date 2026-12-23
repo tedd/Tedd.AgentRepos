@@ -69,6 +69,8 @@ public sealed partial class TrackerEngine : IAsyncDisposable
         public volatile IReadOnlyList<CommitInfo>? Open;
         public Dictionary<string, RefMemory>? Memory;
         public DateTimeOffset LastFull;
+        /// <summary>Grows when the monitoring goes off or on. Nobody reports the changes in between, so a scan that started before does not count as a full one.</summary>
+        public int Watch;
         /// <summary>What could not be read: worktree ids, or one of the constants above.</summary>
         public readonly RetryPlan Retry = new(times.Retry);
         /// <summary>Missing worktrees whose folder is back, and when they were read again for that reason.</summary>
@@ -299,7 +301,12 @@ public sealed partial class TrackerEngine : IAsyncDisposable
                 before.Remove(r.Id, out var was);
                 if (was == r) continue;
                 bool branches = was is null || !was.LocalBranches.SequenceEqual(r.LocalBranches);
-                lock (e.PublishGate) { e.Config = r; e.View = e.View with { Config = r }; }
+                lock (e.PublishGate)
+                {
+                    e.Config = r; e.View = e.View with { Config = r };
+                    // Until the next full scan ends, also a new start must read everything.
+                    if (was is not null && was.Monitored != r.Monitored) { e.LastFull = default; e.Watch++; e.Dirty = _saveSoon = true; }
+                }
                 if (r.Monitored && (was is null || !was.Monitored)) Enqueue(e, RefreshScope.Everything);
                 else if (r.Monitored && branches) Enqueue(e, new(RefreshParts.Refs));
             }
@@ -396,15 +403,11 @@ public sealed partial class TrackerEngine : IAsyncDisposable
 
     async Task ScanAsync(RepoEntry e, RefreshScope scope)
     {
-        var last = e.View.Snapshot;
+        var last = e.View.Snapshot; int watch = e.Watch;
         if (last.State != RepoState.Ok) scope = RefreshScope.Everything;
         var snap = await _git.ReadAsync(e.Config, HasData(last) ? last : null, scope, Index, _stop.Token);
-        if (snap.State == RepoState.Ok)
-        {
-            if (e.Open is null || (scope.Parts & (RefreshParts.Refs | RefreshParts.Worktrees)) != 0) e.Open = await _git.ReadOpenCommitsAsync(snap, _stop.Token);
-            if (scope.Parts == RefreshParts.All && scope.WorktreeIds is null) e.LastFull = DateTimeOffset.UtcNow;
-        }
-        Publish(e, snap);
+        if (snap.State == RepoState.Ok && (e.Open is null || (scope.Parts & (RefreshParts.Refs | RefreshParts.Worktrees)) != 0)) e.Open = await _git.ReadOpenCommitsAsync(snap, _stop.Token);
+        Publish(e, snap, full: scope is { Parts: RefreshParts.All, WorktreeIds: null } ? watch : null);
         PlanNext(e, snap, scope);
         if (snap.State == RepoState.Ok && snap.Branches.Any(b => b.Merge == MergeState.Checking)) StartResolve(e);
     }
@@ -457,8 +460,9 @@ public sealed partial class TrackerEngine : IAsyncDisposable
     }
 
     /// <param name="expected">The snapshot that <paramref name="snap"/> was made from, when it is not a new scan.</param>
+    /// <param name="full">Only after a scan of everything: the value of <see cref="RepoEntry.Watch"/> at its start.</param>
     /// <returns>False when the repository has a newer snapshot than <paramref name="expected"/>. Then nothing is published.</returns>
-    bool Publish(RepoEntry e, RepoSnapshot snap, RepoSnapshot? expected = null)
+    bool Publish(RepoEntry e, RepoSnapshot snap, RepoSnapshot? expected = null, int? full = null)
     {
         int events = 0;
         bool foldersChanged, ignoredChanged;
@@ -481,6 +485,7 @@ public sealed partial class TrackerEngine : IAsyncDisposable
                 e.Baseline = SnapshotDiffer.NextBaseline(e.Baseline, snap);
                 // Only a scan that worked can show what changed while the app was closed.
                 e.FromCache = false;
+                if (full == e.Watch) e.LastFull = now;
             }
             foldersChanged = HasData(before) != HasData(snap) || before.CommonDir != snap.CommonDir || !Folders(before).SequenceEqual(Folders(snap));
             ignoredChanged = !Ignored(before).SequenceEqual(Ignored(snap));

@@ -45,7 +45,7 @@ public sealed partial class IndexStore
     void Import(string agent, ImportBatch b)
     {
         if (b.IsEmpty) return;
-        // Before the lock, because it takes longer than the writing of a small batch. Shortened after it: half a password does not look like one.
+        // Not in the lock, which must be short. The texts are shortened afterwards, because half a password does not look like one.
         var titles = b.Conversations.ConvertAll(v => v.Title is null ? null : Trim(SecretText.Hide(v.Title), 300));
         var texts = b.Messages.ConvertAll(m => m.Role == MessageRole.Tool ? Trim(SecretText.Hide(m.Text), 200) : SecretText.Hide(m.Text));
         var commands = b.GitActions.ConvertAll(g => Trim(SecretText.Hide(g.Command), 200));

@@ -81,7 +81,7 @@ else
         }
     </text>;
 
-    static RenderFragment Dropped(int n, string how = "removed by a reset") => @<Badge Kind="critical" Icon="commit" Tip="@(Format.DroppedTitle(n, how) + "\n" + Format.Dropped(n) + " Open the details for the command that brings " + (n < 2 ? "it" : "them") + " back.")">@Format.DroppedTitle(n, how)</Badge>;
+    static RenderFragment Dropped(int n, string how = "removed by a reset") => @<Badge Kind="critical" Icon="commit" Tip="@(Format.DroppedTitle(n, how) + "\n" + Format.Dropped(n) + " Open the details for the command that brings " + (n < 2 ? "it" : "them") + " back.")">@(ItemText.Count(Math.Max(1, n), "commit") + " " + how.Split(' ')[0])</Badge>;
     /// <summary>Narrow windows show only the number.</summary>
     static RenderFragment Num(int n, string unit) => @<text>@Format.Number(n)<span class="unit"> @(n == 1 ? unit : unit + "s")</span></text>;
 

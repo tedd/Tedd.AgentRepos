@@ -79,17 +79,18 @@ public sealed class CursorRealDataTests(ITestOutputHelper output)
         Counts(path);
 
         long version = store.Version;
-        for (int i = 0; i < 3; i++) { time.Restart(); await source.SyncAsync(index, SyncRequest.Everything, null, ct); output.WriteLine($"Full sync without changes: {time.Elapsed.TotalMilliseconds:0} ms, commits {store.Version - version} {index.Last}"); }
+        for (int i = 0; i < 10; i++) { time.Restart(); await source.SyncAsync(index, SyncRequest.Everything, null, ct); output.WriteLine($"Full sync without changes: {time.Elapsed.TotalMilliseconds:0} ms, commits {store.Version - version} {index.Last}"); }
+        Assert.True(version == store.Version || ForeignDb.IsProcessRunning("Cursor"), "A repeated sync wrote something.");
         time.Restart();
         await source.SyncAsync(index, new(false, [Path.GetDirectoryName(Database)!], []), null, ct);
         output.WriteLine($"Sync after a report about the database folder: {time.Elapsed.TotalMilliseconds:0} ms, commits {store.Version - version} {index.Last}");
 
         // As if Cursor had written: every row of the list of chats is compared, and nothing differs.
-        var b = new ImportBatch(); b.State["database"] = "forgotten"; index.Commit(b);
+        var b = new ImportBatch(); b.State["database"] = "forgotten"; index.Commit(b); source = new CursorSource(AgentPaths.Current);
         time.Restart();
         await source.SyncAsync(index, SyncRequest.Everything, null, ct);
         output.WriteLine($"Full sync that compares all chats: {time.Elapsed.TotalMilliseconds:0} ms");
-        b = new ImportBatch(); b.State["database"] = "forgotten"; index.Commit(b);
+        b = new ImportBatch(); b.State["database"] = "forgotten"; index.Commit(b); source = new CursorSource(AgentPaths.Current);
         time.Restart();
         await source.SyncAsync(index, new(false, [Path.GetDirectoryName(Database)!], []), null, ct);
         output.WriteLine($"Sync of new chats only: {time.Elapsed.TotalMilliseconds:0} ms");

@@ -33,6 +33,11 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
     readonly Dictionary<string, (TranscriptFile File, string? Title, string? Folder)> _active = new(StringComparer.OrdinalIgnoreCase);
     IReadOnlyList<LiveSession> _live = [];
     long _liveRead = long.MinValue;
+    /// <summary>
+    /// How far the last pass came. Cursor writes to its database all the time, mostly nothing about chats. The index gets the new
+    /// mark only together with other news, because each commit there refreshes the app.
+    /// </summary>
+    string? _stamp; long? _recency;
 
     /// <summary>For tests, which must not depend on the programs that run.</summary>
     internal Func<bool> IsCursorRunning { get; init; } = static () => ForeignDb.IsProcessRunning("Cursor");
@@ -77,6 +82,7 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
         Lazy<Dictionary<string, string>> _slugs = new(() => []);
         int _done, _next;
         long _failedRecency = long.MaxValue, _reported;
+        volatile bool _wrote;
 
         public void Run(SyncRequest request)
         {
@@ -98,8 +104,8 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
             IReadOnlyList<ChatHeader> headers = [];
             // The database is opened only when it has news. Opening it while Cursor runs changes the time of a side file, which is reported as a change again.
             var stamp = DatabaseStamp(_database, _running);
-            bool readDatabase = stamp is not null && Touched(source._storage) && !(finished && index.GetState(DatabaseState) == stamp) && HasDatabase;
-            long recency = long.TryParse(index.GetState(RecencyState), CultureInfo.InvariantCulture, out var saved) ? saved : 0;
+            bool readDatabase = stamp is not null && Touched(source._storage) && !(finished && (source._stamp ?? index.GetState(DatabaseState)) == stamp) && HasDatabase;
+            long recency = finished && source._recency is { } known ? known : long.TryParse(index.GetState(RecencyState), CultureInfo.InvariantCulture, out var saved) ? saved : 0;
             if (readDatabase)
             {
                 Report("Reading the list of chats", 0, 0, true);
@@ -129,9 +135,11 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
             if (full && !finished) end.State[ReaderState] = ReaderVersion;
             // A chat that failed stays above the mark, so the next pass takes it again.
             recency = Math.Min(recency, _failedRecency);
-            if (readDatabase && index.GetState(RecencyState) != Text(recency)) end.State[RecencyState] = Text(recency);
-            if (readDatabase && _failedRecency == long.MaxValue && index.GetState(DatabaseState) != stamp) end.State[DatabaseState] = stamp!;
+            bool save = readDatabase && (_wrote || !end.IsEmpty), complete = _failedRecency == long.MaxValue;
+            if (save && index.GetState(RecencyState) != Text(recency)) end.State[RecencyState] = Text(recency);
+            if (save && complete && index.GetState(DatabaseState) != stamp) end.State[DatabaseState] = stamp!;
             if (!end.IsEmpty) index.Commit(end);
+            if (readDatabase) { source._recency = recency; if (complete) source._stamp = stamp; }
             Report("Up to date", work.Count, work.Count, true);
         }
 
@@ -246,7 +254,7 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
             {
                 // The commit holds the lock of the index. A slow thread there would block all others.
                 Thread.CurrentThread.Priority = ThreadPriority.Normal;
-                if (!batch.IsEmpty) index.Commit(batch);
+                if (!batch.IsEmpty) { index.Commit(batch); _wrote = true; }
                 Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
                 batch = new ImportBatch(); characters = 0;
             }
@@ -273,15 +281,18 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
                 var part = new ImportBatch();
                 var header = w.Header ?? (db?.Header(w.Id));
                 bool done = header is not null && importer.Import(db!, header, ChatCursor(w.Id), w.File is not null && Cursor(w.File.Path) is not null, part);
-                if (!done && w.File is not null)
+                bool meta = MetaChanged(w.Cli);
+                // Row and file can both be known already, for example for a chat of the last hour, which is always compared.
+                bool known = part.IsEmpty && !meta && w.File is not null && w.File.IsCurrent(Cursor(w.File.Path));
+                if (!done && !known && w.File is not null)
                 {
                     try { transcripts.Import(w.File, Cursor(w.File.Path), w.Cli, header, s => _slugs.Value.GetValueOrDefault(CursorFiles.Slug(s)), part); }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // gone or locked: the next pass takes it
                     if (part.Conversations.LastOrDefault() is { } v && source.Now() - w.File.Written < LiveWindow) source.Remember(w.File, v.Title, v.Folder);
                 }
-                else if (w.Cli is { } c && header is null)
+                else if (w.File is null && w.Cli is { } c && header is null)
                     part.Conversations.Add(new() { SourceId = c.Id, Title = c.Title, Folder = c.Folder, StartedAt = c.Created, LastActiveAt = c.Updated ?? c.Created });
-                if (w.Cli?.MetaCursor is { } meta) part.Cursors.Add(meta);
+                if (meta) part.Cursors.Add(w.Cli!.MetaCursor!);
                 Append(batch, part);
                 foreach (var m in part.Messages) characters += m.Text.Length;
                 Report("Reading conversations", Interlocked.Increment(ref _done), work.Count, false);

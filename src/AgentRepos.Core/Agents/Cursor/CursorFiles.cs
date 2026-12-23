@@ -92,10 +92,17 @@ internal sealed class CursorFiles(string projects, string chats)
             var members = group.OrderBy(m => m.Id, StringComparer.Ordinal).ToList();
             var hash = Path.GetFileName(group.Key);
             var folder = members.Select(m => m.Folder).FirstOrDefault(f => f is not null && Md5(f).Equals(hash, StringComparison.OrdinalIgnoreCase)) ?? members.Select(m => m.Folder).FirstOrDefault(f => f is not null);
-            foreach (var m in members) all[m.Id] = m.Folder is null ? m with { Folder = folder } : m;
+            foreach (var m in members)
+            {
+                // A chat that was continued in another folder is in both. The reads end in any order, so the choice must not depend on it.
+                if (all.TryGetValue(m.Id, out var other) && Rank(other).CompareTo(Rank(m)) >= 0) continue;
+                all[m.Id] = m.Folder is null ? m with { Folder = folder } : m;
+            }
         }
         return all;
     }
+
+    static (DateTimeOffset, string) Rank(CliChat c) => (c.Updated ?? c.Created ?? default, c.MetaCursor?.Path.ToUpperInvariant() ?? "");
 
     internal static string Md5(string s) => Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(s)));
 

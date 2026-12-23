@@ -15,8 +15,8 @@ internal sealed class ChatState
     public ulong Leftovers;
     /// <summary>The chat has text, and its title and note are written.</summary>
     public bool Described;
-    /// <summary>Messages that were not complete when they were read.</summary>
-    public List<string> Open = [];
+    /// <summary>Messages that were not complete when they were read, with a hash of their content then.</summary>
+    public Dictionary<string, ulong> Open = [];
     public Dictionary<string, int> Roots = [];
 
     static string Prefix(ulong header) => $"{Version}|{header:x16}|";
@@ -33,7 +33,7 @@ internal sealed class ChatState
             if (HasMessages) w.WriteBoolean("m", true);
             if (Leftovers != 0) w.WriteNumber("l", Leftovers);
             if (Described) w.WriteBoolean("d", true);
-            if (Open.Count > 0) { w.WriteStartArray("o"); foreach (var o in Open) w.WriteStringValue(o); w.WriteEndArray(); }
+            if (Open.Count > 0) { w.WriteStartObject("o"); foreach (var (k, v) in Open) w.WriteNumber(k, v); w.WriteEndObject(); }
             if (Roots.Count > 0) { w.WriteStartObject("r"); foreach (var (k, v) in Roots) w.WriteNumber(k, v); w.WriteEndObject(); }
             w.WriteEndObject();
         }
@@ -54,7 +54,7 @@ internal sealed class ChatState
                     case "m": r.HasMessages = p.Value.GetBoolean(); break;
                     case "l": r.Leftovers = p.Value.GetUInt64(); break;
                     case "d": r.Described = p.Value.GetBoolean(); break;
-                    case "o": foreach (var x in p.Value.EnumerateArray()) r.Open.Add(x.GetString()!); break;
+                    case "o": foreach (var x in p.Value.EnumerateObject()) r.Open[x.Name] = x.Value.GetUInt64(); break;
                     case "r": foreach (var x in p.Value.EnumerateObject()) r.Roots[x.Name] = x.Value.GetInt32(); break;
                 }
             return r;
@@ -92,7 +92,8 @@ internal sealed class ChatImporter(RepoFolders repos, string dbPath, Func<DateTi
         var saved = ChatState.Parse(cursor?.State);
         bool goOn = saved is { HasMessages: true } && cursor!.Offset <= order.Count && saved.Leftovers == restHash && cursor.HeadHash == HashOf(order, (int)cursor.Offset);
         int from = goOn ? (int)cursor!.Offset : 0;
-        if (goOn && from == order.Count && saved!.Open.Count == 0 && ChatState.HasHeader(cursor, h.Hash)) return true;
+        bool sameHeader = ChatState.HasHeader(cursor, h.Hash);
+        if (goOn && from == order.Count && sameHeader && saved!.Open.All(o => HashOfValue(o.Key) == o.Value)) return true;
         var state = new ChatState { Leftovers = restHash, Described = goOn && saved!.Described };
 
         var fallback = h.Repos.Select(r => PathNorm.Native(r.Path)).Where(p => p.Length > 0).ToList();
@@ -109,12 +110,10 @@ internal sealed class ChatImporter(RepoFolders repos, string dbPath, Func<DateTi
         HashSet<ulong>? seen = rest.Count > 0 && !goOn ? [] : null;
         Func<string, string?> resolve = Resolver(detail.Files);
         var recent = now().AddDays(-1);
+        ulong hash = 0;
 
         if (goOn && saved!.Open.Count > 0)
-        {
-            var open = saved.Open.ToHashSet();
-            for (int i = 0; i < from; i++) if (open.Contains(order[i].Id)) Listed(i);
-        }
+            for (int i = 0; i < from; i++) if (saved.Open.ContainsKey(order[i].Id)) Listed(i);
         for (int i = from; i < order.Count; i++) Listed(i);
         if (!goOn) foreach (var id in rest) Unlisted(id);
         if (!goOn)
@@ -122,6 +121,8 @@ internal sealed class ChatImporter(RepoFolders repos, string dbPath, Func<DateTi
                 if (PathNorm.Key(f).Length > 0 && !tally.Has(PathUse.Edit, f)) w.Edit(f, null);
 
         bool has = state.HasMessages = goOn || found > 0;
+        // Without messages the chat has no cursor that protects the counted paths, so they are not written. Often this is a new, empty chat.
+        if (!has && sameHeader) return false;
         if (!goOn && has && (cursor is not null || transcriptRead)) b.ResetConversations.Add(h.Id);
         Describe();
         return has;
@@ -130,21 +131,27 @@ internal sealed class ChatImporter(RepoFolders repos, string dbPath, Func<DateTi
         {
             var o = order[i];
             times[i] = o.At;
-            if (o.Capability == CursorBubble.Thinking || o.Simulated || !Load(o.Id)) return;
+            if (o.Capability == CursorBubble.Thinking || o.Simulated) return;
+            if (!Load(o.Id))
+            {
+                // Not written yet, or written in part.
+                if ((o.At ?? h.LastActive) > recent) state.Open[o.Id] = hash;
+                return;
+            }
             var x = _bubble;
             var at = times[i] = x.At ?? o.At;
             found++;
             if (x.IsTool)
             {
                 bool open = x.IsOpen && at > recent;
-                if (open) state.Open.Add(o.Id);
+                if (open) state.Open[o.Id] = hash;
                 Tool(o.Id, (i + 1) * Step, at, x.Ended ?? (x.Kind == ToolKind.Shell ? EndOf(i, at) : null), open);
             }
             else
             {
                 Text(o.Id, (i + 1) * Step, at);
                 // The answer can still grow while it is the last message.
-                if (i == order.Count - 1 && x.Type == CursorBubble.Assistant && at > recent) state.Open.Add(o.Id);
+                if (i == order.Count - 1 && x.Type == CursorBubble.Assistant && at > recent) state.Open[o.Id] = hash;
             }
         }
 
@@ -162,8 +169,16 @@ internal sealed class ChatImporter(RepoFolders repos, string dbPath, Func<DateTi
         bool Load(string id)
         {
             bool ok = false;
-            db.Value("bubbleId:" + h.Id + ":" + id, v => ok = _bubble.Read(v));
+            hash = 0;
+            db.Value("bubbleId:" + h.Id + ":" + id, v => { ok = _bubble.Read(v); if (_bubble.At is null || _bubble.At > recent) hash = CursorJson.Hash(v); });
             return ok;
+        }
+
+        ulong HashOfValue(string id)
+        {
+            ulong x = 0;
+            db.Value("bubbleId:" + h.Id + ":" + id, v => x = CursorJson.Hash(v));
+            return x;
         }
 
         void Tool(string id, long seq, DateTimeOffset? at, DateTimeOffset? ended, bool open)
@@ -201,20 +216,20 @@ internal sealed class ChatImporter(RepoFolders repos, string dbPath, Func<DateTi
             bool first = !state.Described && w.Texts > 0;
             state.Described |= first;
             foreach (var (k, v) in tally.TopRoots) state.Roots[k] = v;
-            if (h.Folder is not null) b.Paths.Add(new(h.Id, h.Folder, PathUse.WorkingFolder, h.Started, h.LastActive, goOn ? 0 : 1));
+            if (has && h.Folder is not null) b.Paths.Add(new(h.Id, h.Folder, PathUse.WorkingFolder, h.Started, h.LastActive, goOn ? 0 : 1));
             var workspace = h.WorkspaceFile is null ? [] : repos.WorkspaceFolders(h.WorkspaceFile);
             b.Conversations.Add(new()
             {
                 SourceId = h.Id, Kind = h.Subagent ? ConversationKind.Subagent : ConversationKind.Main, ParentSourceId = h.Subagent ? h.ParentId : null,
                 Title = h.Title ?? (first ? ChatWriter.TitleFrom(w.FirstUserText) : null), Model = model ?? Known(detail.Model) ?? (goOn ? null : detail.Model),
                 Folder = h.Folder ?? tally.BestRoot ?? (workspace.Count == 1 ? workspace[0] : null), Branch = h.DisplayBranch,
-                StartedAt = h.Started, LastActiveAt = PathTally.Max(h.LastActive, w.Last), Archived = h.Archived, SourcePath = dbPath,
+                StartedAt = h.Started, LastActiveAt = PathTally.Max(h.LastActive, w.Last), Archived = h.Archived, SourcePath = has ? dbPath : null,
                 Tokens = tokens ? TokenCoverage.Partial : first ? TokenCoverage.NotRecorded : null,
                 // A chat with a note is visible in the app. Drafts without text must stay hidden, so they get none.
                 Note = first ? NoteFor(h, tokens, extra) : null
             });
             b.BranchLinks.AddRange(h.Links());
-            tally.Flush(b, h.Id);
+            if (has) tally.Flush(b, h.Id);
             int read = has ? order.Count : 0;
             b.Cursors.Add(new(CursorPath(dbPath, h.Id), h.Recency, read, "", read, HashOf(order, read), 0, state.Write(h.Hash)));
         }

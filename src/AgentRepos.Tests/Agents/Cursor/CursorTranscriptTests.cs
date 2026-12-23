@@ -84,6 +84,23 @@ public sealed class CursorTranscriptTests : IDisposable
     }
 
     [Fact]
+    public async Task Chat_in_two_folders_takes_the_newest_every_time()
+    {
+        var later = Meta.Replace("src\\\\app", "src\\\\other").Replace("1781528400000", "1781528500000");
+        for (int i = 0; i < 12; i++)
+        {
+            _f.CommandLineChat("D:\\src\\app", "cli-twice-" + i, i % 2 == 0 ? Meta : later.Replace("other", "app"));
+            _f.CommandLineChat("D:\\src\\other", "cli-twice-" + i, i % 2 == 0 ? later : Meta.Replace("src\\\\app", "src\\\\other"));
+            _f.Transcript("d-src", "cli-twice-" + i, Ask("hello"));
+        }
+        await _f.Sync();
+        Assert.All(_f.Chats, c => Assert.Equal(int.Parse(c.SourceId[10..]) % 2 == 0 ? "D:\\src\\other" : "D:\\src\\app", c.Folder));
+        long version = _f.Index.Version;
+        for (int i = 0; i < 20; i++) await _f.Sync();
+        Assert.Equal((12, version), (_f.Chats.Count, _f.Index.Version));
+    }
+
+    [Fact]
     public async Task Changed_meta_updates_the_chat_without_reading_the_text_again()
     {
         _f.CommandLineChat("D:\\src\\app", "cli-title", Meta);

@@ -159,6 +159,68 @@ public sealed class CursorSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task Other_writes_of_a_running_Cursor_change_nothing_in_the_index()
+    {
+        _f.Now = T.AddMinutes(10);
+        _f.Write(w =>
+        {
+            w.Header("chat-empty", new { name = "New chat", workspaceIdentifier = Window("D:/src/app"), trackedGitRepos = new[] { new { repoPath = "D:/src/app" } } }, T, T.AddMinutes(9));
+            w.Detail("chat-empty", new { originalFileStates = new Dictionary<string, object> { ["file:///d%3A/src/app/a.cs"] = new { } } });
+            w.Header("chat-recent", new { name = "x", workspaceIdentifier = Window("D:/src/app") }, T, T.AddMinutes(8));
+            w.Part("chat-recent", 0, "u1", "t1", "a1");
+            w.Bubble("chat-recent", "u1", User("question", T));
+            w.Bubble("chat-recent", "t1", Edit("D:/src/app/a.cs", T, "loading"));
+            w.Bubble("chat-recent", "a1", Says("answer", T.AddMinutes(8)));
+            w.Header("chat-file", new { name = "x", workspaceIdentifier = Window("D:/src/app") }, T, T.AddMinutes(7));
+        });
+        _f.Transcript("d-src-app", "chat-file", CursorFixture.Ask("only here") + CursorFixture.Line("assistant", CursorFixture.Use("Write", new { path = "D:/src/app/b.cs" })));
+        await _f.Sync();
+        long version = _f.Index.Version;
+        for (int i = 0; i < 3; i++)
+        {
+            _f.Write(w => w.Item("some.setting", i));
+            await _f.SyncChanged(_f.Storage);
+            await _f.Sync();
+        }
+        Assert.Equal(version, _f.Index.Version);
+        // One count per chat. The empty chat has none, and the edit that still runs is not counted.
+        Assert.Equal([("chat-file", 1), ("chat-recent", 1)], _f.Index.GetSessions("d:/src/app", []).Select(s => (_f.Index.GetConversation(s.ConversationId)!.SourceId, s.Count)).Order());
+        Assert.Equal(1, Assert.Single(_f.Index.GetEdits("d:/src/app", [])).Count);
+
+        // A new title of the empty chat is news, but its folder is still not counted.
+        for (int i = 0; i < 2; i++)
+        {
+            _f.Write(w => w.Header("chat-empty", new { name = "Title " + i, workspaceIdentifier = Window("D:/src/app") }, T, T.AddMinutes(9)));
+            await _f.SyncChanged(_f.Storage);
+        }
+        Assert.Equal(2, _f.Index.GetSessions("d:/src/app", []).Count);
+        _f.Write(w => { w.Part("chat-empty", 0, "u1"); w.Bubble("chat-empty", "u1", User("first words", T)); });
+        await _f.SyncChanged(_f.Storage);
+        Assert.Equal(1, _f.Index.GetSessions("d:/src/app", []).Single(s => _f.Index.GetConversation(s.ConversationId)!.SourceId == "chat-empty").Count);
+    }
+
+    [Fact]
+    public async Task Listed_message_that_is_written_later_is_not_lost()
+    {
+        const string id = "chat-late";
+        _f.Now = T.AddMinutes(10);
+        _f.Write(w =>
+        {
+            w.Header(id, new { name = "x" }, T, T.AddMinutes(9));
+            w.Part(id, 0, "u1", "late", "a1");
+            w.Bubble(id, "u1", User("question", T));
+            w.Bubble(id, "a1", Says("answer", T.AddMinutes(2)));
+        });
+        await _f.Sync();
+        Assert.Equal(["question", "answer"], _f.Texts(id));
+        _f.Write(w => w.Bubble(id, "late", Edit("D:/src/app/a.cs", T.AddMinutes(1))));
+        await _f.SyncChanged(_f.Storage);
+        await _f.SyncChanged(_f.Storage);
+        Assert.Equal(["question", "Edit: D:/src/app/a.cs", "answer"], _f.Texts(id));
+        Assert.Equal(1, Assert.Single(_f.Index.GetEdits("d:/src/app", [])).Count);
+    }
+
+    [Fact]
     public async Task Order_comes_from_the_numbered_parts_first_and_not_from_keys_or_times()
     {
         const string id = "chat-order";

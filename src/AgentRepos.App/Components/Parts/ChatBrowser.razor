@@ -43,7 +43,7 @@
             <div class="chathead">
                 <div class="row"><AgentIcon Agent="@_chat.Agent" /><h2 class="grow cut" id="chat-title">@(_chat.Title ?? "Chat without a title")</h2>
                     <label class="check dim" style="font-size:12.5px"><input type="checkbox" checked="@Ui.ShowTools" @onchange="ToggleToolsAsync" />Show tool calls</label>
-                    @if (_chat.SourcePath is { } src) { <button class="btn quiet square" aria-label="Show the file of the agent" data-tip="@("Show the file of the agent\n" + src)" @onclick="() => Desktop.OpenInExplorer(src)"><Icon Name="external" /></button> }</div>
+                    @if (_chat.SourcePath is { } src) { <button class="btn quiet square" aria-label="Show the file of the agent" data-tip="@("Show the file of the agent\n" + src)" @onclick="() => Ui.OpenPath(src)"><Icon Name="external" /></button> }</div>
                 <div class="row wrap dim" style="font-size:12.5px;gap:3px 14px">
                     <span data-tip="@($"First message {Format.Date(_chat.StartedAt)}\nLast message {Format.Date(_chat.LastActiveAt)}")">@Format.Date(_chat.StartedAt)</span>
                     @if (_chat.Model is not null) { <span>@_chat.Model</span> }
@@ -87,10 +87,10 @@
     List<MessageRow> _msgs = [];
     readonly HashSet<long> _full = [];
     readonly Dictionary<long, (string Text, MarkupString Html)> _html = [];
-    int _from, _count, _limit = 500;
+    int _from, _count, _limit = 500, _opens, _loads;
     long? _hit, _lastChat;
     string? _scroll;
-    bool _busy, _loaded, _mark;
+    bool _busy, _loaded, _mark, _paging;
     long _seen;
     DateTimeOffset _lastLoad;
     CancellationTokenSource _typing = new();
@@ -114,39 +114,44 @@
     async Task LoadListAsync()
     {
         _seen = Engine.Index.Version; _lastLoad = DateTimeOffset.UtcNow;
-        var f = Filter; int n = _limit;
-        _rows = [.. await Task.Run(() => Engine.Index.GetConversations(f, 0, n))];
+        var f = Filter; int n = _limit, mine = ++_loads;
+        var l = await Task.Run(() => Engine.Index.GetConversations(f, 0, n));
+        // The filter can change during the read. The last call wins.
+        if (mine != _loads) return;
+        _rows = [.. l];
         _loaded = true;
     }
 
     Task MoreChats() { _limit += 1000; return LoadListAsync(); }
-    async Task ReloadAsync() { await LoadListAsync(); if (Searching) await SearchAsync(CancellationToken.None); }
+    async Task ReloadAsync() { await LoadListAsync(); if (Searching) await SearchAsync(0); }
+    Task OnText() => SearchAsync(220);
 
-    async Task OnText()
+    /// <summary>A new search stops the one before it, also in the index.</summary>
+    async Task SearchAsync(int wait)
     {
-        await _typing.CancelAsync();
-        _typing = new();
-        var token = _typing.Token;
-        if (!Searching) { _hits = []; _hit = null; _mark = true; return; }
+        var old = _typing;
+        var mine = _typing = new();
+        await old.CancelAsync();
+        if (mine != _typing) return;
+        if (!Searching) { _hits = []; _hit = null; _busy = false; _mark = true; return; }
         _busy = true;
-        try { await Task.Delay(220, token); await SearchAsync(token); } catch (OperationCanceledException) { }
-    }
-
-    async Task SearchAsync(CancellationToken token)
-    {
-        _busy = true;
-        var f = Filter; var t = _text;
-        var hits = await Task.Run(() => Engine.Index.Search(t, f, MaxHits));
-        if (token.IsCancellationRequested) return;
-        _hits = [.. hits]; _busy = false;
-        StateHasChanged();
+        try
+        {
+            if (wait > 0) await Task.Delay(wait, mine.Token);
+            var f = Filter; var t = _text;
+            var hits = await Task.Run(() => Engine.Index.Search(t, f, MaxHits, ct: mine.Token), mine.Token);
+            if (mine != _typing) return;
+            _hits = [.. hits];
+        }
+        catch (OperationCanceledException) { }
+        finally { if (mine == _typing) _busy = false; }
     }
 
     async Task OpenHitAsync(SearchHit h) => await OpenChatAsync(h.ConversationId, h.MessageId);
 
     async Task OpenChatAsync(long id, long? message)
     {
-        bool tools = Ui.ShowTools;
+        bool tools = Ui.ShowTools; int mine = ++_opens;
         var (chat, count, from, msgs) = await Task.Run(() =>
         {
             var c = Engine.Index.GetConversation(id);
@@ -155,6 +160,8 @@
             int start = message is { } m ? Math.Max(0, Engine.Index.GetMessagePosition(m, tools) - 12) : Math.Max(0, n - Page);
             return (c, n, start, Engine.Index.GetMessages(id, tools, start, Page));
         });
+        // The user can select another chat during the read.
+        if (mine != _opens) return;
         _chat = chat; _count = count; _from = from; _msgs = [.. msgs]; _hit = message; _full.Clear(); _html.Clear();
         _scroll = message is null ? "end" : "m" + message;
         _mark = true;
@@ -165,24 +172,34 @@
     async Task FollowAsync()
     {
         if (_chat is null || _from + _msgs.Count < _count) return;
-        long id = _chat.Id; int have = _from + _msgs.Count; bool tools = Ui.ShowTools;
+        long id = _chat.Id; int have = _from + _msgs.Count, open = _opens; bool tools = Ui.ShowTools;
         var (n, more) = await Task.Run(() => { int c = Engine.Index.CountMessages(id, tools); return (c, c > have ? Engine.Index.GetMessages(id, tools, have, Page) : []); });
-        if (_chat?.Id != id || n == _count) return;
+        if (open != _opens || have != _from + _msgs.Count || n == _count) return;
         _count = n; _msgs.AddRange(more);
     }
 
     async Task EarlierAsync()
     {
-        int start = Math.Max(0, _from - Page), n = _from - start; long id = _chat!.Id; bool tools = Ui.ShowTools;
-        var l = await Task.Run(() => Engine.Index.GetMessages(id, tools, start, n));
-        await RunJsAsync("ui.holdPosition", _view);
-        _msgs.InsertRange(0, l); _from = start; _mark = true; _scroll = "hold";
+        // Two quick clicks would add the same messages two times.
+        if (_paging) return;
+        _paging = true;
+        try
+        {
+            int start = Math.Max(0, _from - Page), n = _from - start, open = _opens; long id = _chat!.Id; bool tools = Ui.ShowTools;
+            var l = await Task.Run(() => Engine.Index.GetMessages(id, tools, start, n));
+            await RunJsAsync("ui.holdPosition", _view);
+            if (open != _opens) return;
+            _msgs.InsertRange(0, l); _from = start; _mark = true; _scroll = "hold";
+        }
+        finally { _paging = false; }
     }
 
     async Task LaterAsync()
     {
-        int have = _from + _msgs.Count; long id = _chat!.Id; bool tools = Ui.ShowTools;
-        _msgs.AddRange(await Task.Run(() => Engine.Index.GetMessages(id, tools, have, Page)));
+        int have = _from + _msgs.Count, open = _opens; long id = _chat!.Id; bool tools = Ui.ShowTools;
+        var l = await Task.Run(() => Engine.Index.GetMessages(id, tools, have, Page));
+        if (open != _opens || have != _from + _msgs.Count) return;
+        _msgs.AddRange(l);
         _mark = true;
     }
 

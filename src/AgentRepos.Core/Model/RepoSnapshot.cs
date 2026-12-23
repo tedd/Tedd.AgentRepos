@@ -88,6 +88,8 @@ public sealed record BranchInfo
     public int Behind { get; init; }
     /// <summary>Commits that no remote-tracking ref has. Independent of the upstream setting.</summary>
     public int Unpushed { get; init; }
+    /// <summary>For a local branch with commits that are not pushed: when it came to its present commit here. A merge can bring commits that are much older.</summary>
+    public DateTimeOffset? MovedAt { get; init; }
     public MergeState Merge { get; init; }
     /// <summary>The local branch that contains the work, for the merged states.</summary>
     public string? MergedInto { get; init; }

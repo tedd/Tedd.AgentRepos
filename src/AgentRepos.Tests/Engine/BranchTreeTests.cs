@@ -50,6 +50,18 @@ public class BranchTreeTests
         Assert.Equal(T.AddDays(5), node.LastActivity);
     }
 
+    /// <summary>The branch of the daily work has such commits at most times, so they are marked, but they are no warning.</summary>
+    [Fact]
+    public void A_local_branch_with_commits_that_are_not_pushed_is_open_work_but_not_at_risk()
+    {
+        TreeNode Node(BranchInfo b) => Assert.Single(Of(BranchTree.Build(View(new() { RepoId = "r", Path = "D:/r", Branches = [b] }), []), TreeGroup.LocalBranches));
+        Assert.True(Node(Main with { Unpushed = 5 }) is { NotPushed: true, IsOpen: true, NeedsAttention: true, AtRisk: false });
+        Assert.True(Node(Main) is { NotPushed: false, IsOpen: false, NeedsAttention: false });
+        var t = BranchTree.Build(View(new() { RepoId = "r", Path = "D:/r", Branches = [Main, Branch("open", "o", 1, 1), Branch("done", "d", 0, 3)] }), []);
+        Assert.False(Of(t, TreeGroup.OpenBranches)[0].NotPushed); // AtRisk tells it
+        Assert.False(Of(t, TreeGroup.MergedBranches)[0].NotPushed); // the local branch has the commits, and its mark tells it
+    }
+
     static WorktreeInfo Tree(string id, string? branch) => new() { Id = id, Path = "D:/" + id, Branch = branch, Work = new() };
 
     public static TheoryData<string> NotHarmless => ["dirty", "status error", "not read", "no .git file", "drive away", "other computer", "dropped commits"];

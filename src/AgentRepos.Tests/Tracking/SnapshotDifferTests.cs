@@ -89,6 +89,8 @@ public sealed class SnapshotDifferTests
     {
         Assert.Equal("BranchDeleted x (Not merged, 1 commit only on this computer, last commit 0123456789)", Show(Diff(S([B("x", "0123456789abcdef")]), S([]))));
         Assert.Equal("BranchDeleted x (Merged into main)", Show(Diff(S([B("x", merge: MergeState.Merged)]), S([]))));
+        Assert.Equal("BranchDeleted dev (local branch, last commit 0123456789)", Show(Diff(S([B("dev", "0123456789abcdef", MergeState.Integration, 0, 2)]), S([]))));
+        Assert.Equal("BranchDeleted dev (local branch)", Show(Diff(S([B("dev", "0123456789abcdef", MergeState.Integration, 0, 0)]), S([]))));
     }
 
     [Fact]

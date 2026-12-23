@@ -139,9 +139,33 @@ public sealed class TodoBuilderTests
         TodoKind[] all = Enum.GetValues<TodoKind>(), harmless = [TodoKind.CleanupMergedWorktree, TodoKind.CleanupMissingFolder, TodoKind.CleanupIdleWorktree, TodoKind.CleanupEmptyBranch];
         Assert.Equal(all.Order(), TodoBuilder.Order.Order());
         Assert.Equal(harmless, all.Where(k => TodoBuilder.UrgencyOf(k, false) == Urgency.Cleanup));
-        Assert.Equal([TodoKind.BranchNotMerged], all.Where(k => TodoBuilder.UrgencyOf(k, false) == Urgency.NotMerged));
+        Assert.Equal([TodoKind.BranchNotMerged, TodoKind.LocalBranchUnpushed], all.Where(k => TodoBuilder.UrgencyOf(k, false) == Urgency.NotMerged));
         // Work in progress is no warning, but it never becomes clutter.
         Assert.Equal(harmless, all.Where(k => TodoBuilder.UrgencyOf(k, true) != Urgency.NotMerged));
+    }
+
+    [Fact]
+    public void Commits_of_the_local_branch_that_no_remote_has_are_told_after_the_idle_time()
+    {
+        static RepoView Ahead(double days, WorktreeInfo? home = null, DateTimeOffset? moved = null, int unpushed = 5) =>
+            Repo([], [home ?? Home()]) is var r ? r with { Snapshot = r.Snapshot with { Branches = [Local with { TipDate = Ago(days), MovedAt = moved, Unpushed = unpushed, RemoteCopyAt = Ago(20) }] } } : r;
+        var i = Assert.Single(Build(Ahead(12)));
+        Assert.Equal((TodoKind.LocalBranchUnpushed, Urgency.NotMerged, "branch:main", "main", 5, false, false), (i.Kind, i.Urgency, i.ItemKey, i.Title, i.Commits, i.Unmerged, i.InProgress));
+        Assert.Equal("5 commits of your local branch are not pushed, and only this computer has them. The last commit was 12 days ago. The branch was pushed or fetched last on " + ItemText.Date(Ago(20)) + ".", i.Why);
+        Assert.StartsWith("1 commit of your local branch is not pushed, and only this computer has it.", Build(Ahead(12, unpushed: 1)).Single().Why);
+        // Another commit is a new fact, a session in the main checkout is not
+        Assert.NotEqual(i.Fingerprint, Build(Ahead(12) is var r ? r with { Snapshot = r.Snapshot with { Branches = [r.Snapshot.Branches[0] with { Tip = "next" }] } } : r).Single().Fingerprint);
+        Assert.Equal(i.Fingerprint, Build(Ahead(12), [new(AgentIds.Claude, "s", null, @"D:\src\App", false, Now)]).Single().Fingerprint);
+
+        // The usual work of the day: no item. A merge without a commit of its own brings old commits, and then the time of the merge counts.
+        Assert.Empty(Build(Ahead(0.5))); Assert.Empty(Build(Ahead(12, moved: Ago(0.1)))); Assert.Empty(Build(Ahead(12, unpushed: 0)));
+        // The main checkout with uncommitted files tells about its branch
+        i = Assert.Single(Build(Ahead(12, Home(Dirty(3)))));
+        Assert.Equal((TodoKind.MainUncommitted, 5, false), (i.Kind, i.Commits, i.Unmerged));
+        Assert.EndsWith("Discarding the changes destroys them. The branch also has 5 commits that are not pushed.", i.Why);
+        Assert.DoesNotContain("pushed", Build(Ahead(12, Home(Dirty(3)), unpushed: 0)).Single().Why);
+        // The commits of a branch with the same last commit are not at another place
+        Assert.Equal([TodoKind.LocalBranchUnpushed, TodoKind.CleanupEmptyBranch], Build(Ahead(12) is var t ? t with { Snapshot = t.Snapshot with { Branches = [.. t.Snapshot.Branches, B("new", MergeState.NoCommits, unpushed: 5)] } } : t).Select(x => x.Kind));
     }
 
     [Fact]

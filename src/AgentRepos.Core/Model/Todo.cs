@@ -4,6 +4,8 @@ public enum TodoKind
 {
     WorktreeUncommitted, DetachedCommits, HiddenSnapshot, OrphanFolder,
     BranchUnpushed, MainUncommitted, Stash, BranchNotMerged,
+    /// <summary>One of the user's own local branches has commits that no remote has, and nothing happened there in the idle period.</summary>
+    LocalBranchUnpushed,
     /// <summary>A reset removed commits from a branch, and nothing else has them.</summary>
     DroppedCommits,
     /// <summary>The status of a worktree cannot be read, so uncommitted work can be there.</summary>
@@ -20,7 +22,7 @@ public enum Urgency
 {
     /// <summary>The only copy of the work is on this disk.</summary>
     AtRisk,
-    /// <summary>The work is not in a local branch. It is pushed, or an agent uses it now.</summary>
+    /// <summary>The work is not in a local branch, but it is pushed or an agent uses it now. Or it is in a local branch that is not pushed.</summary>
     NotMerged,
     /// <summary>No loss possible, only clutter.</summary>
     Cleanup

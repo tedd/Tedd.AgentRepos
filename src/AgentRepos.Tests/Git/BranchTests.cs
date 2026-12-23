@@ -41,6 +41,27 @@ public sealed class BranchTests : IDisposable
     }
 
     [Fact]
+    public async Task Commits_of_the_local_branch_that_no_remote_has()
+    {
+        var r = new GitRepo(_dir); r.Commit("one", ("a.txt", "1"));
+        async Task<(int, DateTimeOffset?)> Main() => (await Read(r)).Branches.Single(b => b.Name == "main") is var b ? (b.Unpushed, b.MovedAt) : default;
+        r.Commit("no remote", ("a.txt", "2"));
+        Assert.Equal((0, null), await Main());
+        r.AddOrigin();
+        Assert.Equal((0, null), await Main());
+        r.Run("switch", "-q", "-c", "feat/x"); r.Commit("x", ("x.txt", "1")); r.Commit("y", ("x.txt", "2")); var old = r.Now;
+        for (int i = 0; i < 3; i++) r.Run("status");
+        r.Run("switch", "-q", "main"); r.Run("merge", "-q", "--ff-only", "feat/x");
+        Assert.Equal((2, r.Now), await Main()); Assert.True(r.Now > old); // the commits are older than the merge
+        r.Run("push", "-q", "origin", "feat/x");
+        Assert.Equal((0, null), await Main()); // under another name, but on the remote
+        r.Commit("z", ("x.txt", "3"));
+        Assert.Equal((1, r.Now.AddMinutes(-1)), await Main());
+        r.Run("push", "-q");
+        Assert.Equal((0, null), await Main());
+    }
+
+    [Fact]
     public async Task A_checkout_of_a_merged_remote_branch_is_merged_and_not_new()
     {
         var r = new GitRepo(_dir); r.Commit("one", ("a.txt", "1")); r.AddOrigin();

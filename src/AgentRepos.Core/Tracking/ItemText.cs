@@ -47,7 +47,7 @@ public static class ItemText
         return (b.Merge switch
         {
             MergeState.Checking => "Checking if it is merged",
-            MergeState.Integration => "Local branch",
+            MergeState.Integration => "Local branch" + (b.Unpushed > 0 ? ", " + Count(b.Unpushed, "commit") + " not pushed" : ""),
             MergeState.Merged => "Merged" + into,
             MergeState.MergedByRebase => "Merged by rebase" + into,
             MergeState.MergedBySquash => "Merged by squash" + into,

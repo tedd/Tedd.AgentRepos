@@ -122,6 +122,14 @@ public sealed class GitCommandsTests : IDisposable
     }
 
     [Fact]
+    public void A_local_branch_with_new_commits_can_be_pushed_and_nothing_is_deleted()
+    {
+        var b = Branch("main") with { Merge = MergeState.Integration, Ahead = 0, Unpushed = 2 }; var home = Tree with { Id = "", Path = Main, Branch = "main", IsMain = true };
+        Assert.Equal([new("Push the branch", @"git -C 'D:\src\shop' push -u origin refs/heads/main")], For(b, home));
+        Assert.Empty(For(b with { Unpushed = 0 }, home));
+    }
+
+    [Fact]
     public void A_local_branch_that_exists_only_on_the_remote_is_compared_with_the_remote_copy()
     {
         var s = new RepoSnapshot { RepoId = "r", Path = Main, State = RepoState.Ok, LocalBranches = ["main"], Branches = [Open] };

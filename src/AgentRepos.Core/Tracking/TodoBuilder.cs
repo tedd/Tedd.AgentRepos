@@ -22,14 +22,14 @@ public static class TodoBuilder
     internal static readonly TodoKind[] Order =
     [
         TodoKind.WorktreeUncommitted, TodoKind.DetachedCommits, TodoKind.DroppedCommits, TodoKind.HiddenSnapshot, TodoKind.OrphanFolder, TodoKind.BranchUnpushed, TodoKind.MainUncommitted, TodoKind.Stash,
-        TodoKind.StatusUnknown, TodoKind.WorktreeUnreachable, TodoKind.BranchNotMerged, TodoKind.CleanupMergedWorktree, TodoKind.CleanupMissingFolder, TodoKind.CleanupIdleWorktree, TodoKind.CleanupEmptyBranch
+        TodoKind.StatusUnknown, TodoKind.WorktreeUnreachable, TodoKind.BranchNotMerged, TodoKind.LocalBranchUnpushed, TodoKind.CleanupMergedWorktree, TodoKind.CleanupMissingFolder, TodoKind.CleanupIdleWorktree, TodoKind.CleanupEmptyBranch
     ];
 
     /// <param name="busy">Somebody works there now, so it is not forgotten.</param>
     internal static Urgency UrgencyOf(TodoKind kind, bool busy) => kind switch
     {
         TodoKind.CleanupMergedWorktree or TodoKind.CleanupMissingFolder or TodoKind.CleanupIdleWorktree or TodoKind.CleanupEmptyBranch => Urgency.Cleanup,
-        TodoKind.BranchNotMerged => Urgency.NotMerged,
+        TodoKind.BranchNotMerged or TodoKind.LocalBranchUnpushed => Urgency.NotMerged,
         // Also for a kind that is not named here. Only the kinds above are harmless.
         _ => busy ? Urgency.NotMerged : Urgency.AtRisk
     };
@@ -159,6 +159,11 @@ public static class TodoBuilder
                     why.Append(commits > 0 ? " The branch also has " + ItemText.Count(commits, "commit") + (commits == 1 ? " that is" : " that are") + " only on this computer." : " The branch was pushed, but is not merged.");
                 }
                 else if (b.Merge == MergeState.Checking) why.Append(" The app still checks if the branch is merged.");
+                else if (b is { IsLocalBranch: true, Unpushed: > 0 })
+                {
+                    commits = b.Unpushed;
+                    why.Append(" The branch also has ").Append(ItemText.Count(commits, "commit")).Append(commits == 1 ? " that is" : " that are").Append(" not pushed.");
+                }
                 why.Append(left);
                 // A reset without "--hard" puts the work of the commits back into the files, thus this is one item and not two.
                 if (b?.DroppedTip is { } removed) why.Append(" A reset removed ").Append(Lost(b.DroppedCommits, removed, "no other branch", null, " from the branch")).Append(b.DroppedCommits > 1 ? " Their changes can be in these files." : " Its changes can be in these files.");
@@ -220,6 +225,15 @@ public static class TodoBuilder
                 if (w is null && b.WorktreeId is null && !busy && !IsRecent(b.CreatedAt))
                     Item(TodoKind.CleanupEmptyBranch, "The branch has no own commits." + (b.CreatedAt is null || b.CreatedSource == DateSource.FirstSeen ? "" : " It was created " + ItemText.Age(b.CreatedAt, _now) + ".") + " You can delete it.", 0);
                 return;
+            }
+            if (b is { IsLocalBranch: true, Unpushed: > 0 and var ahead })
+            {
+                // The daily work makes such commits all the time, and a push soon follows. Reads of an agent and an open session say nothing about that.
+                last = Latest(b.TipDate, b.MovedAt);
+                if (IsRecent(last)) return;
+                busy = false;
+                Item(TodoKind.LocalBranchUnpushed, ItemText.Count(ahead, "commit") + " of your local branch " + (ahead == 1 ? "is not pushed, and only this computer has it." : "are not pushed, and only this computer has them.")
+                    + (b.TipDate is null ? "" : " The last commit was " + ItemText.Age(b.TipDate, _now) + ".") + (b.RemoteCopyAt is { } sent ? " The branch was pushed or fetched last on " + ItemText.Date(sent) + "." : ""), ahead);
             }
             if (!open) return;
 

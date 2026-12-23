@@ -43,6 +43,7 @@ public sealed class ItemTextTests
         Assert.Equal("Merged by squash into main", ItemText.BranchState(B(MergeState.MergedBySquash, 2, 2, "main")));
         Assert.Equal("Merged into dev", ItemText.BranchState(B(MergeState.Merged, 0, 0, "dev"), "main"));
         Assert.Equal("Checking if it is merged", ItemText.BranchState(B(MergeState.Checking, 4, 4)));
+        Assert.Equal(["Local branch", "Local branch, 1 commit not pushed", "Local branch, 1,200 commits not pushed"], new[] { 0, 1, 1200 }.Select(n => ItemText.BranchState(B(MergeState.Integration, 0, n))));
         Assert.Equal("No own commits", ItemText.BranchState(B(MergeState.NoCommits)));
         Assert.StartsWith("No common history with main, 7 commits only", ItemText.BranchState(B(MergeState.Unrelated, 7, 7), "main"));
     }

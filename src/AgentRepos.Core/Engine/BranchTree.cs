@@ -21,8 +21,10 @@ public sealed record TreeNode(string Key, BranchInfo? Branch, WorktreeInfo? Work
         || Branch is { HasOpenWork: true, Unpushed: > 0 } or { DroppedTip: not null } || Stash is not null || Hidden is not null;
     /// <summary>The files of the worktree cannot be read now, so uncommitted work can be there.</summary>
     public bool Unknown => Worktree is { Exists: true, StatusError: not null } or { Exists: true, Work: null } or { Exists: false, Missing: WorktreeMissing.NotReachable or WorktreeMissing.NetworkPath };
+    /// <summary>A local branch has commits that no remote has. That is usual between two pushes, so it is no risk.</summary>
+    public bool NotPushed => Branch is { IsLocalBranch: true, Unpushed: > 0 };
     /// <summary>The item itself is open work, without a look at the items below it.</summary>
-    public bool IsOpen => AtRisk || Unknown || Branch is { HasOpenWork: true };
+    public bool IsOpen => AtRisk || Unknown || NotPushed || Branch is { HasOpenWork: true };
     /// <summary>Shown with the filter "Open work".</summary>
     public bool NeedsAttention => IsOpen || Children.Any(c => c.NeedsAttention);
 }

@@ -138,7 +138,8 @@ public sealed partial class RepoReader
             var config = GitFiles.ReadConfig(at.CommonDir, out _);
             var before = old.Branches.ToDictionary(b => b.Name, StringComparer.Ordinal);
             branches = refs.Branches.Select(b => Describe(b, locals, facts, births.GetValueOrDefault(b.Name), before.GetValueOrDefault(b.Name)) with { RemoteCopyAt = RemoteCopyOf(b, refs, locals) is { } copy ? GitFiles.LastEntry(GitFiles.LogOf(at.CommonDir, copy)) : null })
-                .Select(b => b.Upstream is null ? WithConfiguredUpstream(b, at, config, old) : b).ToList();
+                .Select(b => b.Upstream is null ? WithConfiguredUpstream(b, at, config, old) : b)
+                .Select(b => b is { IsLocalBranch: true, Unpushed: > 0 } ? b with { MovedAt = GitFiles.LastEntry(GitFiles.LogOf(at.CommonDir, Heads + b.Name)) } : b).ToList();
             var targets = Targets(locals, facts); var results = new RunCache(cache);
             branches = await ApplyVerdictsAsync(at, branches, targets, results, ct).ConfigureAwait(false);
             worktrees = MakeWorktrees(trees, branches, old, facts);

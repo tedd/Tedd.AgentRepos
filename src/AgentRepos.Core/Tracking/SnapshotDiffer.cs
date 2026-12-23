@@ -116,7 +116,11 @@ public static class SnapshotDiffer
         void Deleted(BranchInfo b)
         {
             var parts = new List<string>();
-            if (b.IsLocalBranch) parts.Add(LocalBranch);
+            if (b.IsLocalBranch)
+            {
+                parts.Add(LocalBranch);
+                if (b.Unpushed > 0) parts.Add("last commit " + ItemText.ShortId(b.Tip));
+            }
             else
             {
                 if (b.Merge != MergeState.Checking) parts.Add(ItemText.BranchState(b));

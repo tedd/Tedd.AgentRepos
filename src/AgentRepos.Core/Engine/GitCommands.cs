@@ -92,11 +92,9 @@ public static class GitCommands
         if (b?.DroppedTip is { } lost) Keep("Keep the removed commits on a branch", lost);
         if (w?.DroppedTip is { } gone && gone != b?.DroppedTip) Keep("Keep the removed commits on a branch", gone);
 
-        if (b is { HasOpenWork: true })
-        {
-            if (repo.LocalBranches.FirstOrDefault() is { } local) Add("See what the branch adds", Diff(main, (repo.Branches.Any(x => x.Name == local) ? Heads : "refs/remotes/origin/") + local, b.Name));
-            if (ItemText.OwnUnpushed(b) > 0 && repo.RemoteUrl is not null) Add("Push the branch", Push(w is { Exists: true } ? w.Path : main, b.Name));
-        }
+        if (b is { HasOpenWork: true } && repo.LocalBranches.FirstOrDefault() is { } local)
+            Add("See what the branch adds", Diff(main, (repo.Branches.Any(x => x.Name == local) ? Heads : "refs/remotes/origin/") + local, b.Name));
+        if (b is { HasOpenWork: true } or { IsLocalBranch: true } && ItemText.OwnUnpushed(b) > 0 && repo.RemoteUrl is not null) Add("Push the branch", Push(w is { Exists: true } ? w.Path : main, b.Name));
 
         // "prune" acts on all missing worktrees at once. With the entry of a worktree its reflog goes, and that can be the last trace of commits.
         bool prune = w is { Exists: false } && repo.Worktrees.All(x => x.Exists || x is { Missing: WorktreeMissing.Deleted, UniqueCommits: 0, DroppedTip: null });

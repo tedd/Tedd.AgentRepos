@@ -38,6 +38,8 @@ public sealed record ItemDetails
     public DateTimeOffset? DeletionRisk { get; init; }
     /// <summary>The commit part was not read, with the reason.</summary>
     public string? Problem { get; init; }
+    /// <summary>The repository is read at this moment, or the changes from the time when the app was closed are not all read yet. The state can be old.</summary>
+    public bool Reading { get; init; }
 }
 
 /// <summary>A repository where an agent worked and that is not in the list.</summary>

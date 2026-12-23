@@ -445,4 +445,28 @@ public sealed class EngineScanTests : IDisposable
         await Until(() => e.GetRepo("r1")!.Snapshot.State == RepoState.Error, "failed scan");
         Assert.Single((await e.GetDetailsAsync("r1", "worktree:away", TestContext.Current.CancellationToken))!.Commits);
     }
+
+    [Fact]
+    public async Task Details_say_when_the_state_can_be_old()
+    {
+        _h.Add("r1", _h.Tree("a"));
+        async Task<bool> Reading(TrackerEngine e) => (await e.GetDetailsAsync("r1", "worktree:a", TestContext.Current.CancellationToken))!.Reading;
+        await using (var e = await _h.StartAsync())
+        {
+            await Until(() => _h.Monitor.Targets is not null, "targets");
+            Assert.False(await Reading(e));
+            var go = new TaskCompletionSource();
+            _h.Git.BeforeRead = _ => go.Task;
+            _h.Monitor.Tell("r1", Refs);
+            Assert.True(await Reading(e));
+            go.SetResult();
+            await IdleAsync(e);
+            Assert.False(await Reading(e));
+        }
+        // After a start the changes of the closed time come later than the first scan.
+        await using var again = await _h.StartAsync();
+        Assert.True(await Reading(again));
+        await WatchingAsync(again);
+        Assert.False(await Reading(again));
+    }
 }

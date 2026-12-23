@@ -87,7 +87,10 @@ public sealed partial class TrackerEngine
 
     public async Task<ItemDetails?> GetDetailsAsync(string repoId, string itemKey, CancellationToken ct)
     {
-        if (GetRepo(repoId) is not { } view) return null;
+        if (!_repos.TryGetValue(repoId, out var e)) return null;
+        // Asked before the view: a scan that ends in between must not make an old view look new.
+        bool reading = e.CatchUp || e.Running || _watchedSince is null;
+        var view = e.View;
         var s = view.Snapshot;
         var branch = s.Branches.FirstOrDefault(b => b.Key == itemKey);
         var worktree = s.Worktrees.FirstOrDefault(w => w.Key == itemKey);
@@ -103,7 +106,7 @@ public sealed partial class TrackerEngine
         string? tip = hidden?.Oid ?? (stash is not null || branch is { IsLocalBranch: true } ? null : branch?.Tip ?? (worktree is { Branch: null } ? worktree.Head : null));
         if (tip is { Length: > 0 })
             try { commits = await _git.ReadCommitsAsync(HasData(s) ? s with { State = RepoState.Ok } : s, tip, MaxCommits + 1, ct); }
-            catch (Exception e) when (e is not OperationCanceledException) { problem = e.Message; AppLog.Warn("commits", e.Message); }
+            catch (Exception x) when (x is not OperationCanceledException) { problem = x.Message; AppLog.Warn("commits", x.Message); }
 
         return await Task.Run(() =>
         {
@@ -127,7 +130,7 @@ public sealed partial class TrackerEngine
                 Conversations = FindConversations(a, claims, worktree, s),
                 PullRequests = branch is null ? [] : Index.GetPullRequests().Where(p => p.Branch == branch.Name && SameRepository(p, s)).DistinctBy(p => p.Url).ToList(),
                 DeletionRisk = worktree is null ? null : Index.GetAgentWorktrees().Where(w => w.PathKey == PathNorm.Key(worktree.Path)).Max(w => w.DeletionRisk),
-                Problem = problem
+                Problem = problem, Reading = reading
             };
         }, ct);
     }

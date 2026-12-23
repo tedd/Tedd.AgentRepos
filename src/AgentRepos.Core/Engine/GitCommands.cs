@@ -5,8 +5,8 @@ using AgentRepos.Core.Tracking;
 
 namespace AgentRepos.Core.Engine;
 
-/// <param name="Text">Null: a name has characters that no quotation marks make safe in all shells, so there is nothing to copy.</param>
-public sealed record CopyCommand(string Label, string? Text);
+/// <param name="Text">Null: there is nothing to copy, and <paramref name="Reason"/> says why.</param>
+public sealed record CopyCommand(string Label, string? Text, string? Reason = null);
 
 /// <summary>
 /// Commands that the user can copy. The app itself never changes a repository. The names of branches and folders come from other people,
@@ -48,6 +48,7 @@ public static class GitCommands
     }
 
     const string Heads = "refs/heads/";
+    static bool IsOid(string s) => s.Length >= 8 && s.All(char.IsAsciiHexDigit);
 
     public static string? Status(string path) => Git(path, "status");
     public static string? Switch(string path, string branch) => Git(path, "switch", branch);
@@ -56,8 +57,12 @@ public static class GitCommands
     /// <param name="into">Full reference, for example refs/heads/main. A tag can have the same short name.</param>
     public static string? Diff(string path, string into, string branch) => Git(path, "diff", into + "..." + Heads + branch);
     public static string? DeleteBranch(string path, string branch) => Git(path, "branch -d", branch);
-    /// <summary>For squash and rebase merges, where "-d" refuses.</summary>
-    public static string? ForceDeleteBranch(string path, string branch) => Git(path, "branch -D", branch);
+    /// <summary>
+    /// For squash and rebase merges, where "-d" refuses. "-D" would delete each later commit too. This command fails when the branch is not at the
+    /// tested commit any more. It does not look if a worktree has the branch.
+    /// </summary>
+    /// <param name="tip">The tested commit.</param>
+    public static string? ForceDeleteBranch(string path, string branch, string tip) => IsOid(tip) ? Git(path, "update-ref --no-deref -d", Heads + branch, tip) : null;
     public static string? RemoveWorktree(string mainPath, string path) => Git(mainPath, "worktree remove", path);
     public static string? PruneWorktrees(string mainPath) => Git(mainPath, "worktree prune -v");
     /// <summary>Writes the .git file of a worktree again. The index is in the repository, so git then shows the files as before.</summary>
@@ -67,14 +72,14 @@ public static class GitCommands
 
     /// <summary>
     /// The commands that fit the state of one item, for the dialog. An entry without a text stays in the list, so that the window can say why.
-    /// A command that deletes something is in the list only when the app knows that no work goes with it.
+    /// A command that deletes something is in the list only when the app knows that no work goes with it. It has a text only when the app knows this now.
     /// </summary>
     public static IReadOnlyList<CopyCommand> For(ItemDetails d)
     {
         var l = new List<CopyCommand>();
         var repo = d.Repo.Snapshot; var main = repo.Path; var b = d.Branch; var w = d.Worktree;
-        void Add(string label, string? text) => l.Add(new(label, text));
-        void Keep(string label, string oid) { if (oid.Length >= 8 && oid.All(char.IsAsciiHexDigit)) Add(label, BranchFromCommit(main, "rescue/" + oid[..8], oid)); }
+        void Add(string label, string? text) => l.Add(new(label, text, text is null ? "A name has characters that are not safe in all shells." : null));
+        void Keep(string label, string oid) { if (IsOid(oid)) Add(label, BranchFromCommit(main, "rescue/" + oid[..8], oid)); }
 
         if (d.Stash is { } s) { Add("Show the stash", ShowStash(main, s.Index)); return l; }
         if (d.Hidden is { } h) { Keep("Make a branch from it", h.Oid); return l; }
@@ -99,12 +104,19 @@ public static class GitCommands
         bool remove = w is { IsMain: false, KnownClean: true, Operation: GitOperation.None, HasSubmodules: false, DroppedTip: null } && (w.Branch is not null || w.UniqueCommits == 0);
         bool done = b is null ? w is { Branch: null } : b.DroppedTip is null && (b.IsMerged || b.Merge == MergeState.NoCommits);
 
-        if (prune) Add("Remove the entries of missing folders", PruneWorktrees(main));
+        string? old = !d.Repo.Config.Monitored ? "AgentRepos does not monitor this repository, so newer work is not known. Switch the monitoring on to get this command."
+            : repo.State != RepoState.Ok ? "AgentRepos cannot read this repository now, so newer work is not known."
+            : d.Reading ? "AgentRepos reads this repository now. This command is here when that is done." : null;
+        void Delete(string label, string? text) { if (old is null) Add(label, text); else l.Add(new(label, null, old)); }
+
+        if (prune) Delete("Remove the entries of missing folders", PruneWorktrees(main));
         if (done && remove)
-            Add("Remove the worktree" + (w!.Work!.IgnoredTotal is > 0 and var n ? " and " + ItemText.Count(n, "ignored file or folder", "ignored files or folders") : ""), RemoveWorktree(main, w.Path));
-        // git keeps a branch as long as a worktree has it.
-        if (done && b is not null && (w is null || remove || prune))
-            Add("Delete the branch", b.Merge is MergeState.MergedByRebase or MergeState.MergedBySquash or MergeState.MergedEarlier ? ForceDeleteBranch(main, b.Name) : DeleteBranch(main, b.Name));
+            Delete("Remove the worktree" + (w!.Work!.IgnoredTotal is > 0 and var n ? " and " + ItemText.Count(n, "ignored file or folder", "ignored files or folders") : ""), RemoveWorktree(main, w.Path));
+        if (!done || b is null || !(w is null || remove || prune)) return l;
+        if (b.Merge is not (MergeState.MergedByRebase or MergeState.MergedBySquash or MergeState.MergedEarlier)) Delete("Delete the branch", DeleteBranch(main, b.Name));
+        else if (w is null || old is not null) Delete("Delete the branch", ForceDeleteBranch(main, b.Name, b.Tip));
+        // "branch -d" refuses as long as a worktree has the branch. The other command does not, and the folder would lose its HEAD.
+        else l.Add(new("Delete the branch", null, w.Exists ? "Remove the worktree first." : "Remove the entries of missing folders first."));
         return l;
     }
 }

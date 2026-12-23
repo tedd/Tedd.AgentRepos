@@ -23,7 +23,7 @@ public sealed class EngineRealTests : IDisposable
         var settings = new SettingsStore(_dir["data/settings.json"]);
         if (settings.Current.Repos.Count == 0) settings.Update(s => s with { Repos = [.. repos] });
         var index = new IndexStore(_dir["data/index.db"]);
-        var reader = GitRepo.Reader(_dir, out var git);
+        var reader = GitRepo.Reader(_dir, out var git, ("GIT_CONFIG_GLOBAL", _dir.Write("reader.gitconfig", "")));
         git.Started = a => { if (a[0] == "status") Interlocked.Increment(ref _statusRuns); };
         var e = new TrackerEngine(settings, index, reader, new ChangeMonitor(index), new Attributor(), [], Quick with { Notice = TimeSpan.FromSeconds(1), CatchUp = TimeSpan.FromSeconds(6) }, Home(_dir));
         e.NoticeRaised += _notices.Enqueue;
@@ -144,5 +144,36 @@ public sealed class EngineRealTests : IDisposable
         Assert.Equal((runs, true), (_statusRuns, Tree(e).KnownClean));
         r.Write("src/new.txt", "work", _dir["wt"]);
         await Until(() => Tree(e).Dirty, "uncommitted work");
+    }
+
+    /// <summary>The commands of the dialog run as the user pastes them. Commits that came after the last read must stay.</summary>
+    [Theory] [InlineData("not monitored")] [InlineData("not readable")]
+    public async Task The_commands_for_an_old_state_destroy_no_commit(string why)
+    {
+        var r = new GitRepo(_dir);
+        r.Commit("a", ("a.txt", "a"));
+        r.Run("worktree", "add", "-q", "-b", "agent/x", _dir["wt"]);
+        r.CommitIn(_dir["wt"], "part 1", ("b.txt", "b")); r.CommitIn(_dir["wt"], "part 2", ("c.txt", "c"));
+        r.Run("merge", "-q", "--squash", "agent/x"); r.Commit("squash");
+        r.Run("worktree", "add", "-q", "--detach", _dir["det"]);
+        await using var e = Create([r.Config()]);
+        e.Start();
+        await WatchingRealAsync(e);
+        Assert.Equal((MergeState.MergedBySquash, true, true), (e.GetRepo("r1")!.Snapshot.Branches.Single(b => b.Name == "agent/x").Merge, Tree(e).KnownClean, Tree(e, "det").KnownClean));
+        async Task<List<CopyCommand>> Commands()
+        {
+            var l = new List<CopyCommand>();
+            foreach (var key in (string[])[ItemKeys.Branch("agent/x"), ItemKeys.Worktree("det")]) l.AddRange(GitCommands.For((await e.GetDetailsAsync("r1", key, TestContext.Current.CancellationToken))!));
+            return l;
+        }
+        Assert.Equal(["Remove the worktree", "Delete the branch", "Remove the worktree"], (await Commands()).Select(c => c.Label));
+
+        if (why == "not monitored") e.Settings.Update(s => s with { Repos = [r.Config() with { Monitored = false }] });
+        else { _dir.Write("reader.gitconfig", "[broken"); e.Refresh("r1"); await Until(() => e.GetRepo("r1")!.Snapshot.State == RepoState.Error, "failed read"); }
+        string[] lost = [r.CommitIn(_dir["wt"], "part 3", ("d.txt", "d")), r.CommitIn(_dir["det"], "no branch", ("e.txt", "e"))];
+        foreach (var c in (await Commands()).Where(c => c.Text is not null))
+            try { r.Run([.. System.Text.RegularExpressions.Regex.Matches(c.Text![4..], "'[^']*'|[^ ]+").Select(m => m.Value.Trim('\''))]); } catch (InvalidOperationException) { }
+        Assert.Equal(lost[0], r.Run("rev-parse", "agent/x"));
+        Assert.Equal(lost[1], r.RunIn(_dir["det"], "rev-parse", "HEAD"));
     }
 }

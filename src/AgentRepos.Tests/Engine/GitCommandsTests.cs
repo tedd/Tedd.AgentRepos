@@ -72,7 +72,9 @@ public sealed class GitCommandsTests : IDisposable
     {
         Assert.Equal(@"git -C 'D:\src\shop' push -u origin 'refs/heads/+main'", GitCommands.Push(Main, "+main"));
         Assert.Equal(@"git -C 'D:\src\shop' push -u origin refs/heads/--mirror", GitCommands.Push(Main, "--mirror"));
-        Assert.Equal(@"git -C 'D:\src\shop' branch -D -- '-x'", GitCommands.ForceDeleteBranch(Main, "-x"));
+        Assert.Equal(@"git -C 'D:\src\shop' branch -d -- '-x'", GitCommands.DeleteBranch(Main, "-x"));
+        Assert.Equal(@"git -C 'D:\src\shop' update-ref --no-deref -d refs/heads/-x " + Tip, GitCommands.ForceDeleteBranch(Main, "-x", Tip));
+        Assert.Null(GitCommands.ForceDeleteBranch(Main, "x", "main"));
         Assert.Equal(@"git -C 'D:\src\shop' switch -- '-x'", GitCommands.Switch(Main, "-x"));
         Assert.Equal(@"git -C 'D:\src\shop' diff refs/heads/main...refs/heads/-x", GitCommands.Diff(Main, "refs/heads/main", "-x"));
         Assert.Equal(@"git -C 'D:\a b' worktree prune -v", GitCommands.PruneWorktrees(@"D:\a b\"));
@@ -94,7 +96,7 @@ public sealed class GitCommandsTests : IDisposable
             var tree = _dir["trees/one (1)"];
             repo.Run("worktree", "add", "-q", "--detach", tree);
             File.Delete(Path.Combine(tree, ".git")); // "remove" refuses without this file
-            string[] commands = [.. names.Select(n => GitCommands.Diff(repo.Path, "refs/heads/main", n)!), .. names.Select(n => GitCommands.ForceDeleteBranch(repo.Path, n)!), GitCommands.RepairWorktrees(repo.Path)!, GitCommands.RemoveWorktree(repo.Path, tree)!, GitCommands.BranchFromCommit(repo.Path, "rescue/12345678", tip)!];
+            string[] commands = [.. names.Select(n => GitCommands.Diff(repo.Path, "refs/heads/main", n)!), .. names.Select(n => GitCommands.ForceDeleteBranch(repo.Path, n, tip)!), GitCommands.RepairWorktrees(repo.Path)!, GitCommands.RemoveWorktree(repo.Path, tree)!, GitCommands.BranchFromCommit(repo.Path, "rescue/12345678", tip)!];
             // A script file, because the way through the command line has its own rules for quotation marks. PowerShell 5 needs the mark at the start to know the encoding.
             var file = _dir.Write(shell == bash ? "run.sh" : "run.ps1", (shell == bash ? "" : ((char)0xFEFF).ToString()) + string.Join("\n", commands) + "\n");
             var psi = new ProcessStartInfo(shell, shell == bash ? [file] : ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file]) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -127,17 +129,61 @@ public sealed class GitCommandsTests : IDisposable
         Assert.Contains("refs/remotes/origin/main...refs/heads/agent/x", Assert.Single(c).Text);
     }
 
-    [Theory]
-    [InlineData(MergeState.Merged, "-d")]
-    [InlineData(MergeState.NoCommits, "-d")]
-    [InlineData(MergeState.MergedByRebase, "-D")]
-    [InlineData(MergeState.MergedBySquash, "-D")]
-    [InlineData(MergeState.MergedEarlier, "-D")]
-    public void A_merged_branch_can_be_removed_with_its_clean_folder(MergeState state, string option)
+    static readonly CopyCommand Remove = new("Remove the worktree", @"git -C 'D:\src\shop' worktree remove 'D:\wt\x'"), Prune = new("Remove the entries of missing folders", @"git -C 'D:\src\shop' worktree prune -v");
+
+    [Theory] [InlineData(MergeState.Merged)] [InlineData(MergeState.NoCommits)]
+    public void A_merged_branch_can_be_removed_with_its_clean_folder(MergeState state)
+    {
+        var b = Merged with { Merge = state }; var delete = new CopyCommand("Delete the branch", @"git -C 'D:\src\shop' branch -d agent/x");
+        Assert.Equal([Remove, delete], For(b, Tree));
+        Assert.Equal([Prune, delete], For(b, Gone));
+        Assert.Equal([delete], For(b with { WorktreeId = null }, null));
+    }
+
+    /// <summary>git itself does not see that the branch is merged. Then the command names the tested commit, and it waits until no worktree has the branch.</summary>
+    [Theory] [InlineData(MergeState.MergedByRebase)] [InlineData(MergeState.MergedBySquash)] [InlineData(MergeState.MergedEarlier)]
+    public void A_forced_deletion_is_only_for_the_tested_commit(MergeState state)
     {
         var b = Merged with { Merge = state };
-        Assert.Equal([new("Remove the worktree", @"git -C 'D:\src\shop' worktree remove 'D:\wt\x'"), new("Delete the branch", $@"git -C 'D:\src\shop' branch {option} agent/x")], For(b, Tree));
-        Assert.Equal(["Delete the branch"], Labels(For(b with { WorktreeId = null }, null)));
+        Assert.Equal([Remove, new("Delete the branch", null, "Remove the worktree first.")], For(b, Tree));
+        Assert.Equal([Prune, new("Delete the branch", null, "Remove the entries of missing folders first.")], For(b, Gone));
+        Assert.Equal([new("Delete the branch", @"git -C 'D:\src\shop' update-ref --no-deref -d refs/heads/agent/x " + Tip)], For(b with { WorktreeId = null }, null));
+    }
+
+    [Theory] [InlineData("not monitored", "does not monitor")] [InlineData("error", "cannot read")] [InlineData("reading", "reads this repository now")]
+    public void An_old_state_gives_no_command_that_deletes(string why, string reason)
+    {
+        List<CopyCommand> Old(BranchInfo? b, WorktreeInfo? w)
+        {
+            var s = new RepoSnapshot { RepoId = "r", Path = Main, State = why == "error" ? RepoState.Error : RepoState.Ok, RemoteUrl = "https://example.invalid/r", LocalBranches = ["main"], Branches = [Branch("main") with { Merge = MergeState.Integration }], Worktrees = w is null ? [] : [w] };
+            return [.. GitCommands.For(new ItemDetails { Repo = new(new() { Id = "r", Path = Main, Monitored = why != "not monitored" }, s, new Dictionary<string, ItemAttribution>()), ItemKey = "x", Branch = b, Worktree = w, Reading = why == "reading" })];
+        }
+        void Check(int n, List<CopyCommand> l) { Assert.Equal(n, l.Count); Assert.All(l, c => { Assert.Null(c.Text); Assert.Contains(reason, c.Reason); }); }
+        foreach (var state in (MergeState[])[MergeState.Merged, MergeState.NoCommits, MergeState.MergedBySquash])
+        {
+            var b = Merged with { Merge = state };
+            Check(2, Old(b, Tree)); Check(2, Old(b, Gone)); Check(1, Old(b with { WorktreeId = null }, null));
+        }
+        Check(1, Old(null, Detached));
+        // These destroy nothing.
+        Assert.Equal(["See what the branch adds", "Push the branch"], Labels(Old(Open, Tree).Where(c => c.Text is not null)));
+        Assert.Equal(["Keep the commits on a branch"], Labels(Old(null, Detached with { UniqueCommits = 1 }).Where(c => c.Text is not null)));
+    }
+
+    [Fact]
+    public void A_branch_that_moved_after_the_test_stays()
+    {
+        var repo = new GitRepo(_dir);
+        repo.Commit("a", ("a.txt", "a"));
+        repo.Run("switch", "-q", "-c", "agent/x"); var tested = repo.Commit("one", ("b.txt", "b")); var command = GitCommands.ForceDeleteBranch(repo.Path, "agent/x", tested)!;
+        var moved = repo.Commit("two", ("c.txt", "c")); repo.Run("switch", "-q", "main");
+        // All parts of this command are free of spaces.
+        string[] args = [.. command.Split(' ')[3..]];
+        Assert.Contains("expected " + tested, Assert.Throws<InvalidOperationException>(() => repo.Run(args)).Message);
+        Assert.Equal(moved, repo.Run("rev-parse", "agent/x"));
+        repo.Run("update-ref", "refs/heads/agent/x", tested);
+        repo.Run(args);
+        Assert.Equal("refs/heads/main", repo.Run("for-each-ref", "--format=%(refname)"));
     }
 
     [Fact]
@@ -205,8 +251,9 @@ public sealed class GitCommandsTests : IDisposable
     [Fact]
     public void An_unsafe_name_keeps_its_entry_without_a_text()
     {
-        Assert.Equal([new("See what the branch adds", null), new("Push the branch", null)], For(Open with { Name = "x;y" }, null));
-        Assert.Equal([new("Remove the worktree", null), new("Delete the branch", @"git -C 'D:\src\shop' branch -d agent/x")], For(Merged, Tree with { Path = @"D:\R&D\x" }));
+        const string unsafeName = "A name has characters that are not safe in all shells.";
+        Assert.Equal([new("See what the branch adds", null, unsafeName), new("Push the branch", null, unsafeName)], For(Open with { Name = "x;y" }, null));
+        Assert.Equal([new("Remove the worktree", null, unsafeName), new("Delete the branch", @"git -C 'D:\src\shop' branch -d agent/x")], For(Merged, Tree with { Path = @"D:\R&D\x" }));
     }
 
     [Fact]

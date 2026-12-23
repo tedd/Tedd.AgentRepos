@@ -96,11 +96,11 @@ internal sealed class RepoCommands
 
     public RepoFolders Folders { get; }
 
-    public RepoCommands(RepoSnapshot snapshot, IReadOnlyList<GitActionRow> actions, IReadOnlyList<AgentWorktreeRow> worktrees)
+    /// <param name="sorted">All commands, sorted by start.</param>
+    public RepoCommands(RepoSnapshot snapshot, List<GitActionRow> sorted, IReadOnlyList<AgentWorktreeRow> worktrees)
     {
         Folders = new(snapshot);
         foreach (var w in worktrees) if (Folders.TryRoot(w.RepoPathKey, out _)) Folders.AddFormer(w.PathKey);
-        var sorted = actions.OrderBy(a => a.StartedAt ?? DateTimeOffset.MinValue).ToList();
         // In time order, because a command can run in a worktree that an earlier command made.
         foreach (var a in sorted)
             if (a is { Verb: GitVerb.WorktreeAdd, IsDynamic: false, PathKey: { } p } && a.Succeeded != false && Folders.TryRoot(a.FolderKey, out _)) Folders.AddFormer(p);

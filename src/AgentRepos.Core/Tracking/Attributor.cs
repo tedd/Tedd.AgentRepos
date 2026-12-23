@@ -11,8 +11,26 @@ namespace AgentRepos.Core.Tracking;
 /// </summary>
 public sealed partial class Attributor : IAttributor
 {
-    public IReadOnlyDictionary<string, ItemAttribution> Attribute(RepoSnapshot snapshot, IReadOnlyList<CommitInfo> openCommits, IEvidenceStore evidence) =>
-        snapshot.State == RepoState.Ok ? new Run(snapshot, openCommits, evidence).Execute() : new Dictionary<string, ItemAttribution>();
+    volatile Records? _records;
+
+    public IReadOnlyDictionary<string, ItemAttribution> Attribute(RepoSnapshot snapshot, IReadOnlyList<CommitInfo> openCommits, IEvidenceStore evidence)
+    {
+        if (snapshot.State != RepoState.Ok) return new Dictionary<string, ItemAttribution>();
+        var r = _records;
+        if (r is null || r.Store != evidence || r.Version != evidence.Version) _records = r = new(evidence);
+        return new Run(snapshot, openCommits, r).Execute();
+    }
+
+    /// <summary>The records that every repository needs. They are read again only after the index has changed.</summary>
+    sealed class Records(IEvidenceStore store)
+    {
+        public readonly IEvidenceStore Store = store;
+        // Read first: a change during the next lines gives a new version, so these records are not used again.
+        public readonly long Version = store.Version;
+        public readonly List<GitActionRow> Actions = [.. store.GetRefActions().OrderBy(a => a.StartedAt ?? DateTimeOffset.MinValue)];
+        public readonly IReadOnlyList<AgentWorktreeRow> Registry = store.GetAgentWorktrees();
+        public readonly IReadOnlyList<BranchLinkRow> Links = store.GetBranchLinks();
+    }
 
     internal static ClaimLevel LevelOf(int score) => score >= 90 ? ClaimLevel.Certain : score >= 50 ? ClaimLevel.Probable : score >= 25 ? ClaimLevel.Possible : ClaimLevel.Unknown;
 
@@ -85,15 +103,15 @@ public sealed partial class Attributor : IAttributor
         readonly Dictionary<string, WorktreeFacts> _worktrees = new(StringComparer.Ordinal);
         readonly Dictionary<long, string?> _titles = [];
 
-        public Run(RepoSnapshot snapshot, IReadOnlyList<CommitInfo> openCommits, IEvidenceStore store)
+        public Run(RepoSnapshot snapshot, IReadOnlyList<CommitInfo> openCommits, Records records)
         {
-            _snapshot = snapshot; _store = store;
-            var registry = store.GetAgentWorktrees();
-            _commands = new(snapshot, store.GetRefActions(), registry);
-            _commits = new(snapshot, openCommits, _commands.Folders, store);
+            _snapshot = snapshot; _store = records.Store;
+            var registry = records.Registry;
+            _commands = new(snapshot, records.Actions, registry);
+            _commits = new(snapshot, openCommits, _commands.Folders, _store);
             _registryByPath = registry.ToLookup(r => r.PathKey, StringComparer.Ordinal);
             _registryByBranch = registry.Where(r => r.Branch is not null && (_commands.Folders.TryRoot(r.RepoPathKey, out _) || _commands.Folders.TryRoot(r.PathKey, out _))).ToLookup(r => r.Branch!, StringComparer.Ordinal);
-            _links = store.GetBranchLinks().Where(l => _commands.Folders.PlaceOf(l.RepoPathKey) != Place.Elsewhere).ToLookup(l => l.Branch, StringComparer.Ordinal);
+            _links = records.Links.Where(l => _commands.Folders.PlaceOf(l.RepoPathKey) != Place.Elsewhere).ToLookup(l => l.Branch, StringComparer.Ordinal);
         }
 
         public Dictionary<string, ItemAttribution> Execute()

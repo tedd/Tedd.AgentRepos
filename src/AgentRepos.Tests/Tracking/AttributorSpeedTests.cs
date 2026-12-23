@@ -43,11 +43,14 @@ public sealed class AttributorSpeedTests(ITestOutputHelper output)
             Branches = [.. Enumerable.Range(0, Branches).Select(i => new BranchInfo { Name = "feat/" + i, Tip = Oid(i * 7 % Commits), Ahead = 3, Merge = MergeState.NotMerged, CreatedAt = t0.AddMinutes(i * 20), CreatedSource = i % 2 == 0 ? DateSource.Reflog : DateSource.Unknown, WorktreeId = i < Worktrees ? "w" + i : null })],
             Worktrees = [new() { Id = "", Path = @"D:\src\App", IsMain = true }, .. Enumerable.Range(0, Worktrees).Select(i => new WorktreeInfo { Id = "w" + i, Path = @"D:\work\task" + i + @"\App", Branch = "feat/" + i, Head = Oid(i * 7 % Commits), CreatedAt = t0.AddMinutes(i * 20), CreatedSource = DateSource.WorktreeFolder })]
         };
-        for (int run = 0; run < 4; run++)
+        var attributor = new Attributor();
+        for (int run = 0; run < 6; run++)
         {
+            // Runs 0 to 2 read all records. Later runs are as for a second repository.
+            if (run < 3) attributor = new();
             long bytes = GC.GetAllocatedBytesForCurrentThread();
             var clock = Stopwatch.StartNew();
-            var r = new Attributor().Attribute(snapshot, commits, store);
+            var r = attributor.Attribute(snapshot, commits, store);
             clock.Stop();
             output.WriteLine($"run {run}: {clock.Elapsed.TotalMilliseconds:0} ms, {(GC.GetAllocatedBytesForCurrentThread() - bytes) >> 20} MB allocated, {r.Count} items, {r.Values.Count(x => x.Creator is not null)} with a creator");
             Assert.True(clock.ElapsedMilliseconds < 1000);

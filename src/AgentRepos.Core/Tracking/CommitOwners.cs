@@ -40,9 +40,11 @@ internal sealed class CommitOwners
         // 3. A "git commit" command in this repository that ran at the time of the commit.
         var open = Enumerable.Range(0, commits.Count).Where(i => _owner[i] is null).ToList();
         if (open.Count == 0) return;
-        long min = open.Min(i => Math.Min(Ms(commits[i].CommittedAt), Ms(commits[i].AuthoredAt))), max = open.Max(i => Math.Max(Ms(commits[i].CommittedAt), Ms(commits[i].AuthoredAt)));
-        var calls = store.GetCommitActions(At(min - TimedAction.MaxWindow), At(max + 2000)).Where(a => a.Verb == GitVerb.Commit)
-            .Select(a => new TimedAction(a, folders)).Where(a => a is { Place: Place.Here, Start: not null, IsLong: false }).OrderBy(a => a.Start).ToList();
+        var calls = new List<TimedAction>();
+        foreach (var (from, to) in Periods(open.SelectMany(i => (long[])[Ms(commits[i].CommittedAt), Ms(commits[i].AuthoredAt)])))
+            foreach (var row in store.GetCommitActions(At(from - TimedAction.MaxWindow), At(to + 2000)))
+                if (row.Verb == GitVerb.Commit && new TimedAction(row, folders) is { Place: Place.Here, Start: not null, IsLong: false } call) calls.Add(call);
+        calls.Sort((a, b) => a.Start!.Value.CompareTo(b.Start!.Value));
         if (calls.Count == 0) return;
         var inWorktree = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
         foreach (var w in snapshot.Worktrees) inWorktree[w.Id] = [.. Reachable(w.Head)];
@@ -63,6 +65,16 @@ internal sealed class CommitOwners
             }
             return found is null || unclear ? null : new(found.Row.Agent, found.Row.ConversationId);
         }
+    }
+
+    /// <summary>One old commit must not lead to a query over all years. Times with a gap of more than some hours are separate periods.</summary>
+    internal static List<(long From, long To)> Periods(IEnumerable<long> times)
+    {
+        const long Gap = 6 * 3_600_000;
+        var l = new List<(long From, long To)>();
+        foreach (long t in times.Order())
+            if (l.Count > 0 && t - l[^1].To <= Gap) l[^1] = (l[^1].From, t); else l.Add((t, t));
+        return l;
     }
 
     static bool Fits(CommitClaimRow c, CommitInfo x)

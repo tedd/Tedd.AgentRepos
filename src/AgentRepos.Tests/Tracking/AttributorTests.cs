@@ -416,6 +416,20 @@ public sealed class AttributorTests : IDisposable
     }
 
     [Fact]
+    public void Times_far_apart_are_separate_queries() =>
+        Assert.Equal([(0, 3_600_000), (86_400_000, 86_400_000)], CommitOwners.Periods([86_400_000, 0, 3_600_000]));
+
+    [Fact]
+    public void New_records_are_used_at_once()
+    {
+        var a = new Attributor();
+        var s = new RepoSnapshot { RepoId = "r", Path = Main, State = RepoState.Ok, Branches = [B("feat/x", T)], Worktrees = [M()] };
+        Assert.Empty(a.Attribute(s, [], _s));
+        Run(AgentIds.Claude, "git checkout -b feat/x", T);
+        Assert.Single(a.Attribute(s, [], _s));
+    }
+
+    [Fact]
     public void Rebased_commit_is_found_by_the_author_time()
     {
         Commit("a1", T.AddDays(2), authored: T);

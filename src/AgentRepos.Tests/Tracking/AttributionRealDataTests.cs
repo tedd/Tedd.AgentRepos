@@ -43,13 +43,15 @@ public sealed class AttributionRealDataTests(ITestOutputHelper output)
         var codes = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var check = new SortedDictionary<string, int>(StringComparer.Ordinal);
         void Count(SortedDictionary<string, int> d, string k) => d[k] = d.GetValueOrDefault(k) + 1;
-        double slowest = 0; string size = "";
+        double slowest = 0, sum = 0; string size = "";
+        var attributor = new Attributor();
         using var state = Open("gitstate.json");
         foreach (var g in state.RootElement.EnumerateArray())
         {
             var (snapshot, commits) = Snapshot(g);
             clock.Restart();
-            var a = new Attributor().Attribute(snapshot, commits, store);
+            var a = attributor.Attribute(snapshot, commits, store);
+            sum += clock.Elapsed.TotalMilliseconds;
             if (clock.Elapsed.TotalMilliseconds > slowest) { slowest = clock.Elapsed.TotalMilliseconds; size = $"{snapshot.Branches.Count} branches, {snapshot.Worktrees.Count} worktrees, {commits.Count} commits"; }
             var repo = Path.GetFileName(snapshot.Path);
             foreach (var b in snapshot.Branches)
@@ -72,7 +74,7 @@ public sealed class AttributionRealDataTests(ITestOutputHelper output)
             }
         }
         foreach (var d in (SortedDictionary<string, int>[])[levels, agents, codes, check]) output.WriteLine(string.Join(", ", d.Select(x => x.Key + " = " + x.Value)));
-        output.WriteLine($"slowest {slowest:0} ms ({size}), memory {Environment.WorkingSet >> 20} MB");
+        output.WriteLine($"all repositories {sum:0} ms, slowest {slowest:0} ms ({size}), memory {Environment.WorkingSet >> 20} MB");
         Assert.True(slowest < 1000);
     }
 

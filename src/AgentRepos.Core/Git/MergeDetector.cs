@@ -263,11 +263,11 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
     void CleanUp()
     {
         if (Interlocked.Exchange(ref _cleaned, 1) != 0 || !Directory.Exists(scratchFolder)) return;
-        foreach (var d in Directory.EnumerateDirectories(scratchFolder, "merge-*").ToList())
+        foreach (var d in Directory.EnumerateDirectories(scratchFolder, "*-*").ToList())
             if (Directory.GetCreationTimeUtc(d) < DateTime.UtcNow.AddDays(-1)) Delete(d);
     }
 
-    static void Delete(string folder)
+    internal static void Delete(string folder)
     {
         for (int i = 0; i < 4; i++)
             try

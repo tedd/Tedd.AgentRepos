@@ -16,6 +16,7 @@ public sealed class GitMissingException(string message) : Exception(message);
 public sealed class GitFailedException(int exitCode, string message) : Exception(message)
 {
     public int ExitCode => exitCode;
+    internal static GitFailedException Of(IReadOnlyList<string> args, GitResult r) => new(r.ExitCode, r.Err.Trim() is { Length: > 0 } e ? e : $"git {args[0]} ended with code {r.ExitCode}.");
     /// <summary>The folder belongs to another Windows account, so git refuses to read it.</summary>
     public bool IsDubiousOwnership => Message.Contains("dubious ownership", StringComparison.Ordinal);
     public bool IsNotARepository => Message.Contains("not a git repository", StringComparison.OrdinalIgnoreCase);
@@ -79,7 +80,7 @@ public sealed class GitRunner
     public async Task<string> ReadAsync(string workDir, IReadOnlyList<string> args, string? stdin = null, bool background = false, bool lowIntegrity = false, CancellationToken ct = default)
     {
         var r = await RunAsync(workDir, args, stdin, null, background, lowIntegrity: lowIntegrity, ct: ct).ConfigureAwait(false);
-        return r.Ok ? r.Out : throw new GitFailedException(r.ExitCode, r.Err.Trim() is { Length: > 0 } e ? e : $"git {args[0]} ended with code {r.ExitCode}.");
+        return r.Ok ? r.Out : throw GitFailedException.Of(args, r);
     }
 
     /// <param name="background">Lower priority and a smaller share of the processes.</param>
@@ -115,6 +116,7 @@ public sealed class GitRunner
             "--no-optional-locks",               // status must not rewrite .git/index (it would also trigger our own watcher)
             "-c", "core.fsmonitor=false",        // never start git's fsmonitor daemon
             "-c", "core.quotepath=false",
+            "-c", "core.longpaths=true",         // else git leaves out folders with a path of more than 260 characters
             "-c", "i18n.logOutputEncoding=UTF-8",
             "-c", "log.showSignature=false"])    // would start gpg
             psi.ArgumentList.Add(a);

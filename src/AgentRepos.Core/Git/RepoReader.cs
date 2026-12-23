@@ -11,11 +11,12 @@ public sealed partial class RepoReader : IRepoReader
 {
     readonly GitRunner _git;
     readonly MergeDetector _detector;
+    readonly string _scratch;
 
     /// <param name="scratchFolder">A folder of the app. The merge test writes temporary git objects there, and never into a repository.</param>
     public RepoReader(string scratchFolder) : this(scratchFolder, new GitRunner()) { }
 
-    internal RepoReader(string scratchFolder, GitRunner git) => (_git, _detector) = (git, new MergeDetector(git, scratchFolder));
+    internal RepoReader(string scratchFolder, GitRunner git) => (_git, _detector, _scratch) = (git, new MergeDetector(git, scratchFolder), scratchFolder);
 
     // Task.Run: starting a process blocks for some milliseconds, and the caller can be the UI thread.
 
@@ -71,7 +72,7 @@ public sealed partial class RepoReader : IRepoReader
                 var problems = new ConcurrentQueue<string>();
                 if ((parts & (RefreshParts.Refs | RefreshParts.Worktrees)) != 0) snapshot = await ReadStructureAsync(repo, snapshot, at, parts.HasFlag(RefreshParts.Refs), cache, ct).ConfigureAwait(false);
                 var stashes = parts.HasFlag(RefreshParts.Stashes) ? ReadStashesAsync(at, ct) : null;
-                if (parts.HasFlag(RefreshParts.Status)) snapshot = snapshot with { Worktrees = await ReadStatusAsync(snapshot.Worktrees, scope.WorktreeIds, problems, ct).ConfigureAwait(false) };
+                if (parts.HasFlag(RefreshParts.Status)) snapshot = snapshot with { Worktrees = await ReadStatusAsync(at, snapshot.Worktrees, scope.WorktreeIds, problems, ct).ConfigureAwait(false) };
                 if (stashes is not null) snapshot = snapshot with { Stashes = await stashes.ConfigureAwait(false) };
                 return problems.IsEmpty ? snapshot : snapshot with { Error = string.Join("\n", problems.Distinct().Take(3)) };
             }

@@ -104,6 +104,6 @@ public sealed class EngineNoticeTests : IDisposable
         _h.Change("r1", s => s with { Branches = [.. s.Branches, Branch("feature/x")] });
         _h.Monitor.Tell("r1", new(RefreshParts.Refs));
         await Until(() => e.Index.GetActivity("r1", 10).Count == 1, "activity");
-        await Until(() => e.Index.LoadSnapshots()["r1"].Contains("feature/x"), "saved without the timer of 30 seconds");
+        await Until(() => e.Index.LoadSnapshots().GetValueOrDefault("r1")?.Contains("feature/x") == true, "saved without the timer of 30 seconds");
     }
 }

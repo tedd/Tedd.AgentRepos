@@ -273,6 +273,7 @@ public sealed class EngineScanTests : IDisposable
         IMergeCache cache = e.Index;
         string Key(string id) => PathNorm.Key(_h.Git.Disk[id].CommonDir) + "|main";
         foreach (var id in (string[])["r1", "r2"]) cache.Set(Key(id), "tip", "base", new(MergeState.NotMerged, null, null));
+        await Until(() => e.Index.LoadSnapshots().Count == 3, "saved state");
         e.RemoveRepo("r1");
         await Until(() => cache.Get(Key("r1"), "tip", "base") is null, "rows of the first");
         e.RemoveRepo("r2");
@@ -375,7 +376,7 @@ public sealed class EngineScanTests : IDisposable
         await Until(() => Now(e, "r1", "one").Dirty && e.ScansRunning == 0, "status");
         int saved = _h.Monitor.Saved;
         await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(e.SaveNow)));
-        Assert.Contains("\"Untracked\":7", e.Index.LoadSnapshots()["r1"]);
+        await Until(() => e.Index.LoadSnapshots().GetValueOrDefault("r1")?.Contains("\"Untracked\":7") == true, "saved"); // the call itself waits below one second
         Assert.True(_h.Monitor.Saved > saved);
 
         using (var other = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + _h.Dir["data/index.db"] + ";Pooling=False"))

@@ -86,10 +86,11 @@ internal sealed class CursorFiles(string projects, string chats)
     public Dictionary<string, CliChat> CommandLineChats()
     {
         var all = new Dictionary<string, CliChat>(StringComparer.OrdinalIgnoreCase);
-        foreach (var group in Folders(chats))
+        var chatsByFolder = Folders(chats).SelectMany(Folders).AsParallel().WithDegreeOfParallelism(4).Select(f => (Group: Path.GetDirectoryName(f)!, Chat: ReadMeta(f)));
+        foreach (var group in chatsByFolder.AsEnumerable().GroupBy(c => c.Group, c => c.Chat))
         {
-            var members = Folders(group).Select(ReadMeta).ToList();
-            var hash = Path.GetFileName(group);
+            var members = group.OrderBy(m => m.Id, StringComparer.Ordinal).ToList();
+            var hash = Path.GetFileName(group.Key);
             var folder = members.Select(m => m.Folder).FirstOrDefault(f => f is not null && Md5(f).Equals(hash, StringComparison.OrdinalIgnoreCase)) ?? members.Select(m => m.Folder).FirstOrDefault(f => f is not null);
             foreach (var m in members) all[m.Id] = m.Folder is null ? m with { Folder = folder } : m;
         }

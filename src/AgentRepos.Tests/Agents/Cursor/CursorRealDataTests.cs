@@ -24,7 +24,36 @@ public sealed class CursorRealDataTests(ITestOutputHelper output)
 
     static string[] SideFiles => [.. Directory.GetFiles(Path.GetDirectoryName(Database)!, "state.vscdb*").Select(f => new FileInfo(f)).Select(f => $"{f.Name} {f.Length} {f.LastWriteTimeUtc.Ticks}")];
 
-    sealed class FirstBatch : IProgress<SyncProgress> { public int Reports; public void Report(SyncProgress value) => Interlocked.Increment(ref Reports); }
+    sealed class Reports : IProgress<SyncProgress> { public int Count; public void Report(SyncProgress value) => Interlocked.Increment(ref Count); }
+
+    /// <summary>Measures the time in the index. Without an inner index it only counts, which shows the speed of the reader alone.</summary>
+    sealed class TimedIndex(IAgentIndex? inner) : IAgentIndex
+    {
+        long _ticks;
+        public int Commits, Records;
+        public double Seconds => Stopwatch.GetElapsedTime(0, Interlocked.Read(ref _ticks)).TotalSeconds;
+        public string Last = "";
+        public FileCursor? GetCursor(string path) => inner?.GetCursor(path);
+        public IReadOnlyDictionary<string, FileCursor> GetCursors(string pathPrefix) => inner?.GetCursors(pathPrefix) ?? new Dictionary<string, FileCursor>();
+        public string? GetState(string key) => inner?.GetState(key);
+        public void Commit(ImportBatch batch)
+        {
+            long start = Stopwatch.GetTimestamp();
+            Interlocked.Increment(ref Commits); Interlocked.Add(ref Records, batch.Count);
+            Last = $"{batch.Conversations.Count} chats, {batch.Messages.Count} messages, {batch.Cursors.Count} cursors, {batch.ResetConversations.Count} resets, {batch.State.Count} states";
+            inner?.Commit(batch);
+            Interlocked.Add(ref _ticks, Stopwatch.GetTimestamp() - start);
+        }
+    }
+
+    [Fact(Explicit = true)]
+    public async Task Read_without_index()
+    {
+        var index = new TimedIndex(null);
+        var time = Stopwatch.StartNew();
+        await new CursorSource(AgentPaths.Current).SyncAsync(index, SyncRequest.Everything, null, TestContext.Current.CancellationToken);
+        output.WriteLine($"{time.Elapsed.TotalSeconds:0.0} s, {index.Records} records, peak working set {Process.GetCurrentProcess().PeakWorkingSet64 >> 20} MB");
+    }
 
     [Fact(Explicit = true)]
     public async Task Sync_twice()
@@ -34,26 +63,26 @@ public sealed class CursorRealDataTests(ITestOutputHelper output)
         var before = SideFiles;
         using var store = new IndexStore(path);
         var source = new CursorSource(AgentPaths.Current);
-        var index = store.ForAgent(AgentIds.Cursor);
+        var index = new TimedIndex(store.ForAgent(AgentIds.Cursor));
         var process = Process.GetCurrentProcess();
         output.WriteLine($"Probe: found {source.Probe().Found}; Cursor runs: {ForeignDb.IsProcessRunning("Cursor")}");
 
         var time = Stopwatch.StartNew();
-        double first = 0; int commits = 0, newestFirst = 0;
-        store.ConversationsChanged += ids => { if (first == 0) first = time.Elapsed.TotalSeconds; Interlocked.Increment(ref commits); };
-        var progress = new FirstBatch();
+        double first = 0; 
+        store.ConversationsChanged += ids => { if (first == 0) first = time.Elapsed.TotalSeconds; };
+        var progress = new Reports();
         var cpu = process.TotalProcessorTime;
         long allocated = GC.GetTotalAllocatedBytes();
         await source.SyncAsync(index, SyncRequest.Everything, progress, ct);
         process.Refresh();
-        output.WriteLine($"First sync: {time.Elapsed.TotalSeconds:0.0} s, CPU {(process.TotalProcessorTime - cpu).TotalSeconds:0.0} s, first text after {first:0.00} s, commits {commits}, reports {progress.Reports}, peak working set {process.PeakWorkingSet64 >> 20} MB, allocated {(GC.GetTotalAllocatedBytes() - allocated) >> 20} MB, newest first {newestFirst == 0}");
+        output.WriteLine($"First sync: {time.Elapsed.TotalSeconds:0.0} s, CPU {(process.TotalProcessorTime - cpu).TotalSeconds:0.0} s, first text after {first:0.00} s, {index.Commits} commits with {index.Records} records and {index.Seconds:0.0} s in the index (sum of all threads), reports {progress.Count}, peak working set {process.PeakWorkingSet64 >> 20} MB, allocated {(GC.GetTotalAllocatedBytes() - allocated) >> 20} MB");
         Counts(path);
 
         long version = store.Version;
-        for (int i = 0; i < 3; i++) { time.Restart(); await source.SyncAsync(index, SyncRequest.Everything, null, ct); output.WriteLine($"Full sync without changes: {time.Elapsed.TotalMilliseconds:0} ms, commits {store.Version - version}"); }
+        for (int i = 0; i < 3; i++) { time.Restart(); await source.SyncAsync(index, SyncRequest.Everything, null, ct); output.WriteLine($"Full sync without changes: {time.Elapsed.TotalMilliseconds:0} ms, commits {store.Version - version} {index.Last}"); }
         time.Restart();
         await source.SyncAsync(index, new(false, [Path.GetDirectoryName(Database)!], []), null, ct);
-        output.WriteLine($"Sync after a report about the database folder: {time.Elapsed.TotalMilliseconds:0} ms, commits {store.Version - version}");
+        output.WriteLine($"Sync after a report about the database folder: {time.Elapsed.TotalMilliseconds:0} ms, commits {store.Version - version} {index.Last}");
 
         // As if Cursor had written: every row of the list of chats is compared, and nothing differs.
         var b = new ImportBatch(); b.State["database"] = "forgotten"; index.Commit(b);
@@ -69,6 +98,24 @@ public sealed class CursorRealDataTests(ITestOutputHelper output)
         output.WriteLine($"Live sessions: {live.Count} in {time.Elapsed.TotalMilliseconds:0} ms");
         output.WriteLine($"Side files of the database unchanged: {before.SequenceEqual(SideFiles)}");
         output.WriteLine($"Index size {new FileInfo(path).Length >> 20} MB");
+    }
+
+    [Fact(Explicit = true)]
+    public void Parts_of_a_repeated_sync()
+    {
+        var files = new CursorFiles(Path.Combine(AgentPaths.Current.UserProfile, ".cursor", "projects"), Path.Combine(AgentPaths.Current.UserProfile, ".cursor", "chats"));
+        for (int i = 0; i < 4; i++)
+        {
+            var time = Stopwatch.StartNew();
+            int n = files.All(CancellationToken.None).Count;
+            var transcripts = time.Elapsed.TotalMilliseconds;
+            time.Restart();
+            int m = files.CommandLineChats().Count;
+            var chats = time.Elapsed.TotalMilliseconds;
+            time.Restart();
+            bool runs = ForeignDb.IsProcessRunning("Cursor");
+            output.WriteLine($"{n} transcripts {transcripts:0} ms, {m} command line chats {chats:0} ms, process check {time.Elapsed.TotalMilliseconds:0} ms ({runs}), stamp {(CursorSource.DatabaseStamp(Database, runs) is not null)}");
+        }
     }
 
     void Counts(string path)

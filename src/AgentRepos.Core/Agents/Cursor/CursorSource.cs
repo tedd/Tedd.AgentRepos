@@ -18,6 +18,8 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
     const string ReaderVersion = "1";
     const string ReaderState = "reader", DatabaseState = "database", RecencyState = "recency", WorktreeState = "worktrees", PullRequestState = "pullrequests";
     const int BatchRecords = 4000, BatchCharacters = 4_000_000;
+    /// <summary>The first batches are small, so that the user soon sees something.</summary>
+    const int FirstChats = 50, FirstBatchRecords = 300;
     /// <summary>Cursor can write messages without a new time in the list of chats. So chats of the last hour are always compared.</summary>
     static readonly TimeSpan Recheck = TimeSpan.FromHours(1);
     static readonly TimeSpan LiveWindow = TimeSpan.FromMinutes(10), BusyWindow = TimeSpan.FromSeconds(30);
@@ -70,7 +72,7 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
         readonly RepoFolders _repos = new();
         readonly string _database = source._database;
         readonly bool _running = source.IsCursorRunning();
-        IReadOnlyDictionary<string, FileCursor>? _chatCursors, _fileCursors;
+        IReadOnlyDictionary<string, FileCursor>? _chatCursors, _fileCursors, _metaCursors;
         bool? _readable;
         Lazy<Dictionary<string, string>> _slugs = new(() => []);
         int _done, _next;
@@ -86,7 +88,12 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
 
             var end = new ImportBatch();
             var work = new Dictionary<string, Work>(StringComparer.OrdinalIgnoreCase);
-            if (full) { _chatCursors = index.GetCursors(ChatImporter.CursorPath(_database, "")); _fileCursors = index.GetCursors(source._files.Projects + Path.DirectorySeparatorChar); }
+            if (full)
+            {
+                _chatCursors = index.GetCursors(ChatImporter.CursorPath(_database, ""));
+                _fileCursors = index.GetCursors(source._files.Projects + Path.DirectorySeparatorChar);
+                _metaCursors = index.GetCursors(source._files.Chats + Path.DirectorySeparatorChar);
+            }
 
             IReadOnlyList<ChatHeader> headers = [];
             // The database is opened only when it has news. Opening it while Cursor runs changes the time of a side file, which is reported as a change again.
@@ -174,7 +181,7 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
                 if (source.Now() - f.Written < LiveWindow) source.Remember(f, null, cli.GetValueOrDefault(f.Id)?.Folder);
                 if (work.TryGetValue(f.Id, out var w)) { work[f.Id] = w with { File = f }; continue; }
                 // The transcript of a chat in the database is not read. But when it is reported as changed, the chat has news.
-                bool news = ChatCursor(f.Id) is { Offset: > 0 } ? _chatCursors is null : !f.IsCurrent(Cursor(f.Path)) || MetaChanged(cli.GetValueOrDefault(f.Id));
+                bool news = ChatState.InDatabase(ChatCursor(f.Id)) ? _chatCursors is null : !f.IsCurrent(Cursor(f.Path)) || MetaChanged(cli.GetValueOrDefault(f.Id));
                 if (news) work[f.Id] = new(f.Id, f.Written, null, f, cli.GetValueOrDefault(f.Id));
             }
             foreach (var c in cli.Values)
@@ -182,7 +189,7 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
                 else if (work.TryGetValue(c.Id, out var w) && w.Cli is null) work[c.Id] = w with { Cli = c };
         }
 
-        bool MetaChanged(CliChat? c) => c?.MetaCursor is { } m && index.GetCursor(m.Path) is var old && (old is null || old.Size != m.Size || old.LastWriteUtcTicks != m.LastWriteUtcTicks);
+        bool MetaChanged(CliChat? c) => c?.MetaCursor is { } m && (_metaCursors is null ? index.GetCursor(m.Path) : _metaCursors.GetValueOrDefault(m.Path)) is var old && (old is null || old.Size != m.Size || old.LastWriteUtcTicks != m.LastWriteUtcTicks);
 
         Dictionary<string, string> Slugs(IReadOnlyList<ChatHeader> headers, Dictionary<string, CliChat> cli)
         {
@@ -232,15 +239,24 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
                     if (current!.Header is { } h) lock (_repos) _failedRecency = Math.Min(_failedRecency, h.Recency);
                     current = Take();
                 }
-                if (batch.Count >= BatchRecords || characters >= BatchCharacters || current is null) Flush();
+                if (Full() || current is null) Flush();
             }
 
-            void Flush() { if (!batch.IsEmpty) index.Commit(batch); batch = new ImportBatch(); characters = 0; }
+            void Flush()
+            {
+                // The commit holds the lock of the index. A slow thread there would block all others.
+                Thread.CurrentThread.Priority = ThreadPriority.Normal;
+                if (!batch.IsEmpty) index.Commit(batch);
+                Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+                batch = new ImportBatch(); characters = 0;
+            }
+
+            bool Full() => batch.Count >= (Volatile.Read(ref _done) < FirstChats ? FirstBatchRecords : BatchRecords) || characters >= BatchCharacters;
 
             // A connection stays open for a short time only: Cursor can start and write at any moment.
             void Some(CursorDb? db)
             {
-                for (long start = Stopwatch.GetTimestamp(); current is not null && batch.Count < BatchRecords && characters < BatchCharacters && Stopwatch.GetElapsedTime(start) < TimeSpan.FromMilliseconds(500); current = Take())
+                for (long start = Stopwatch.GetTimestamp(); current is not null && !Full() && Stopwatch.GetElapsedTime(start) < TimeSpan.FromMilliseconds(500); current = Take())
                     One(db, current);
             }
 

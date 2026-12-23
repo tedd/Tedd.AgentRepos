@@ -9,6 +9,8 @@ internal sealed class ChatState
 {
     const string Version = "1";
 
+    /// <summary>The database has the messages of this chat, so a transcript is not needed. The list of messages can still be empty.</summary>
+    public bool HasMessages;
     /// <summary>Hash of the stored messages that Cursor's list does not have.</summary>
     public ulong Leftovers;
     /// <summary>The chat has text, and its title and note are written.</summary>
@@ -19,6 +21,8 @@ internal sealed class ChatState
 
     static string Prefix(ulong header) => $"{Version}|{header:x16}|";
     public static bool HasHeader(FileCursor? c, ulong header) => c?.State?.StartsWith(Prefix(header), StringComparison.Ordinal) == true;
+    /// <summary>The same as <see cref="HasMessages"/> without parsing: it is always the first property.</summary>
+    public static bool InDatabase(FileCursor? c) => c?.State is { Length: > 19 } s && s.StartsWith(Version + "|", StringComparison.Ordinal) && s.AsSpan(Version.Length + 18).StartsWith("{\"m\"");
 
     public string Write(ulong header)
     {
@@ -26,6 +30,7 @@ internal sealed class ChatState
         using (var w = new Utf8JsonWriter(m))
         {
             w.WriteStartObject();
+            if (HasMessages) w.WriteBoolean("m", true);
             if (Leftovers != 0) w.WriteNumber("l", Leftovers);
             if (Described) w.WriteBoolean("d", true);
             if (Open.Count > 0) { w.WriteStartArray("o"); foreach (var o in Open) w.WriteStringValue(o); w.WriteEndArray(); }
@@ -46,6 +51,7 @@ internal sealed class ChatState
             foreach (var p in d.RootElement.EnumerateObject())
                 switch (p.Name)
                 {
+                    case "m": r.HasMessages = p.Value.GetBoolean(); break;
                     case "l": r.Leftovers = p.Value.GetUInt64(); break;
                     case "d": r.Described = p.Value.GetBoolean(); break;
                     case "o": foreach (var x in p.Value.EnumerateArray()) r.Open.Add(x.GetString()!); break;
@@ -84,7 +90,7 @@ internal sealed class ChatImporter(RepoFolders repos, string dbPath, Func<DateTi
         foreach (var r in rest) restHash += CursorJson.Hash(r);
 
         var saved = ChatState.Parse(cursor?.State);
-        bool goOn = saved is not null && cursor!.Offset > 0 && cursor.Offset <= order.Count && saved.Leftovers == restHash && cursor.HeadHash == HashOf(order, (int)cursor.Offset);
+        bool goOn = saved is { HasMessages: true } && cursor!.Offset <= order.Count && saved.Leftovers == restHash && cursor.HeadHash == HashOf(order, (int)cursor.Offset);
         int from = goOn ? (int)cursor!.Offset : 0;
         if (goOn && from == order.Count && saved!.Open.Count == 0 && ChatState.HasHeader(cursor, h.Hash)) return true;
         var state = new ChatState { Leftovers = restHash, Described = goOn && saved!.Described };
@@ -115,7 +121,7 @@ internal sealed class ChatImporter(RepoFolders repos, string dbPath, Func<DateTi
             foreach (var f in detail.Files)
                 if (PathNorm.Key(f).Length > 0 && !tally.Has(PathUse.Edit, f)) w.Edit(f, null);
 
-        bool has = goOn || found > 0;
+        bool has = state.HasMessages = goOn || found > 0;
         if (!goOn && has && (cursor is not null || transcriptRead)) b.ResetConversations.Add(h.Id);
         Describe();
         return has;

@@ -228,6 +228,26 @@ public sealed class CursorSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task Chat_with_messages_but_without_a_list_is_read_once_and_not_from_its_transcript()
+    {
+        const string id = "chat-no-list";
+        _f.Write(w => { w.Header(id, new { name = "x" }); w.Bubble(id, "u1", User("not in a list", T)); w.Bubble(id, "t1", Edit("D:/src/app/a.cs", T.AddMinutes(1))); });
+        var path = _f.Transcript("d-src-app", id, CursorFixture.Ask("the same question"));
+        await _f.Sync();
+        long version = _f.Index.Version;
+        await _f.Sync();
+        await _f.SyncChanged(Path.GetDirectoryName(path)!);
+        Assert.Equal(version, _f.Index.Version);
+        Assert.Equal(["not in a list", "Edit: D:/src/app/a.cs"], _f.Texts(id));
+        Assert.Equal(1, Assert.Single(_f.Index.GetEdits("d:/src/app", [])).Count);
+        // The list arrives later.
+        _f.Write(w => { w.Part(id, 0, "u1", "t1", "a1"); w.Bubble(id, "a1", Says("answer", T)); });
+        await _f.SyncChanged(_f.Storage, Path.GetDirectoryName(path)!);
+        Assert.Equal(["not in a list", "Edit: D:/src/app/a.cs", "answer"], _f.Texts(id));
+        Assert.Equal(1, Assert.Single(_f.Index.GetEdits("d:/src/app", [])).Count);
+    }
+
+    [Fact]
     public async Task Injected_messages_thinking_and_empty_texts_are_left_out()
     {
         const string id = "chat-injected";

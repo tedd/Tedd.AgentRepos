@@ -6,6 +6,8 @@ public sealed class AgentPicker : HorizontalStackLayout
     readonly Dictionary<string, (IconButton Button, AgentIcon Icon)> _parts = [];
     HashSet<string> _selected = [];
 
+    /// <summary>The agents to choose from, in this order. A selected agent that is not in a new list is not selected any more.</summary>
+    public IReadOnlyList<string> Agents { get => [.. _parts.Keys]; set { if (!_parts.Keys.SequenceEqual(value)) Make(value); } }
     public IReadOnlySet<string> Selected { get => _selected; set { _selected = [.. value]; Paint(); } }
     /// <summary>The user changed the filter.</summary>
     public event Action? Changed;
@@ -15,7 +17,14 @@ public sealed class AgentPicker : HorizontalStackLayout
         Spacing = 2;
         VerticalOptions = LayoutOptions.Center;
         SemanticProperties.SetDescription(this, "Filter by agent");
-        foreach (var a in AgentIds.Trackable)
+        Make(AgentIds.Trackable);
+    }
+
+    void Make(IReadOnlyList<string> agents)
+    {
+        _parts.Clear();
+        Children.Clear();
+        foreach (var a in agents)
         {
             var b = new IconButton { Kind = ButtonKind.Quiet, WidthRequest = 30, HeightRequest = 30, AutomationId = "agent-" + a };
             var i = new AgentIcon { Agent = a, InputTransparent = true, HorizontalOptions = LayoutOptions.Center };
@@ -24,6 +33,7 @@ public sealed class AgentPicker : HorizontalStackLayout
             _parts[a] = (b, i);
             Children.Add(new Grid { b, i });
         }
+        _selected.IntersectWith(agents);
         Paint();
     }
 

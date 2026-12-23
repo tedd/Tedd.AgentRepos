@@ -87,7 +87,7 @@ public sealed class GitRunnerTests : IDisposable
     {
         Assert.True(LowIntegrityProcess.Protects(_dir.Path));
         Assert.False(LowIntegrityProcess.Protects("relative"));
-        foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Network || d.IsReady && d.DriveFormat is "FAT32" or "exFAT")) Assert.False(LowIntegrityProcess.Protects(d.Name));
+        foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady && d.DriveFormat is ("FAT32" or "exFAT"))) Assert.False(LowIntegrityProcess.Protects(d.Name)); // no network drives: a test must not use the network
     }
 
     [Theory]

@@ -53,16 +53,19 @@ public static class TodoBuilder
         {
             _repos = repos; _live = live; _marks = marks; _idle = idle; _now = now;
             _agentWorktrees = agentWorktrees.Where(w => w.DeletionRisk is not null).ToLookup(w => w.PathKey, StringComparer.Ordinal);
-            foreach (var r in repos) if (r.Snapshot.State == RepoState.Ok) foreach (var w in r.Snapshot.Worktrees) _known.Add(PathNorm.Key(w.Path));
+            foreach (var r in repos) if (IsKnown(r.Snapshot)) foreach (var w in r.Snapshot.Worktrees) _known.Add(PathNorm.Key(w.Path));
             // A session belongs to the innermost worktree. A worktree inside the main checkout must not make the main checkout busy.
             foreach (var s in live)
                 for (var k = PathNorm.Key(s.Folder); k.Length > 0; k = k.LastIndexOf('/') is > 0 and var i ? k[..i] : "")
                     if (_known.Contains(k)) { _liveAt.TryAdd(k, s.Agent); break; }
         }
 
+        /// <summary>After a failed scan the snapshot keeps the data of the last good one. The work is still there, also when git answered too late once.</summary>
+        static bool IsKnown(RepoSnapshot s) => s is { State: RepoState.Ok } or { State: RepoState.Error, CommonDir.Length: > 0 };
+
         public List<TodoItem> Build(IReadOnlyList<OrphanFolder> orphans)
         {
-            foreach (var r in _repos) if (r.Snapshot.State == RepoState.Ok) Repo(r);
+            foreach (var r in _repos) if (IsKnown(r.Snapshot)) Repo(r);
             foreach (var o in orphans) Orphan(o);
             return [.. _out.OrderBy(e => e.Item.Urgency).ThenBy(e => Array.IndexOf(Order, e.Item.Kind)).ThenBy(e => e.Rank).ThenByDescending(e => Math.Max(e.Item.Files, e.Item.Commits))
                 .ThenBy(e => e.Item.LastActivity ?? DateTimeOffset.MinValue).ThenBy(e => e.Item.RepoName, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Item.Title, StringComparer.OrdinalIgnoreCase).Select(e => e.Item)];
@@ -262,8 +265,12 @@ public static class TodoBuilder
         // ---------- items ----------
 
         void Add(RepoView r, string itemKey, TodoKind kind, string title, string why, string tip, int files, DateTimeOffset? newest, bool busy, DateTimeOffset? last, ItemAttribution a,
-            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false, Urgency? urgency = null) =>
+            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false, Urgency? urgency = null)
+        {
+            // "You can delete it" needs facts of now.
+            if (r.Snapshot.State != RepoState.Ok && UrgencyOf(kind, busy) == Urgency.Cleanup) return;
             Add(r.Config.Id, r.Config.DisplayName, itemKey, kind, title, why, tip, files, newest, busy, last, a, rank, branch, path, commits, risk, unmerged, urgency);
+        }
 
         void Add(string repoId, string repoName, string itemKey, TodoKind kind, string title, string why, string tip, int files, DateTimeOffset? newest, bool busy, DateTimeOffset? last, ItemAttribution a,
             int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false, Urgency? fixedUrgency = null)

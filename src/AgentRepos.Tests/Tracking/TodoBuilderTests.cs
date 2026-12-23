@@ -361,6 +361,22 @@ public sealed class TodoBuilderTests
     }
 
     [Fact]
+    public void Failed_scan_keeps_the_work_that_is_known_but_not_the_advice_to_delete()
+    {
+        var r = Repo([B("x", MergeState.NotMerged, 1, 1), B("done", MergeState.Merged, worktree: "d"), B("empty", MergeState.NoCommits)],
+            [Home(Dirty(3)), W("d", "done"), W("gone", null) with { Exists = false, Work = null }, W("unread", null) with { Work = null }], RepoState.Error);
+        // "unread" is not a fact: the scan did not come to it.
+        Assert.Equal(["Main checkout (main)", "x"], Build(r).Select(i => i.Title).Order());
+        // The folder of the worktree is still known, so it is no orphan, and a session in it does not count for the main folder.
+        var known = Build(r with { Snapshot = r.Snapshot with { Worktrees = [Home(Dirty(3)), W("in", null, Dirty(1)) with { Path = @"D:\src\App\.claude\worktrees\in" }] } }, [new(AgentIds.Claude, "s", null, @"D:\src\App\.claude\worktrees\in", true, Now)],
+            orphans: [new(@"D:\src\App\.claude\worktrees\in", null, null, Ago(5), "Listed")]);
+        Assert.Equal([(TodoKind.MainUncommitted, false), (TodoKind.WorktreeUncommitted, true)], known.Where(i => i.Files > 0).Select(i => (i.Kind, i.InProgress)));
+        Assert.DoesNotContain(known, i => i.Kind == TodoKind.OrphanFolder);
+        // Without a git folder nothing was ever read.
+        Assert.Empty(Build(r with { Snapshot = r.Snapshot with { CommonDir = "" } }));
+    }
+
+    [Fact]
     public void Repository_with_a_problem_gives_nothing() =>
         Assert.Empty(Build(Repo([B("feat/x", MergeState.NotMerged, 1, 1)], [Home(Dirty(3)), W("w", null, Dirty(1))], RepoState.Missing)));
 

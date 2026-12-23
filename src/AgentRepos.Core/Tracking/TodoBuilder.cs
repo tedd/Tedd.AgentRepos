@@ -228,7 +228,7 @@ public static class TodoBuilder
             var item = new TodoItem
             {
                 RepoId = repoId, RepoName = repoName, ItemKey = itemKey, Kind = kind, Urgency = urgency, Title = title, Why = why, Branch = branch, Path = path, Files = files, Commits = commits,
-                LastActivity = last, InProgress = busy, DeletionRisk = risk, Attribution = a, Fingerprint = Fingerprint(kind, tip, files, newest)
+                LastActivity = last, InProgress = busy && urgency != Urgency.Cleanup, DeletionRisk = risk, Attribution = a, Fingerprint = Fingerprint(kind, tip, files, newest)
             };
             if (_marks.TryGetValue(item.Key, out var m) && m.Fingerprint == item.Fingerprint)
                 if (m.State == TodoState.Done) item = item with { State = TodoState.Done };

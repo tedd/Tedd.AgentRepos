@@ -166,6 +166,9 @@ public sealed class TodoBuilderTests
         var gone = W("w", "feat/x") with { Exists = false, Work = null };
         var items = Build(Repo([B("feat/x", MergeState.NotMerged, 2, 2, worktree: "w")], [Home(), gone]));
         Assert.Equal([TodoKind.BranchUnpushed, TodoKind.CleanupMissingFolder], items.Select(i => i.Kind));
+        // Nobody works in a folder that is gone.
+        items = Build(Repo([B("feat/x", MergeState.NotMerged, 2, 2, days: 0.1, worktree: "w")], [Home(), gone]));
+        Assert.Equal([(TodoKind.BranchUnpushed, true), (TodoKind.CleanupMissingFolder, false)], items.Select(i => (i.Kind, i.InProgress)));
         // Commits of a detached HEAD are lost with the entry, so this is not clutter.
         var i = Assert.Single(Build(Repo([], [Home(), W("w", null, unique: 1) with { Exists = false, Work = null }])));
         Assert.Equal((TodoKind.DetachedCommits, Urgency.AtRisk), (i.Kind, i.Urgency));

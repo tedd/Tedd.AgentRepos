@@ -18,7 +18,7 @@ namespace AgentRepos.Tests.Tracking;
 /// </summary>
 public sealed class AttributionRealDataTests(ITestOutputHelper output)
 {
-    static readonly string? Data = Environment.GetEnvironmentVariable("AGENTREPOS_ATTRIBUTION_DATA");
+    internal static readonly string? Data = Environment.GetEnvironmentVariable("AGENTREPOS_ATTRIBUTION_DATA");
 
     [Fact(Explicit = true)]
     public void Levels_and_precision_on_this_computer()
@@ -80,7 +80,7 @@ public sealed class AttributionRealDataTests(ITestOutputHelper output)
 
     // ---------- git state ----------
 
-    static (RepoSnapshot, List<CommitInfo>) Snapshot(JsonElement g)
+    internal static (RepoSnapshot Snapshot, List<CommitInfo> Commits) Snapshot(JsonElement g)
     {
         string path = Text(g, "dir")!;
         var locals = g.GetProperty("bases").EnumerateArray().Select(x => x.GetString()!).Where(x => x.StartsWith("refs/heads/")).Select(x => x[11..]).ToList();
@@ -121,22 +121,29 @@ public sealed class AttributionRealDataTests(ITestOutputHelper output)
     static DateTimeOffset? Birth(JsonElement log) =>
         log.TryGetProperty("zero", out var z) && z.GetBoolean() ? DateTimeOffset.FromUnixTimeSeconds(Number(log.GetProperty("first"), "t")) : null;
 
-    /// <summary>Reads the parents of the commits, which the extract does not have. Read-only.</summary>
+    /// <summary>Reads the parents of the commits, which the extract does not have.</summary>
     static List<CommitInfo> OpenCommits(string repo, JsonElement g)
     {
-        var start = new ProcessStartInfo("git") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
-        foreach (var a in (string[])["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, "log", "--branches", "--format=%H%x1f%P%x1f%at%x1f%ct%x1f%an%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x3B)", "--not", .. g.GetProperty("bases").EnumerateArray().Select(x => x.GetString()!)]) start.ArgumentList.Add(a);
-        start.Environment["GIT_OPTIONAL_LOCKS"] = "0"; start.Environment["GIT_NO_LAZY_FETCH"] = "1"; start.Environment["GIT_TERMINAL_PROMPT"] = "0";
-        using var p = Process.Start(start)!;
-        var errors = p.StandardError.ReadToEndAsync();
         var l = new List<CommitInfo>();
-        while (p.StandardOutput.ReadLine() is { } line)
+        foreach (var line in Git(repo, ["log", "--branches", "--format=%H%x1f%P%x1f%at%x1f%ct%x1f%an%x1f%(trailers:key=Co-authored-by,valueonly,separator=%x3B)", "--not", .. g.GetProperty("bases").EnumerateArray().Select(x => x.GetString()!)]).Split('\n'))
         {
             var x = line.Split((char)31);
             if (x.Length == 6) l.Add(new(x[0], x[1].Split(' ', StringSplitOptions.RemoveEmptyEntries), DateTimeOffset.FromUnixTimeSeconds(long.Parse(x[2])), DateTimeOffset.FromUnixTimeSeconds(long.Parse(x[3])), x[4], "", "", x[5]));
         }
-        p.WaitForExit();
         return l;
+    }
+
+    /// <summary>Read-only: git takes no locks, writes no index and does not use the network.</summary>
+    internal static string Git(string repo, params string[] args)
+    {
+        var start = new ProcessStartInfo("git") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
+        foreach (var a in (string[])["--no-optional-locks", "-c", "core.fsmonitor=false", "-C", repo, .. args]) start.ArgumentList.Add(a);
+        start.Environment["GIT_OPTIONAL_LOCKS"] = "0"; start.Environment["GIT_NO_LAZY_FETCH"] = "1"; start.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        using var p = Process.Start(start)!;
+        var errors = p.StandardError.ReadToEndAsync();
+        var text = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return text;
     }
 
     // ---------- agents ----------
@@ -275,7 +282,7 @@ public sealed class AttributionRealDataTests(ITestOutputHelper output)
         foreach (var (agent, b) in batches) store.ForAgent(agent).Commit(b);
     }
 
-    static JsonDocument Open(string name) { using var f = File.OpenRead(Path.Combine(Data!, name)); return JsonDocument.Parse(f); }
+    internal static JsonDocument Open(string name) { using var f = File.OpenRead(Path.Combine(Data!, name)); return JsonDocument.Parse(f); }
     static IEnumerable<JsonElement> Lines(string name) { foreach (var l in File.ReadLines(Path.Combine(Data!, name))) { using var d = JsonDocument.Parse(l); yield return d.RootElement; } }
     static string? Text(JsonElement e, string name) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
     static long Number(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? (long)v.GetDouble() : 0;

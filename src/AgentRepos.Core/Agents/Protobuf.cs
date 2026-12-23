@@ -66,6 +66,6 @@ public ref struct Pb
     {
         if (ts.IsEmpty) return null;
         long s = (long)Num(ts, 1);
-        return s <= 0 ? null : DateTimeOffset.FromUnixTimeSeconds(s).AddTicks((long)Num(ts, 2) / 100);
+        return s is <= 0 or > 250_000_000_000 ? null : DateTimeOffset.FromUnixTimeSeconds(s).AddTicks((long)Num(ts, 2) / 100);
     }
 }

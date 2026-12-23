@@ -17,7 +17,8 @@ public static class ForeignDb
         var wal = new FileInfo(path + "-wal");
         // Side files that exist already are not created by us. Without them, a read-only open creates them.
         bool sideFilesExist = wal.Exists && File.Exists(path + "-shm");
-        bool live = wal.Exists && wal.Length > 0 || ownerRunning && sideFilesExist;
+        // A WAL without "-shm" was left by a crash. Its data is not seen until the owner opens the database again.
+        bool live = sideFilesExist && (wal.Length > 0 || ownerRunning);
         string uri = "file:///" + Uri.EscapeDataString(path.Replace('\\', '/')).Replace("%2F", "/").Replace("%3A", ":")
             + (live ? "?mode=ro" : "?mode=ro&immutable=1");
         var c = new SqliteConnection(new SqliteConnectionStringBuilder

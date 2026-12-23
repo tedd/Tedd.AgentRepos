@@ -32,6 +32,8 @@ public partial class MainPage : ContentPage
         {
             Browser = e.WebView;
             e.WebView.CoreWebView2.ProcessFailed += (_, f) => OnProcessFailed(e.WebView, f);
+            // app.js reports the errors of the page. Blazor writes them only to the console of the browser, and ignores this message.
+            e.WebView.CoreWebView2.WebMessageReceived += (_, m) => { if (m.TryGetWebMessageAsString() is { } t && t.StartsWith("error:", StringComparison.Ordinal)) AppLog.Warn("page", t[6..]); };
             e.WebView.DefaultBackgroundColor = Microsoft.UI.Colors.Transparent;
             var s = e.WebView.CoreWebView2.Settings;
             s.AreBrowserAcceleratorKeysEnabled = false;

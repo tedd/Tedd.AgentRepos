@@ -2,6 +2,13 @@
 (() => {
   'use strict';
 
+  // ---------- errors go to the log file of the app. Blazor writes its errors with console.error. ----------
+  const report = (...a) => window.chrome?.webview?.postMessage('error:' + a.map(x => x?.stack || String(x)).join(' ').slice(0, 4000));
+  const write = console.error;
+  console.error = (...a) => { write.apply(console, a); report(...a); };
+  addEventListener('error', e => report(e.error ?? e.message));
+  addEventListener('unhandledrejection', e => report(e.reason));
+
   // ---------- tooltips: any element with data-tip. The first line is the title. ----------
   const tip = document.createElement('div');
   tip.id = 'tip'; tip.popover = 'manual'; tip.setAttribute('role', 'tooltip');

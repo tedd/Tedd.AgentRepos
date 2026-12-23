@@ -22,7 +22,12 @@
         <div class="foot" role="status">
             @if (_scans > 0) { <span class="row"><span class="spin"></span>Reading @ItemText.Count(_scans, "repository", "repositories")</span> }
             @foreach (var a in _syncing) { <span class="row" data-tip="@a.Progress?.Stage"><span class="spin"></span><span class="cut">@AgentIds.DisplayName(a.Agent) chats@(a.Progress is { Total: > 0 } p ? $" {100L * p.Done / p.Total} %" : "")</span></span> }
-            @if (_scans == 0 && _syncing.Count == 0) { <span class="row" data-tip="@_monitorTip"><Icon Name="@(_monitorProblem ? "warning" : "check")" />@(_monitorProblem ? "Monitoring has a problem" : "Watching for changes")</span> }
+            @if (_scans == 0 && _coverage.Text is { } gap) { <span class="row" data-tip="@("Not known now\n" + gap)">@if (_gap is null) { <span class="spin"></span> } else { <Icon Name="warning" /> }<span>@gap</span></span> }
+            @if (_monitorProblem) { <span class="row" data-tip="@_monitorTip"><Icon Name="warning" />Monitoring has a problem</span> }
+            else if (_scans == 0 && _syncing.Count == 0 && _coverage.Complete)
+            {
+                <span class="row" data-tip="@_monitorTip"><Icon Name="@(_monitorTip is null ? "warning" : "check")" />@(_monitorTip is null ? "Not watching for changes" : "Watching for changes")</span>
+            }
         </div>
     </nav>
     <main>@Body</main>
@@ -32,7 +37,7 @@
     @foreach (var m in Ui.Messages)
     {
         <div class="toast" @key="m.Id" @onclick="() => OpenNotice(m)">
-            @if (m.Notice.Agent is not null) { <AgentIcon Agent="@m.Notice.Agent" /> } else { <Icon Name="branch" /> }
+            @if (m.Notice.Agent is not null) { <AgentIcon Agent="@m.Notice.Agent" /> } else { <Icon Name="@(m.Notice.Route.Length == 0 ? "info" : "branch")" /> }
             <h3 class="cut">@m.Notice.Title</h3>
             <button class="btn quiet square" aria-label="Close" @onclick="() => Ui.Dismiss(m.Id)" @onclick:stopPropagation="true"><Icon Name="close" /></button>
             <span></span><p>@m.Notice.Text</p>
@@ -45,6 +50,8 @@
     int _risk, _scans;
     string? _monitorTip;
     bool _monitorProblem;
+    Coverage _coverage = new(0, 0, 0, 0, 0, 0);
+    string? _gap;
 
     protected override void OnInitialized()
     {
@@ -65,6 +72,7 @@
         _repos = Engine.Repos.Select(r => (r, per.GetValueOrDefault(r.Config.Id))).OrderByDescending(x => x.Item2 > 0).ThenBy(x => x.r.Config.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
         _scans = Engine.ScansRunning;
         _syncing = Engine.Agents.Where(a => a.Syncing && a.Progress is not null).ToList();
+        _coverage = Ui.Coverage; _gap = Ui.Gap;
         _monitorProblem = Engine.MonitorStatus.Any(v => v.Problem is not null);
         _monitorTip = Engine.MonitorStatus.Count == 0 ? null : "Change detection\n" + string.Join("\n", Engine.MonitorStatus.Select(v => $"{v.Volume} {v.Method}{(v.Problem is null ? "" : ": " + v.Problem)}"));
     }
@@ -72,7 +80,7 @@
     void OnUiChanged() => _ = InvokeAsync(() => { Read(); StateHasChanged(); });
     void OnRoute(string route) => _ = InvokeAsync(() => Nav.NavigateTo(route));
     void OnLocation(object? s, LocationChangedEventArgs e) => Ui.LastRoute = Nav.ToBaseRelativePath(e.Location);
-    void OpenNotice(UiState.Message m) { Ui.Dismiss(m.Id); Nav.NavigateTo(m.Notice.Route); }
+    void OpenNotice(UiState.Message m) { Ui.Dismiss(m.Id); if (m.Notice.Route.Length > 0) Nav.NavigateTo(m.Notice.Route); }
 
     public void Dispose() { Ui.Changed -= OnUiChanged; Desktop.RouteRequested -= OnRoute; Nav.LocationChanged -= OnLocation; }
 }

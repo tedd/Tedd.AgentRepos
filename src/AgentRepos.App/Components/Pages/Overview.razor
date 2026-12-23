@@ -16,10 +16,10 @@
     else
     {
         <div class="tiles">
-            <a class="card tile" href="todo" id="tile-risk"><span class="label"><Icon Name="alert" Class="critical" />At risk</span><div class="value">@_risk</div><div class="more">@(_risk == 0 ? "No work is only on this computer" : "Only on this computer, in " + ItemText.Count(_riskRepos, "repository", "repositories"))</div></a>
+            <a class="card tile" href="todo" id="tile-risk"><span class="label"><Icon Name="alert" Class="critical" />At risk</span><div class="value">@_risk</div><div class="more">@(_risk == 0 ? Ui.Coverage.Text ?? "Nothing needs your attention now" : "Only on this computer, in " + ItemText.Count(_riskRepos, "repository", "repositories") + (Ui.Gap is { } gap ? ". " + gap : ""))</div></a>
             <a class="card tile" href="todo?show=notmerged"><span class="label"><Icon Name="branch" />Not merged</span><div class="value">@_notMerged</div><div class="more">branches with work outside your local branches</div></a>
-            <a class="card tile" href="todo?show=uncommitted"><span class="label"><Icon Name="file" />Uncommitted work</span><div class="value">@_dirty</div><div class="more">@(_dirty == 1 ? "folder" : "folders") with @ItemText.Count(_dirtyFiles, "changed file")</div></a>
-            <a class="card tile" href="settings"><span class="label"><Icon Name="repo" />Repositories</span><div class="value">@_rows.Count</div><div class="more">@ItemText.Count(_rows.Sum(r => r.Branches), "branch", "branches"), @ItemText.Count(_rows.Sum(r => r.Worktrees), "worktree")</div></a>
+            <a class="card tile" href="todo?show=uncommitted"><span class="label"><Icon Name="file" />Uncommitted work</span><div class="value">@_dirty</div><div class="more">@(_dirty == 1 ? "folder" : "folders") with @ItemText.Count(_dirtyFiles, "changed file")@(_unknown > 0 ? $", {_unknown} cannot be read" : "")</div></a>
+            <a class="card tile" href="settings"><span class="label"><Icon Name="repo" />Repositories</span><div class="value">@_repos</div><div class="more">@ItemText.Count(_branches, "branch", "branches"), @ItemText.Count(_worktrees, "worktree")</div></a>
         </div>
     }
 
@@ -28,50 +28,53 @@
         @if (Engine.Agents.All(a => !a.Tracked)) { <p class="dim">All agents are off. <a href="settings">Switch them on in Settings.</a></p> }
     </div>
 
-    @if (_rows.Count > 0)
+    @if (_repos > 0)
     {
         <div class="section">
             <div class="row" style="margin-bottom:8px"><h2 class="grow">Repositories</h2>
                 <div class="search" style="width:260px"><Icon Name="search" /><input type="search" spellcheck="false" data-search placeholder="Find a repository" aria-label="Find a repository" @bind="Ui.RepoFilter" @bind:event="oninput" @bind:after="Read" /></div>
             </div>
-            <div class="card">
-                <table class="list">
-                    <thead><tr>
-                        @Head("name", "Repository", false) <th class="wide">Local branch</th> @Head("branches", "Branches", true, null, "mid") @Head("worktrees", "Worktrees", true, "Worktrees besides the main folder") @Head("dirty", "Uncommitted", true, "Changed files in all folders of the repository")
-                        @Head("open", "Not merged", true, "Branches with work that is not in your local branches") @Head("unpushed", "Not pushed", true, "Branches with commits that no remote has") <th>Agents</th> @Head("last", "Last activity", true, null, "mid")
-                    </tr></thead>
-                    <tbody>
-                        @foreach (var r in _rows)
-                        {
-                            <tr class="go" @key="r.View.Config.Id" @onclick="@(() => Nav.NavigateTo("repo/" + r.View.Config.Id))">
-                                <td class="fill"><a href="@("repo/" + r.View.Config.Id)" @onclick:stopPropagation="true"><b class="cut" style="color:var(--ink)">@r.View.Config.DisplayName</b></a><div class="faint cut" style="font-size:12px">@r.View.Snapshot.Path</div></td>
-                                @if (r.View.Snapshot.State != RepoState.Ok)
-                                {
-                                    <td colspan="8" style="max-width:0"><div class="cut">@if (r.View.Snapshot.State == RepoState.NotScanned) { <span class="dim row"><span class="spin"></span>Reading</span> } else { <Badge Kind="warning" Icon="warning">@StateText(r.View.Snapshot)</Badge> }</div></td>
-                                }
-                                else
-                                {
-                                    <td class="dim cut wide" style="max-width:130px">@(r.View.Snapshot.LocalBranches.FirstOrDefault() ?? "none")</td>
-                                    <td class="num mid">@r.Branches</td><td class="num">@Zero(r.Worktrees)</td>
-                                    <td class="num">@if (r.Files > 0) { <Badge Kind="warning" Icon="file" Tip="@r.DirtyTip">@r.Files</Badge> } else { @Zero(0) }</td>
-                                    <td class="num">@Zero(r.Open)</td>
-                                    <td class="num">@if (r.Unpushed > 0) { <Badge Kind="critical" Icon="push" Tip="@(ItemText.Count(r.Unpushed, "branch", "branches") + " with commits that are only on this computer")">@r.Unpushed</Badge> } else { @Zero(0) }</td>
-                                    <td><span class="row" style="gap:3px">@foreach (var (agent, tip) in r.Agents) { <AgentIcon Agent="@agent" Tip="@tip" /> }</span></td>
-                                    <td class="num dim mid" data-tip="@Format.Date(r.Last)">@(r.Last is null ? "" : Format.Ago(r.Last))</td>
-                                }
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            </div>
+            @if (_rows.Count == 0) { <div class="card empty">No repository has "@Ui.RepoFilter" in its name or path. <button class="btn small" @onclick='() => { Ui.RepoFilter = ""; Read(); }'>Clear</button></div> }
+            else
+            {
+                <div class="card">
+                    <table class="list">
+                        <thead><tr>
+                            @Head("name", "Repository", false) <th class="wide">Local branch</th> @Head("branches", "Branches", true, null, "mid") @Head("worktrees", "Worktrees", true, "Worktrees besides the main folder", "mid2") @Head("dirty", "Uncommitted", true, "Changed files in all folders of the repository")
+                            @Head("open", "Not merged", true, "Branches with work that is not in your local branches") @Head("unpushed", "Not pushed", true, "Branches with commits that no remote has") <th class="mid2">Agents</th> @Head("last", "Last activity", true, null, "mid")
+                        </tr></thead>
+                        <tbody>
+                            @foreach (var r in _rows)
+                            {
+                                <tr class="go" @key="r.View.Config.Id" @onclick="@(() => Nav.NavigateTo("repo/" + r.View.Config.Id))">
+                                    <td class="fill"><a href="@("repo/" + r.View.Config.Id)" @onclick:stopPropagation="true"><b class="cut" style="display:block;color:var(--ink)">@r.View.Config.DisplayName</b></a><div class="faint cut" style="font-size:12px">@r.View.Snapshot.Path</div></td>
+                                    @if (r.View.Snapshot.State != RepoState.Ok)
+                                    {
+                                        <td colspan="8" style="max-width:0"><div class="cut">@if (r.View.Snapshot.State == RepoState.NotScanned) { <span class="dim row"><span class="spin"></span>Reading</span> } else { <Badge Kind="warning" Icon="warning">@StateText(r.View.Snapshot)</Badge> }</div></td>
+                                    }
+                                    else
+                                    {
+                                        <td class="dim cut wide" style="max-width:130px">@(r.View.Snapshot.LocalBranches.FirstOrDefault() ?? "none")</td>
+                                        <td class="num mid">@r.Branches</td><td class="num mid2">@Zero(r.Worktrees)</td>
+                                        <td class="num">@if (r.Unknown > 0) { <Badge Kind="warning" Icon="warning" Tip="@r.DirtyTip">@(r.Files > 0 ? r.Files : "unknown")</Badge> } else if (r.Files > 0) { <Badge Kind="warning" Icon="file" Tip="@r.DirtyTip">@r.Files</Badge> } else { @Zero(0) }</td>
+                                        <td class="num">@Zero(r.Open)</td>
+                                        <td class="num">@if (r.Unpushed > 0) { <Badge Kind="critical" Icon="push" Tip="@(ItemText.Count(r.Unpushed, "branch", "branches") + " with commits that are only on this computer")">@r.Unpushed</Badge> } else { @Zero(0) }</td>
+                                        <td class="mid2"><span class="row" style="gap:3px">@foreach (var (agent, tip) in r.Agents) { <AgentIcon Agent="@agent" Tip="@tip" /> }</span></td>
+                                        <td class="num dim mid" data-tip="@Format.Date(r.Last)">@(r.Last is null ? "" : Format.Ago(r.Last))</td>
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
         </div>
     }
-    else if (Ui.RepoFilter.Length > 0) { <div class="section"><div class="card empty">No repository has "@Ui.RepoFilter" in its name. <button class="btn small" @onclick='() => { Ui.RepoFilter = ""; Read(); }'>Clear</button></div></div> }
 </div>
 @code {
-    sealed record Row(RepoView View, int Branches, int Worktrees, int Files, string DirtyTip, int Open, int Unpushed, int Risk, DateTimeOffset? Last, List<(string, string)> Agents);
+    sealed record Row(RepoView View, int Branches, int Worktrees, int Files, int Unknown, string DirtyTip, int Open, int Unpushed, int Risk, DateTimeOffset? Last, List<(string, string)> Agents);
     List<Row> _rows = [];
-    int _risk, _riskRepos, _notMerged, _dirty, _dirtyFiles;
+    int _repos, _branches, _worktrees, _risk, _riskRepos, _notMerged, _dirty, _dirtyFiles, _unknown;
 
     protected override void OnInitialized() { base.OnInitialized(); Read(); }
     protected override void OnData() => Read();
@@ -86,17 +89,20 @@
         {
             var s = v.Snapshot;
             var dirty = s.Worktrees.Where(w => w.Dirty).ToList();
+            // The same worktrees that Coverage counts, and the folders that are not there.
+            var unknown = s.Worktrees.Where(w => w.Exists ? w.StatusError is not null || w.Work is null : w.Missing is WorktreeMissing.NoGitFile or WorktreeMissing.NotReachable or WorktreeMissing.NetworkPath).ToList();
             var chats = Engine.GetConversationCounts(s.RepoId);
             var made = s.Branches.Select(b => v.For(b.Key).Creator).OfType<AgentClaim>().Where(c => c.Level >= ClaimLevel.Probable).CountBy(c => c.Agent).ToDictionary();
             var agents = AgentIds.Trackable.Where(tracked.Contains).Concat(made.Keys.Except(AgentIds.Trackable)).Where(a => chats.ContainsKey(a) || made.ContainsKey(a))
                 .Select(a => (a, AgentIds.DisplayName(a) + "\n" + (chats.TryGetValue(a, out var c) ? ItemText.Count(c.Count, "chat") + ", last " + Format.Ago(c.Last) : "No chats") + (made.TryGetValue(a, out var m) ? "\nCreated " + ItemText.Count(m, "branch", "branches") + " that " + (m == 1 ? "exists" : "exist") + " now" : ""))).ToList();
             var last = s.Branches.Select(b => b.TipDate).Concat(dirty.Select(w => w.Work!.NewestChange)).Concat(chats.Values.Select(c => c.Last)).Max();
-            return new Row(v, s.Branches.Count, s.Worktrees.Count(w => !w.IsMain), dirty.Sum(w => w.Work!.Total),
-                "Uncommitted work\n" + string.Join("\n", dirty.Take(8).Select(w => $"{(w.IsMain ? "Main folder" : w.Branch ?? w.Id)}: {ItemText.Count(w.Work!.Total, "file")}")) + (dirty.Count > 8 ? $"\nand {dirty.Count - 8} more" : ""),
+            return new Row(v, s.Branches.Count, s.Worktrees.Count(w => !w.IsMain), dirty.Sum(w => w.Work!.Total), unknown.Count,
+                "Uncommitted work" + Lines(dirty.Except(unknown).ToList(), w => ItemText.Count(w.Work!.Total, "file")) + Lines(unknown, Format.Files),
                 s.Branches.Count(b => b.HasOpenWork), s.Branches.Count(b => b.HasOpenWork && b.Unpushed > 0), perRepo.GetValueOrDefault(s.RepoId), last, agents);
         }).ToList();
         _notMerged = rows.Sum(r => r.Open);
-        _dirty = rows.Sum(r => r.View.Snapshot.Worktrees.Count(w => w.Dirty)); _dirtyFiles = rows.Sum(r => r.Files);
+        _repos = rows.Count; _branches = rows.Sum(r => r.Branches); _worktrees = rows.Sum(r => r.Worktrees);
+        _dirty = rows.Sum(r => r.View.Snapshot.Worktrees.Count(w => w.Dirty)); _dirtyFiles = rows.Sum(r => r.Files); _unknown = rows.Sum(r => r.Unknown);
         if (Ui.RepoFilter.Length > 0) rows.RemoveAll(r => !r.View.Config.DisplayName.Contains(Ui.RepoFilter, StringComparison.OrdinalIgnoreCase) && !r.View.Snapshot.Path.Contains(Ui.RepoFilter, StringComparison.OrdinalIgnoreCase));
         IOrderedEnumerable<Row> By<T>(Func<Row, T> k) => Ui.RepoSortDown ? rows.OrderByDescending(k) : rows.OrderBy(k);
         _rows = (Ui.RepoSort switch
@@ -108,6 +114,7 @@
         }).ThenByDescending(r => r.Last ?? DateTimeOffset.MinValue).ToList();
     }
 
+    static string Lines(List<WorktreeInfo> l, Func<WorktreeInfo, string> text) => string.Concat(l.Take(8).Select(w => $"\n{(w.IsMain ? "Main folder" : w.Branch ?? w.Id)}: {text(w)}")) + (l.Count > 8 ? $"\nand {l.Count - 8} more" : "");
     static MarkupString Zero(int n) => new(n == 0 ? "<span class=\"faint\">0</span>" : n.ToString());
 
     static string StateText(RepoSnapshot s) => s.State switch

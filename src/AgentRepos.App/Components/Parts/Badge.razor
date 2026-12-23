@@ -1,7 +1,0 @@
-<span class="badge @Kind" data-tip="@Tip">@if (Icon is not null) { <Icon Name="@Icon" /> }@ChildContent</span>
-@code {
-    [Parameter] public string? Kind { get; set; }
-    [Parameter] public string? Icon { get; set; }
-    [Parameter] public string? Tip { get; set; }
-    [Parameter] public RenderFragment? ChildContent { get; set; }
-}

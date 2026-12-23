@@ -1,4 +1,99 @@
 <Application xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:a="clr-namespace:AgentRepos.App.Controls"
+             xmlns:l="clr-namespace:AgentRepos.AppParts"
              x:Class="AgentRepos.App.App">
+  <Application.Resources>
+    <ResourceDictionary>
+      <!-- Text. An element can have more than one class: StyleClass="Dim,Cut". -->
+      <Style TargetType="Label" ApplyToDerivedTypes="True">
+        <Setter Property="TextColor" Value="{DynamicResource Ink}" />
+        <Setter Property="FontSize" Value="13" />
+      </Style>
+      <Style Class="H1" TargetType="Label" ApplyToDerivedTypes="True">
+        <Setter Property="FontSize" Value="20" />
+        <Setter Property="FontAttributes" Value="Bold" />
+        <Setter Property="SemanticProperties.HeadingLevel" Value="Level1" />
+      </Style>
+      <Style Class="H2" TargetType="Label" ApplyToDerivedTypes="True">
+        <Setter Property="FontSize" Value="15" />
+        <Setter Property="FontAttributes" Value="Bold" />
+        <Setter Property="SemanticProperties.HeadingLevel" Value="Level2" />
+      </Style>
+      <Style Class="Strong" TargetType="Label" ApplyToDerivedTypes="True"><Setter Property="FontAttributes" Value="Bold" /></Style>
+      <Style Class="Dim" TargetType="Label" ApplyToDerivedTypes="True"><Setter Property="TextColor" Value="{DynamicResource Ink2}" /></Style>
+      <Style Class="Faint" TargetType="Label" ApplyToDerivedTypes="True"><Setter Property="TextColor" Value="{DynamicResource Ink3}" /></Style>
+      <Style Class="Small" TargetType="Label" ApplyToDerivedTypes="True"><Setter Property="FontSize" Value="12" /></Style>
+      <Style Class="Cut" TargetType="Label" ApplyToDerivedTypes="True">
+        <Setter Property="LineBreakMode" Value="TailTruncation" />
+        <Setter Property="MaxLines" Value="1" />
+      </Style>
+      <Style Class="Num" TargetType="Label" ApplyToDerivedTypes="True">
+        <Setter Property="HorizontalTextAlignment" Value="End" />
+        <Setter Property="LineBreakMode" Value="NoWrap" />
+      </Style>
+      <Style Class="Mono" TargetType="Label" ApplyToDerivedTypes="True">
+        <Setter Property="FontFamily" Value="Cascadia Mono" />
+        <Setter Property="FontSize" Value="12" />
+      </Style>
+      <Style Class="ColumnHead" TargetType="Label" ApplyToDerivedTypes="True">
+        <Setter Property="TextColor" Value="{DynamicResource Ink2}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontAttributes" Value="Bold" />
+        <Setter Property="LineBreakMode" Value="NoWrap" />
+      </Style>
+
+      <!-- Boxes -->
+      <Style Class="Card" TargetType="Border">
+        <Setter Property="BackgroundColor" Value="{DynamicResource Surface}" />
+        <Setter Property="Stroke" Value="{DynamicResource Line}" />
+        <Setter Property="StrokeThickness" Value="1" />
+        <Setter Property="StrokeShape" Value="RoundRectangle 8" />
+      </Style>
+      <Style Class="Note" TargetType="Border">
+        <Setter Property="BackgroundColor" Value="{DynamicResource InfoBg}" />
+        <Setter Property="StrokeThickness" Value="0" />
+        <Setter Property="StrokeShape" Value="RoundRectangle 7" />
+        <Setter Property="Padding" Value="12,9" />
+      </Style>
+      <Style Class="NoteWarning" TargetType="Border"><Setter Property="BackgroundColor" Value="{DynamicResource WarningBg}" /></Style>
+      <Style Class="NoteCritical" TargetType="Border"><Setter Property="BackgroundColor" Value="{DynamicResource CriticalBg}" /></Style>
+      <!-- The thin line below a row. -->
+      <Style Class="Hair" TargetType="BoxView">
+        <Setter Property="Color" Value="{DynamicResource Line}" />
+        <Setter Property="HeightRequest" Value="1" />
+        <Setter Property="VerticalOptions" Value="End" />
+      </Style>
+
+      <!-- Fields -->
+      <Style TargetType="SearchBar">
+        <Setter Property="TextColor" Value="{DynamicResource Ink}" />
+        <Setter Property="PlaceholderColor" Value="{DynamicResource Ink3}" />
+        <Setter Property="FontSize" Value="13" />
+      </Style>
+      <Style TargetType="Entry">
+        <Setter Property="TextColor" Value="{DynamicResource Ink}" />
+        <Setter Property="PlaceholderColor" Value="{DynamicResource Ink3}" />
+        <Setter Property="FontSize" Value="13" />
+      </Style>
+      <Style TargetType="Picker">
+        <Setter Property="TextColor" Value="{DynamicResource Ink}" />
+        <Setter Property="FontSize" Value="13" />
+      </Style>
+
+      <!-- Rows that more than one list has. The key is the name of the line class, see RowsView. -->
+      <DataTemplate x:Key="HeadingLine" x:DataType="l:HeadingLine">
+        <Label Text="{Binding Data}" StyleClass="Strong,Dim" Padding="14,16,14,6" SemanticProperties.HeadingLevel="Level2" />
+      </DataTemplate>
+      <DataTemplate x:Key="EmptyLine" x:DataType="l:EmptyLine">
+        <VerticalStackLayout Padding="24,40" Spacing="4" MaximumWidthRequest="560" HorizontalOptions="Center">
+          <Label Text="{Binding Data.Title}" StyleClass="Strong" HorizontalTextAlignment="Center" />
+          <Label Text="{Binding Data.Text}" StyleClass="Dim" HorizontalTextAlignment="Center" />
+        </VerticalStackLayout>
+      </DataTemplate>
+      <DataTemplate x:Key="MoreLine" x:DataType="l:MoreLine">
+        <Label Text="{Binding Data}" TextColor="{DynamicResource Accent}" Padding="14,10" />
+      </DataTemplate>
+    </ResourceDictionary>
+  </Application.Resources>
 </Application>

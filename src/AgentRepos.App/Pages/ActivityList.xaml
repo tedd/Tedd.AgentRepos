@@ -1,0 +1,21 @@
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:a="clr-namespace:AgentRepos.App.Controls"
+             xmlns:p="clr-namespace:AgentRepos.App.Pages"
+             x:Class="AgentRepos.App.Pages.ActivityList">
+  <ContentView.Resources>
+    <DataTemplate x:Key="ActivityLine" x:DataType="p:ActivityLine">
+      <Grid>
+        <a:Cells Padding="14,0" HeightRequest="38" Spacing="10">
+          <Label a:Cells.Size="38" Text="{Binding Data.Time}" StyleClass="Faint" VerticalOptions="Center" />
+          <a:AgentIcon Agent="{Binding Data.Agent}" Level="{Binding Data.Level}" ToolTipProperties.Text="{Binding Data.AgentTip}" />
+          <a:Icon Name="{Binding Data.Icon}" />
+          <Label a:Cells.Size="*" Text="{Binding Data.Text}" StyleClass="Cut" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.Text}" />
+          <Label a:Cells.Size="180" a:Cells.From="640" Text="{Binding Data.Repo}" StyleClass="Dim,Cut" VerticalOptions="Center" />
+        </a:Cells>
+        <BoxView StyleClass="Hair" />
+      </Grid>
+    </DataTemplate>
+  </ContentView.Resources>
+  <a:RowsView x:Name="Rows" AutomationId="activity" LineClicked="OnLine" SemanticProperties.Description="Activity" />
+</ContentView>

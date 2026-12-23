@@ -1,5 +1,65 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:a="clr-namespace:AgentRepos.App.Controls"
+             xmlns:p="clr-namespace:AgentRepos.App.Pages"
+             xmlns:app="clr-namespace:AgentRepos.App"
              x:Class="AgentRepos.App.MainPage"
-             BackgroundColor="{AppThemeBinding Light=#F6F6F7, Dark=#101011}">
+             BackgroundColor="{DynamicResource Page}">
+  <ContentPage.Resources>
+    <DataTemplate x:Key="SideLine" x:DataType="app:SideLine">
+      <Grid HeightRequest="{Binding Data.Height}" ToolTipProperties.Text="{Binding Data.Tip}">
+        <Border IsVisible="{Binding Data.Selected}" BackgroundColor="{DynamicResource Selected}" StrokeThickness="0" StrokeShape="RoundRectangle 6" />
+        <a:Cells Padding="10,0">
+          <Grid IsVisible="{Binding Data.HasIcon}"><a:Icon Name="{Binding Data.Icon}" /></Grid>
+          <Label a:Cells.Size="*" Text="{Binding Data.Text}" StyleClass="Cut" VerticalOptions="Center" />
+          <Grid IsVisible="{Binding Data.Unreadable}"><a:Icon Name="warning" Color="{DynamicResource Warning}" /></Grid>
+          <Grid IsVisible="{Binding Data.HasCount}"><a:Badge Text="{Binding Data.Count}" Kind="{Binding Data.Kind}" /></Grid>
+        </a:Cells>
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="FootLine" x:DataType="app:FootLine">
+      <Grid ColumnDefinitions="16,*" ColumnSpacing="8" ToolTipProperties.Text="{Binding Data.Tip}">
+        <ActivityIndicator IsRunning="{Binding Data.Busy}" IsVisible="{Binding Data.Busy}" WidthRequest="14" HeightRequest="14" VerticalOptions="Start" Margin="0,2,0,0" />
+        <a:Icon Name="{Binding Data.Icon}" Size="14" VerticalOptions="Start" Margin="0,2,0,0" />
+        <Label Grid.Column="1" Text="{Binding Data.Text}" StyleClass="Small,Dim" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="ToastLine" x:DataType="app:ToastLine">
+      <Grid>
+        <a:IconButton Kind="Card" Clicked="OnToast" Fill="{DynamicResource Raised}" Edge="{DynamicResource LineStrong}" SemanticProperties.Description="{Binding Data.Title}" />
+        <Grid ColumnDefinitions="20,*,28" ColumnSpacing="10" Padding="13,11,8,12" InputTransparent="True" CascadeInputTransparent="False">
+          <a:AgentIcon Agent="{Binding Data.Agent}" IsVisible="{Binding Data.HasAgent}" VerticalOptions="Start" InputTransparent="True" />
+          <a:Icon Name="{Binding Data.Icon}" VerticalOptions="Start" Margin="0,2,0,0" InputTransparent="True" />
+          <VerticalStackLayout Grid.Column="1" Spacing="2" InputTransparent="True">
+            <Label Text="{Binding Data.Title}" StyleClass="Strong" />
+            <Label Text="{Binding Data.Text}" StyleClass="Dim" LineBreakMode="CharacterWrap" />
+          </VerticalStackLayout>
+          <a:IconButton Grid.Column="2" Kind="Quiet" Icon="close" Clicked="OnToastClose" ToolTipProperties.Text="Close" VerticalOptions="Start" />
+        </Grid>
+      </Grid>
+    </DataTemplate>
+  </ContentPage.Resources>
+
+  <Grid x:Name="Root" ColumnDefinitions="236,*">
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Padding="8,4,8,8">
+      <a:RowsView x:Name="NavList" HeightRequest="172" AutomationId="nav" LineClicked="OnSide" VerticalScrollBarVisibility="Never" SemanticProperties.Description="Main" />
+      <Label Grid.Row="1" Text="Repositories" StyleClass="ColumnHead" Padding="10,14,10,6" SemanticProperties.HeadingLevel="Level2" />
+      <a:RowsView x:Name="RepoList" Grid.Row="2" AutomationId="nav-repos" LineClicked="OnSide" SemanticProperties.Description="Repositories" />
+      <Grid Grid.Row="3" Padding="10,8,10,2" Margin="0,6,0,0">
+        <BoxView StyleClass="Hair" VerticalOptions="Start" Margin="-10,-8,-10,0" />
+        <VerticalStackLayout x:Name="Foot" Spacing="4" AutomationId="foot" BindableLayout.ItemTemplate="{StaticResource FootLine}" />
+      </Grid>
+    </Grid>
+    <BoxView Color="{DynamicResource Line}" WidthRequest="1" HorizontalOptions="End" />
+    <Grid x:Name="Host" Grid.Column="1" AutomationId="page" />
+
+    <Grid x:Name="Overlay" Grid.ColumnSpan="2" IsVisible="False" AutomationId="overlay">
+      <BoxView Color="{DynamicResource Dim}">
+        <BoxView.GestureRecognizers><TapGestureRecognizer Tapped="OnOutside" /></BoxView.GestureRecognizers>
+      </BoxView>
+      <p:ItemDialog x:Name="Dialog" Margin="24" MaximumWidthRequest="900" />
+    </Grid>
+
+    <VerticalStackLayout x:Name="Toasts" Grid.ColumnSpan="2" Margin="18" Spacing="9" WidthRequest="360" HorizontalOptions="End" VerticalOptions="End" AutomationId="messages" BindableLayout.ItemTemplate="{StaticResource ToastLine}" />
+  </Grid>
 </ContentPage>

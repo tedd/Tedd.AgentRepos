@@ -1,0 +1,58 @@
+using Microsoft.Maui.Handlers;
+using W = Microsoft.UI.Xaml;
+using WC = Microsoft.UI.Xaml.Controls;
+
+namespace AgentRepos.App.Controls;
+
+public enum BadgeKind { Info, Critical, Warning, Good, Plain }
+
+/// <summary>A short state: a picture and some words on a coloured field.</summary>
+public sealed class Badge : View
+{
+    public static readonly BindableProperty TextProperty = BindableProperty.Create(nameof(Text), typeof(string), typeof(Badge));
+    public static readonly BindableProperty IconProperty = BindableProperty.Create(nameof(Icon), typeof(string), typeof(Badge));
+    public static readonly BindableProperty KindProperty = BindableProperty.Create(nameof(Kind), typeof(BadgeKind), typeof(Badge), BadgeKind.Info, propertyChanged: (b, _, _) => ((Badge)b).Paint());
+    public static readonly BindableProperty FillProperty = BindableProperty.Create(nameof(Fill), typeof(Color), typeof(Badge));
+    public static readonly BindableProperty InkProperty = BindableProperty.Create(nameof(Ink), typeof(Color), typeof(Badge));
+
+    public string? Text { get => (string?)GetValue(TextProperty); set => SetValue(TextProperty, value); }
+    public string? Icon { get => (string?)GetValue(IconProperty); set => SetValue(IconProperty, value); }
+    public BadgeKind Kind { get => (BadgeKind)GetValue(KindProperty); set => SetValue(KindProperty, value); }
+    // Set by Paint. They are properties because the colours change with the theme.
+    public Color? Fill { get => (Color?)GetValue(FillProperty); set => SetValue(FillProperty, value); }
+    public Color? Ink { get => (Color?)GetValue(InkProperty); set => SetValue(InkProperty, value); }
+
+    public Badge()
+    {
+        HorizontalOptions = LayoutOptions.Start;
+        VerticalOptions = LayoutOptions.Center;
+        Paint();
+    }
+
+    void Paint()
+    {
+        SetDynamicResource(FillProperty, Kind switch { BadgeKind.Critical => "CriticalBg", BadgeKind.Warning => "WarningBg", BadgeKind.Good => "GoodBg", BadgeKind.Plain => "None", _ => "InfoBg" });
+        SetDynamicResource(InkProperty, Kind switch { BadgeKind.Critical => "Critical", BadgeKind.Warning => "Warning", BadgeKind.Good => "Good", _ => "Ink2" });
+    }
+}
+
+/// <summary>One control of WinUI for each badge. A border, a stack, a picture and a label of MAUI would be four in each row of a list.</summary>
+sealed class BadgeHandler : ViewHandler<Badge, WC.Border>
+{
+    static readonly PropertyMapper<Badge, BadgeHandler> Map = new(ViewMapper)
+    {
+        [nameof(Badge.Text)] = (h, v) => { h._text.Text = v.Text ?? ""; h._text.Visibility = string.IsNullOrEmpty(v.Text) ? W.Visibility.Collapsed : W.Visibility.Visible; },
+        [nameof(Badge.Icon)] = (h, v) => { Draw.SetPicture(h._path, v.Icon); h._picture.Visibility = h._path.Visibility; },
+        [nameof(Badge.Kind)] = (h, v) => h.PlatformView.Padding = v.Kind == BadgeKind.Plain ? new(0) : new(6, 1, 7, 2),
+        [nameof(Badge.Fill)] = (h, v) => h.PlatformView.Background = Draw.Brush(v.Fill),
+        [nameof(Badge.Ink)] = (h, v) => h._path.Stroke = h._text.Foreground = Draw.Brush(v.Ink)
+    };
+    readonly Microsoft.UI.Xaml.Shapes.Path _path = Draw.NewPath(13);
+    readonly WC.Grid _picture;
+    readonly WC.TextBlock _text = new() { FontSize = 12, VerticalAlignment = W.VerticalAlignment.Center, TextTrimming = W.TextTrimming.CharacterEllipsis };
+
+    public BadgeHandler() : base(Map) => _picture = new() { Width = 13, Height = 13, VerticalAlignment = W.VerticalAlignment.Center, Children = { _path } };
+
+    protected override WC.Border CreatePlatformView() =>
+        new() { CornerRadius = new(5), Child = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, Spacing = 4, Children = { _picture, _text } } };
+}

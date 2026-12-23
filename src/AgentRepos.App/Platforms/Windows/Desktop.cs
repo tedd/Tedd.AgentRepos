@@ -13,8 +13,8 @@ namespace AgentRepos.App.WinUI;
 /// <summary>The native side of the app: window, notification area, activation by a second start or a pop-up, theme and folder picker.</summary>
 static class Desktop
 {
-    /// <summary>The browser costs about 90 MB. It is closed when the window stays hidden for this time.</summary>
-    static readonly TimeSpan CloseBrowserAfter = TimeSpan.FromMinutes(1);
+    /// <summary>When the window stays hidden for this time, the app gives memory back that it needs only for the pages.</summary>
+    static readonly TimeSpan FreeMemoryAfter = TimeSpan.FromMinutes(1);
 
     static Microsoft.UI.Xaml.Window? _window;
     static AppWindow? _app;
@@ -32,6 +32,8 @@ static class Desktop
     public static event Action<string>? RouteRequested;
     public static event Action? VisibilityChanged;
     public static bool IsVisible { get; private set; }
+    /// <summary>The window exists. Before that an error must end the app, because nothing would be there to see.</summary>
+    public static bool IsStarted => IsVisible || _tray is not null;
     /// <summary>The user works in this window now.</summary>
     public static bool IsActive { get; private set; }
 
@@ -64,9 +66,9 @@ static class Desktop
             if (MauiProgram.Settings is { Current.CloseToTray: true }) Hide(); else Exit();
         };
         _hiddenTimer = _ui.CreateTimer();
-        _hiddenTimer.Interval = CloseBrowserAfter;
+        _hiddenTimer.Interval = FreeMemoryAfter;
         _hiddenTimer.IsRepeating = false;
-        _hiddenTimer.Tick += (_, _) => { if (!IsVisible) { MainPage.Current?.CloseBrowser(); GC.Collect(2, GCCollectionMode.Aggressive, true, true); } };
+        _hiddenTimer.Tick += (_, _) => { if (!IsVisible) GC.Collect(2, GCCollectionMode.Aggressive, true, true); };
 
         // Queued before the tray window exists, so that a second start in this moment shows the window after it was hidden.
         _pendingRoute = Program.Command.Route;
@@ -140,15 +142,14 @@ static class Desktop
         _hiddenTimer?.Stop();
         _hideLater = false;
         if (route is not null) _pendingRoute = route;
-        bool reopened = MainPage.Current?.OpenBrowser() == true;
         _app.Show();
         if (_app.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p) p.Restore();
         _window.Activate();
         Win32.SetForegroundWindow(_hwnd);
         IsVisible = true;
         VisibilityChanged?.Invoke();
-        // A new browser takes the pending route when its first page renders.
-        if (!reopened && route is not null && RouteRequested is { } go) { _pendingRoute = null; go(route); }
+        // Without a page yet, the page takes the pending route when it is made.
+        if (route is not null && RouteRequested is { } go) { _pendingRoute = null; go(route); }
     }
 
     /// <summary>After a failed start the window with the reason stays, because nothing is watched.</summary>
@@ -207,15 +208,7 @@ static class Desktop
     public static void ApplyTheme(string theme)
     {
         if (Microsoft.Maui.Controls.Application.Current is { } app)
-            app.UserAppTheme = theme switch { "light" => AppTheme.Light, "dark" => AppTheme.Dark, _ => AppTheme.Unspecified };
-        if (MainPage.Current?.Browser?.CoreWebView2 is { } web)
-            web.Profile.PreferredColorScheme = theme switch
-            {
-                "light" => Microsoft.Web.WebView2.Core.CoreWebView2PreferredColorScheme.Light,
-                "dark" => Microsoft.Web.WebView2.Core.CoreWebView2PreferredColorScheme.Dark,
-                _ => Microsoft.Web.WebView2.Core.CoreWebView2PreferredColorScheme.Auto
-            };
-    }
+            app.UserAppTheme = theme switch { "light" => AppTheme.Light, "dark" => AppTheme.Dark, _ => AppTheme.Unspecified };    }
 
     public static async Task<string?> PickFolderAsync()
     {

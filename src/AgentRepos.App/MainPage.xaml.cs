@@ -1,73 +1,139 @@
-using AgentRepos.App.WinUI;
-using AgentRepos.Core;
-using Microsoft.AspNetCore.Components.WebView;
-using Microsoft.AspNetCore.Components.WebView.Maui;
-using Microsoft.Web.WebView2.Core;
-
 namespace AgentRepos.App;
 
-/// <summary>Holds the browser with the user interface. All state is in singletons, so the browser can be closed while the window is hidden.</summary>
+public sealed record SideRow(string Route, string? Icon, string Text, string? Count = null, BadgeKind Kind = BadgeKind.Plain, bool Unreadable = false, bool Selected = false, string? Tip = null)
+{
+    public bool HasIcon => Icon is not null;
+    public bool HasCount => Count is not null;
+    public double Height => HasIcon ? 34 : 29;
+    public override string ToString() => Text + (Tip is null ? "" : ", " + Tip) + (Selected ? ", open" : "");
+}
+public sealed class SideLine(SideRow r) : Line<SideRow>(r.Route, r);
+
+/// <param name="Icon">Null with <paramref name="Busy"/>.</param>
+public sealed record FootRow(string Text, string? Icon, string? Tip = null) { public bool Busy => Icon is null; }
+public sealed class FootLine(string key, FootRow r) : Line<FootRow>(key, r);
+
+public sealed record ToastRow(string Title, string Text, string? Agent, string Route) { public bool HasAgent => Agent is not null; public string? Icon => HasAgent ? null : Route.Length == 0 ? "info" : "branch"; }
+public sealed class ToastLine(int id, ToastRow r) : Line<ToastRow>("" + id, r) { public int Id => id; }
+
+/// <summary>The window: side bar, the open page, the dialog of an item and the messages.</summary>
 public partial class MainPage : ContentPage
 {
-    public static MainPage? Current { get; private set; }
-    public Microsoft.UI.Xaml.Controls.WebView2? Browser { get; private set; }
-    DateTime _lastFailure;
+    static UiState Ui => MauiProgram.Ui!;
+    static TrackerEngine Engine => MauiProgram.Engine!;
+
+    readonly Dictionary<string, Screen> _screens = [];
+    readonly LineList _nav = [], _repos = [], _foot = [], _toasts = [];
+    readonly IDispatcherTimer _wait;
+    Screen? _open;
 
     public MainPage()
     {
         InitializeComponent();
-        Current = this;
-        OpenBrowser();
+        NavList.ItemsSource = _nav;
+        RepoList.ItemsSource = _repos;
+        BindableLayout.SetItemsSource(Foot, _foot);
+        BindableLayout.SetItemsSource(Toasts, _toasts);
+
+        // The engine reports each repository that it read. Some reports in a short time cause one refresh.
+        _wait = Dispatcher.CreateTimer();
+        _wait.Interval = TimeSpan.FromMilliseconds(120);
+        _wait.IsRepeating = false;
+        _wait.Tick += (_, _) => Refresh();
+        Ui.Changed += () => Dispatcher.Dispatch(() => { if (!_wait.IsRunning) _wait.Start(); });
+        Ui.ItemChanged += () => Dispatcher.Dispatch(ShowItem);
+        Nav.Changed += OnRoute;
+        Desktop.RouteRequested += Nav.Go;
+        Loaded += (_, _) => Keys.Attach(Root, OnEscape, () => _open?.SearchField?.Focus(), Nav.Back);
+        // The page of the command line or of a pop-up, else the overview.
+        Nav.Go(Desktop.TakePendingRoute() ?? "");
     }
 
-    /// <returns>False when the browser is open already.</returns>
-    public bool OpenBrowser()
+    void OnRoute()
     {
-        if (Content is not null) return false;
-        var v = new BlazorWebView { HostPage = "wwwroot/index.html" };
-        v.RootComponents.Add(new RootComponent { Selector = "#app", ComponentType = MauiProgram.StartupError is null ? typeof(Components.Routes) : typeof(Components.StartupFailure) });
-        // For links that come around the filter of the chat text.
-        v.UrlLoading += (_, e) => { if (e.Url.Scheme is not ("https" or "http")) e.UrlLoadingStrategy = UrlLoadingStrategy.CancelLoad; };
-        v.BlazorWebViewInitialized += (_, e) =>
+        var r = Nav.Current;
+        var name = r.Page is "todo" or "repo" or "chats" or "activity" or "settings" ? r.Page : "";
+        if (!_screens.TryGetValue(name, out var next))
         {
-            Browser = e.WebView;
-            e.WebView.CoreWebView2.ProcessFailed += (_, f) => OnProcessFailed(e.WebView, f);
-            // app.js reports the errors of the page. Blazor writes them only to the console of the browser, and ignores this message.
-            e.WebView.CoreWebView2.WebMessageReceived += (_, m) => { if (m.TryGetWebMessageAsString() is { } t && t.StartsWith("error:", StringComparison.Ordinal)) AppLog.Warn("page", t[6..]); };
-            e.WebView.DefaultBackgroundColor = Microsoft.UI.Colors.Transparent;
-            var s = e.WebView.CoreWebView2.Settings;
-            s.AreBrowserAcceleratorKeysEnabled = false;
-            s.IsStatusBarEnabled = false;
-            s.IsZoomControlEnabled = true;
-            Desktop.ApplyTheme(MauiProgram.Settings?.Current.Theme ?? "auto");
-        };
-        Content = v;
-        return true;
+            _screens[name] = next = name switch { "todo" => new TodoPage(), "repo" => new RepoPage(), "chats" => new ChatsPage(), "activity" => new ActivityPage(), "settings" => new SettingsPage(), _ => new OverviewPage() };
+            Host.Children.Add(next);
+        }
+        if (_open != next) { _open?.Leave(); _open = next; }
+        next.Open(r);
+        ReadSide();
     }
 
-    public void CloseBrowser()
+    void Refresh()
     {
-        var v = Content as BlazorWebView;
-        Content = null;
-        v?.Handler?.DisconnectHandler();
-        Browser?.Close();   // without this the renderer process stays, and every new browser adds one
-        Browser = null;
+        ReadSide();
+        ReadMessages();
+        _open?.Refresh();
+        if (Overlay.IsVisible) Dialog.Refresh();
     }
 
-    /// <summary>WebView2 stays blank when its browser or renderer process ends. The page starts again with its last address.</summary>
-    void OnProcessFailed(Microsoft.UI.Xaml.Controls.WebView2 w, CoreWebView2ProcessFailedEventArgs f)
+    // ---------- side bar ----------
+
+    void ReadSide()
     {
-        AppLog.Warn("browser", $"{f.ProcessFailedKind}, {f.Reason}, exit code {f.ExitCode}");
-        if (f.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)) return;
-        Desktop.OnUi(() =>
+        var risks = Engine.Todo.Where(t => t.State == TodoState.Open && t.Urgency == Urgency.AtRisk).ToList();
+        var per = risks.CountBy(t => t.RepoId).ToDictionary();
+        var page = Nav.Current.Page;
+        SideRow Main(string route, string icon, string text) => new(route, icon, text, Selected: page == route);
+        _nav.Set([new SideLine(Main("", "overview", "Overview")),
+            new SideLine(Main("todo", "todo", "To-do") with { Count = risks.Count > 0 ? "" + risks.Count : null, Kind = BadgeKind.Critical, Tip = risks.Count > 0 ? ItemText.Count(risks.Count, "item") + " at risk\nThe only copy of this work is on this computer." : null }),
+            new SideLine(Main("chats", "chat", "Chats")), new SideLine(Main("activity", "activity", "Activity")), new SideLine(Main("settings", "settings", "Settings"))]);
+
+        _repos.Set([.. Engine.Repos.Select(r => (r, Risk: per.GetValueOrDefault(r.Config.Id))).OrderByDescending(x => x.Risk > 0).ThenBy(x => x.r.Config.DisplayName, StringComparer.OrdinalIgnoreCase).Select(x =>
         {
-            if (w != Browser) return;
-            CloseBrowser();
-            var wait = _lastFailure.AddSeconds(10) - DateTime.UtcNow;
-            _lastFailure = DateTime.UtcNow;
-            if (wait > TimeSpan.Zero) Dispatcher.DispatchDelayed(wait, Reopen); else Reopen(); // not at once when it ends again and again
-        });
+            bool bad = x.r.Snapshot.State is not (RepoState.Ok or RepoState.NotScanned);
+            var risk = x.Risk > 0 ? ItemText.Count(x.Risk, "item") + " at risk" : null;
+            return new SideLine(new("repo/" + x.r.Config.Id, null, x.r.Config.DisplayName, x.Risk > 0 ? "" + x.Risk : null, Unreadable: bad, Selected: page == "repo" && Nav.Current.Id == x.r.Config.Id,
+                Tip: bad ? "This repository cannot be read. Open it for the reason." + (risk is null ? "" : "\n" + risk + " at the last read") : risk));
+        })]);
+
+        var foot = new List<Line>();
+        var coverage = Ui.Coverage;
+        int scans = Engine.ScansRunning;
+        if (scans > 0) foot.Add(new FootLine("scan", new("Reading " + ItemText.Count(scans, "repository", "repositories"), null)));
+        var syncing = Engine.Agents.Where(a => a is { Syncing: true, Progress: not null }).ToList();
+        foreach (var a in syncing) foot.Add(new FootLine(a.Agent, new(AgentIds.DisplayName(a.Agent) + " chats" + (a.Progress is { Total: > 0 } p ? $" {100L * p.Done / p.Total} %" : ""), null, a.Progress!.Stage)));
+        if (scans == 0 && coverage.Text is { } gap) foot.Add(new FootLine("gap", new(gap, Ui.Gap is null ? null : "warning", "Not known now\n" + gap)));
+        var volumes = Engine.MonitorStatus;
+        var tip = volumes.Count == 0 ? null : "Change detection\n" + string.Join("\n", volumes.Select(v => $"{v.Volume} {v.Method}{(v.Problem is null ? "" : ": " + v.Problem)}"));
+        if (volumes.Any(v => v.Problem is not null)) foot.Add(new FootLine("monitor", new("Monitoring has a problem", "warning", tip)));
+        else if (scans == 0 && syncing.Count == 0 && coverage.Complete) foot.Add(new FootLine("monitor", new(tip is null ? "Not watching for changes" : "Watching for changes", tip is null ? "warning" : "check", tip)));
+        _foot.Set(foot);
     }
 
-    void Reopen() { if (Desktop.IsVisible) OpenBrowser(); }
+    static void OnSide(Line l) => Nav.Go(((SideLine)l).Data.Route);
+
+    // ---------- messages ----------
+
+    void ReadMessages() => _toasts.Set([.. Ui.Messages.Select(m => new ToastLine(m.Id, new(m.Notice.Title, m.Notice.Text, m.Notice.Agent, m.Notice.Route)))]);
+
+    static void OnToast(object? sender, EventArgs e)
+    {
+        if (((BindableObject)sender!).BindingContext is not ToastLine t) return;
+        Ui.Dismiss(t.Id);
+        if (t.Data.Route.Length > 0) Nav.Go(t.Data.Route);
+    }
+
+    static void OnToastClose(object? sender, EventArgs e) { if (((BindableObject)sender!).BindingContext is ToastLine t) Ui.Dismiss(t.Id); }
+
+    // ---------- dialog ----------
+
+    Action? _focusBack;
+
+    void ShowItem()
+    {
+        bool open = Ui.Item is not null;
+        if (open) Dialog.Show(Ui.Item!);
+        if (Overlay.IsVisible == open) return;
+        Overlay.IsVisible = open;
+        if (open) _focusBack = Keys.FocusInside(Overlay);
+        else { _focusBack?.Invoke(); _focusBack = null; }
+    }
+
+    static void OnOutside(object? sender, TappedEventArgs e) => Ui.CloseItem();
+    static void OnEscape() => Ui.CloseItem();
 }

@@ -21,10 +21,6 @@ public static class Program
         // Errors of work that nobody waits for. .NET reports them when it frees the memory.
         TaskScheduler.UnobservedTaskException += (_, e) => AppLog.Error("task", e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception x) AppLog.Error("crash", x); };
-        // MAUI ignores BlazorWebViewInitializingEventArgs.UserDataFolder on Windows, but WebView2 reads this variable.
-        // Without it the browser data goes beside the exe, which can be a read-only folder.
-        if (Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER") is null)
-            Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(AppFolders.Data, "WebView2"));
         WinRT.ComWrappersSupport.InitializeComWrappers();
 
         // One process per data folder. The demo has its own data in it.

@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Razor">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
@@ -10,10 +10,9 @@
     <UseMaui>true</UseMaui>
     <SingleProject>true</SingleProject>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <EnableDefaultCssItems>false</EnableDefaultCssItems>
     <!-- WMC1509: the XAML compiler runs without this parameter in unpackaged MAUI apps. CsWinRT1032 is for native compilation, which MAUI does not use here. -->
     <NoWarn>$(NoWarn);WMC1509;CsWinRT1032</NoWarn>
-    <!-- Own entry point: single instance and the WebView2 data folder. See Platforms/Windows/Program.cs. -->
+    <!-- Own entry point: single instance. See Platforms/Windows/Program.cs. -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
 
     <ApplicationTitle>AgentRepos</ApplicationTitle>
@@ -33,7 +32,6 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
-    <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" Version="$(MauiVersion)" />
     <PackageReference Include="Markdig" Version="1.8.0" />
   </ItemGroup>
 

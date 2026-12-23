@@ -1,0 +1,10 @@
+global using AgentRepos.App.Controls;
+global using AgentRepos.App.Pages;
+global using AgentRepos.App.WinUI;
+global using AgentRepos.AppParts;
+global using AgentRepos.Core;
+global using AgentRepos.Core.Engine;
+global using AgentRepos.Core.Git;
+global using AgentRepos.Core.Model;
+global using AgentRepos.Core.Storage;
+global using AgentRepos.Core.Tracking;

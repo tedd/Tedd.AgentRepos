@@ -1,16 +1,10 @@
-using AgentRepos.App.WinUI;
-using AgentRepos.Core;
 using AgentRepos.Core.Agents;
 using AgentRepos.Core.Agents.Antigravity;
 using AgentRepos.Core.Agents.Claude;
 using AgentRepos.Core.Agents.Codex;
 using AgentRepos.Core.Agents.Cursor;
 using AgentRepos.Core.Demo;
-using AgentRepos.Core.Engine;
-using AgentRepos.Core.Git;
 using AgentRepos.Core.Monitoring;
-using AgentRepos.Core.Storage;
-using AgentRepos.Core.Tracking;
 using Microsoft.Maui.LifecycleEvents;
 
 namespace AgentRepos.App;
@@ -20,6 +14,7 @@ public static class MauiProgram
     public static bool IsDemo { get; } = Environment.GetEnvironmentVariable("AGENTREPOS_DEMO") is "1";
     public static SettingsStore? Settings { get; private set; }
     public static TrackerEngine? Engine { get; private set; }
+    public static UiState? Ui { get; private set; }
     /// <summary>The engine did not start, for example because the index file is damaged. Then only this text is shown.</summary>
     public static Exception? StartupError { get; private set; }
 
@@ -29,16 +24,14 @@ public static class MauiProgram
         catch (Exception e) { StartupError = e; AppLog.Error("start", e); }
 
         var builder = MauiApp.CreateBuilder();
-        builder.UseMauiApp<App>().ConfigureLifecycleEvents(l => l.AddWindows(w => w.OnWindowCreated(Desktop.OnWindowCreated)));
-        builder.Services.AddMauiBlazorWebView();
-#if DEBUG
-        builder.Services.AddBlazorWebViewDeveloperTools();
-#endif
+        RowsView.Setup();
+        TextSetup.Setup();
+        builder.UseMauiApp<App>().ConfigureLifecycleEvents(l => l.AddWindows(w => w.OnWindowCreated(Desktop.OnWindowCreated)))
+            .ConfigureMauiHandlers(h => h.AddHandler<Icon, IconHandler>().AddHandler<AgentIcon, AgentIconHandler>().AddHandler<Badge, BadgeHandler>()
+                .AddHandler<IconButton, IconButtonHandler>().AddHandler<Tabs, TabsHandler>());
         if (Engine is { } engine)
         {
-            var ui = new UiState(engine);
-            builder.Services.AddSingleton(engine);
-            builder.Services.AddSingleton(ui);
+            Ui = new UiState(engine);
             engine.Start();
         }
         AppLog.Info("start", "Version " + typeof(MauiProgram).Assembly.GetName().Version?.ToString(3) + ", data in " + AppFolders.Data);

@@ -1,11 +1,6 @@
-using AgentRepos.App.WinUI;
-using AgentRepos.Core.Engine;
-using AgentRepos.Core.Model;
-using AgentRepos.Core.Tracking;
-
 namespace AgentRepos.App;
 
-/// <summary>State of the user interface that must survive when the browser is closed: filters, the open item and messages.</summary>
+/// <summary>State that more than one part of the window uses: the open item, messages, and choices that stay when another page opens.</summary>
 public sealed class UiState
 {
     readonly TrackerEngine _engine;
@@ -24,11 +19,7 @@ public sealed class UiState
     public ItemRef? Item { get; private set; }
     public bool ShowAllBranches { get; set; }
     public HashSet<string> OpenNodes { get; } = [];
-    public string RepoSort { get; set; } = "risk";
-    public bool RepoSortDown { get; set; } = true;
-    public string RepoFilter { get; set; } = "";
     public bool ShowTools { get; set; }
-    public string LastRoute { get; set; } = "";
 
     public UiState(TrackerEngine engine)
     {
@@ -65,8 +56,8 @@ public sealed class UiState
     {
         if (Item is null) return;
         Item = null;
-        // A new browser goes back to the last page, but not to an item that the user closed.
-        if (LastRoute.IndexOf("?item=", StringComparison.Ordinal) is >= 0 and var i) LastRoute = LastRoute[..i];
+        // "Back" must not open an item that the user closed.
+        if (Nav.Current["item"] is not null) Nav.Replace(Nav.Current.With(("item", null), ("tab", null)));
         ItemChanged?.Invoke();
     }
 
@@ -95,7 +86,7 @@ public sealed class UiState
         Say(new("", problem, path, null, "", DateTimeOffset.Now, []));
     }
 
-    /// <summary>Not on the thread of the page: a drive that is not there can need many seconds for an answer.</summary>
+    /// <summary>Not on the thread of the window: a drive that is not there can need many seconds for an answer.</summary>
     /// <returns>Null when Explorer opens the path, else the reason.</returns>
     public static Task<string?> OpenProblemAsync(string path) => Task.Run(() =>
         Desktop.OpenInExplorer(path) ? null : Path.Exists(path) ? "Explorer cannot open this" : "This does not exist now");

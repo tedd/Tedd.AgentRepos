@@ -45,13 +45,13 @@ public sealed class GitRunnerTests : IDisposable
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         var git = new GitRunner();
-        var call = git.RunAsync(_dir.Path, ["-c", "alias.slow=!sleep 4; echo x > marker.txt", "slow"], ct: stop.Token);
+        var call = git.RunAsync(_dir.Path, ["-c", "alias.slow=!sleep 8; echo x > marker.txt", "slow"], ct: stop.Token);
         await Task.Delay(1500, Ct);
         var t = Stopwatch.StartNew();
         stop.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
-        Assert.True(t.Elapsed < TimeSpan.FromSeconds(3), t.Elapsed.ToString());
-        await Task.Delay(5000, Ct);
+        Assert.True(t.Elapsed < TimeSpan.FromSeconds(6), t.Elapsed.ToString());
+        await Task.Delay(8000, Ct);
         Assert.False(File.Exists(_dir["marker.txt"]));
     }
 

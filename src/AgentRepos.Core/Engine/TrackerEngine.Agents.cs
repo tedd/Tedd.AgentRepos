@@ -28,6 +28,8 @@ public sealed partial class TrackerEngine
         public volatile string? Error;
         public AgentProbe Probe = new(false, "");
         public DateTimeOffset? LastSync;
+        /// <summary>What the monitor polls now. A new conversation can bring a new database file.</summary>
+        public IReadOnlyList<string> Polled = [];
         public Action? Changed;
         void IProgress<SyncProgress>.Report(SyncProgress p) { Progress = p; Changed?.Invoke(); }
     }
@@ -100,6 +102,7 @@ public sealed partial class TrackerEngine
                     if (a.Probe.Found) await a.Source.SyncAsync(Index.ForAgent(a.Source.AgentId), r, a, _stop.Token);
                     a.Error = null;
                     a.LastSync = DateTimeOffset.UtcNow;
+                    if (!a.Source.PolledFiles.SequenceEqual(a.Polled)) _targets.Request();
                 }
                 finally { _syncGate.Release(); }
             }

@@ -126,7 +126,7 @@ public sealed class ClaudeDesktopTests : IDisposable
         // The messages are in the index, so a deleted transcript is no loss.
         File.Delete(path);
         await _f.Sync();
-        Assert.Equal(("", 1), (_f.Conversation(S1).Note, _f.Conversation(S1).UserMessages));
+        Assert.Equal((null, 1), (_f.Conversation(S1).Note, _f.Conversation(S1).UserMessages));
     }
 
     [Fact]

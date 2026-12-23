@@ -236,7 +236,7 @@ public sealed partial class TrackerEngine : IAsyncDisposable
             if (s.State != RepoState.Ok || s.CommonDir.Length == 0) continue;
             repos.Add(new(s.RepoId, s.CommonDir, s.Worktrees.Where(w => w.Exists).Select(w => (w.Id, w.Path)).ToList(), e.TrackedNoise ??= await ReadNoiseAsync(s)));
         }
-        var agents = _agents.Values.Where(a => Settings.Current.IsTracked(a.Source.AgentId)).Select(a => new AgentTarget(a.Source.AgentId, a.Source.Watches, a.Source.PolledFiles)).ToList();
+        var agents = _agents.Values.Where(a => Settings.Current.IsTracked(a.Source.AgentId)).Select(a => new AgentTarget(a.Source.AgentId, a.Source.Watches, a.Polled = [.. a.Source.PolledFiles])).ToList();
         await _monitor.SetTargetsAsync(new(repos, agents), _stop.Token);
         RaiseChanged();
     }

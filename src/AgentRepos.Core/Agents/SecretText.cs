@@ -10,6 +10,7 @@ namespace AgentRepos.Core.Agents;
 /// <remarks>
 /// Each expression starts with fixed words, so that a text without them costs nearly nothing. The two that do not are used only
 /// for a text with "@". No expression can start again at each character of a long line.
+/// A value that starts with a quote goes to the closing quote in the same line, else it is one word.
 /// </remarks>
 public static partial class SecretText
 {
@@ -22,9 +23,27 @@ public static partial class SecretText
     [GeneratedRegex(@"(?<k>\bAuthorization[""'\\]*[ \t]*[:=][ \t]*[""'\\]*(?:Bearer|Basic|token)[ \t]+)[^\s""'\\]{4,}|(?<k>\b(?:Bearer|Basic)[ \t]+)(?=[\w.~+/=-]*\d)[\w.~+/=-]{8,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Header();
 
-    // password=x, "api_key": "x", TOKEN: x, --token x. Not the type or the empty value in a line of code.
-    [GeneratedRegex(@"(?<k>(?:password|passwd|pwd|secret|token|(?:api|access|account)[_-]?key)(?:(?:\\?[""'])?[ \t]*[=:][ \t]*|[ \t](?<=--[\w-]{0,40}[ \t])[ \t]*)(?:\\?[""'])?)(?!(?:string|null|none|true|false|undefined|CancellationToken)\b)[^\s""'&;|]{4,}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // One word that is alone on the next line. Not a name with its own value, a call or a statement below "if token:", or the start of a code block.
+    const string NextLine = @"(?:\r?\n[ \t]*(?=(?!```|(?:return|pass|break|continue|raise);?(?:\s|\z))(?>[^\s(<]+)(?<!:)[ \t]*(?:\r?\n|\z)))?";
+    // The type or the empty value in a line of code. The word must end there: a password can start with "true-", and a phrase in quotes with "none ".
+    const string NoValue = @"(?!CancellationToken\b|string\.|(?:string|null|none|true|false|undefined)[?!.]?(?:\z|[""',;&|()<>{}\[\]\\]|(?<![""']\w+[?!.]?)\s))";
+
+    // password=x, "api_key": "x", TOKEN: x, --token x
+    [GeneratedRegex(@"(?<k>(?:password|passwd|pwd|secret|token|(?:api|access|account)[_-]?key)(?:(?:\\?[""'])?[ \t]*[=:][ \t]*" + NextLine + @"|[ \t](?<=--[\w-]{0,40}[ \t])[ \t]*)(?:\\?[""'])?)" + NoValue
+        + @"(?:(?<="")(?=\S)(?>[^""\r\n]{4,})(?="")|(?<=')(?=\S)(?>[^'\r\n]{4,})(?=')|[^\s""'&;|]{4,})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Value();
+
+    // The words between a command and an option. A line can continue after \ (bash), ` (PowerShell) or ^ (cmd).
+    const string Continued = @"[ \t]+(?:[\\`^]\r?\n[ \t]*)?";
+    const string Words = "(?:" + Continued + @"(?!&&)(?>[^\s|;]+)){0,40}?" + Continued;
+
+    // Commands that take a password without its name. In most other commands "-p" is a port or a path, and "-u" is not a login.
+    [GeneratedRegex(@"(?<k>\bcurl(?:\.exe)?" + Words + @"-(?:[A-Za-z]{0,8}u|-user)[ \t=]*[""']?(?!\d+:\d)[^\s:""']{1,200}:"
+        + @"|\b(?:docker|podman)[ \t]+login" + Words + @"-p[ \t=]*[""']?(?!\d+:\d)"
+        + @"|\b(?:mysql|mariadb)[\w-]{0,8}(?:\.exe)?" + Words + @"(?-i:-p)[""']?(?!\d+:\d|(?:ath|rint|rune)\b)"
+        + @"|\bsshpass[ \t]+(?-i:-p)[ \t]*[""']?|\bConvertTo-SecureString(?:[ \t]+-[A-Za-z]+){0,4}[ \t]+[""'])"
+        + @"(?:(?<=""(?:[^\s:""']+:)?)[^""\r\n]+|(?<='(?:[^\s:""']+:)?)[^'\r\n]+|[^\s""'&;|]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Command();
 
     // https://name:password@host and https://token@host
     [GeneratedRegex(@"(?<k>://)(?!git@)[^/\s:@""'?#]+(?::[^/\s@""']*)?(?=@)")] private static partial Regex Login();
@@ -38,7 +57,7 @@ public static partial class SecretText
         text = KeyBlock().Replace(text, "***");
         bool at = text.Contains('@');
         if (at) text = Login().Replace(text, Mark);
-        text = Value().Replace(Header().Replace(Token().Replace(text, "***"), Mark), Mark);
+        text = Value().Replace(Header().Replace(Command().Replace(Token().Replace(text, "***"), Mark), Mark), Mark);
         return at ? Mail().Replace(text, "***") : text;
     }
 

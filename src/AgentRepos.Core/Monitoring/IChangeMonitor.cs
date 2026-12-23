@@ -4,8 +4,8 @@ using AgentRepos.Core.Git;
 namespace AgentRepos.Core.Monitoring;
 
 /// <param name="Worktrees">Admin id (empty = main checkout) and path of every worktree whose folder exists.</param>
-/// <param name="TrackedNoise">Names of "noise" folders (bin, obj, ...) that hold tracked files here, from <see cref="IRepoReader.FindTrackedNoiseAsync"/>. These are not ignored.</param>
-public sealed record RepoTarget(string RepoId, string CommonDir, IReadOnlyList<(string Id, string Path)> Worktrees, IReadOnlyList<string> TrackedNoise);
+/// <param name="Ignored">Folders that git ignores with all their content, relative to the worktree and with '/', from <see cref="Model.WorkingState.IgnoredFolders"/>.</param>
+public sealed record RepoTarget(string RepoId, string CommonDir, IReadOnlyList<(string Id, string Path)> Worktrees, IReadOnlyList<(string WorktreeId, string Folder)> Ignored);
 
 public sealed record AgentTarget(string AgentId, IReadOnlyList<AgentWatch> Watches, IReadOnlyList<string> PolledFiles);
 
@@ -20,10 +20,21 @@ public sealed record AgentChange(string AgentId, bool Full, IReadOnlyCollection<
 /// <param name="Method">"Change journal" or "File watcher".</param>
 public sealed record VolumeStatus(string Volume, string Method, string? Problem);
 
-/// <summary>Folder names whose content git usually ignores. Changes below them are dropped before any git process starts.</summary>
+/// <summary>
+/// Folder names whose content git usually ignores. Where git status says that it does, changes below them are dropped before any git process starts.
+/// Without this proof such a folder is watched like all others, because it can hold the work of an agent.
+/// </summary>
 public static class NoiseFolders
 {
     public static readonly IReadOnlyList<string> Default = ["node_modules", "bin", "obj", ".vs", ".idea", "__pycache__", ".pytest_cache", ".mypy_cache", ".venv", "venv", ".gradle", ".next", ".nuxt", ".turbo", ".cache", "TestResults", "BenchmarkDotNet.Artifacts"];
+    static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> s_names = new HashSet<string>(Default, StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
+
+    /// <summary>One of the folders in the path has such a name.</summary>
+    internal static bool IsIn(ReadOnlySpan<char> path, char separator)
+    {
+        foreach (var part in path.Split(separator)) if (s_names.Contains(path[part])) return true;
+        return false;
+    }
 }
 
 /// <summary>Keeps the journal position of each volume between two runs of the app.</summary>

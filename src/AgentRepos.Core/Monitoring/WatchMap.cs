@@ -5,7 +5,7 @@ namespace AgentRepos.Core.Monitoring;
 /// <summary>What a folder is, seen from the target that owns it.</summary>
 internal enum DirKind : byte
 {
-    /// <summary>Objects, logs, hooks, noise folders: changes mean nothing, also in all subfolders.</summary>
+    /// <summary>Objects, logs, hooks, build folders that git ignores: changes mean nothing, also in all subfolders.</summary>
     Quiet,
     /// <summary>&lt;common&gt;/logs: means nothing itself, but logs/refs has the log of the stash.</summary>
     Logs,
@@ -32,12 +32,13 @@ internal enum DirKind : byte
 internal sealed class RepoNode(RepoTarget target)
 {
     readonly Dictionary<string, string> _ids = Ids(target);
-    readonly HashSet<string>? _tracked = target.TrackedNoise.Count == 0 ? null : new(target.TrackedNoise, StringComparer.OrdinalIgnoreCase);
+    static readonly HashSet<string> s_none = [];
+    readonly Dictionary<string, HashSet<string>> _ignored = target.Ignored.GroupBy(i => i.WorktreeId, i => '\\' + i.Folder.Replace('/', '\\')).ToDictionary(g => g.Key, g => g.ToHashSet(StringComparer.OrdinalIgnoreCase));
 
     public string Id => target.RepoId;
     public bool HasMain => _ids.ContainsKey("");
-    public bool IsTracked(string noise) => _tracked is not null && _tracked.Contains(noise);
-    public string TrackedKey => _tracked is null ? "" : string.Join('/', _tracked.Order(StringComparer.OrdinalIgnoreCase));
+    /// <summary>Folders in this worktree that git ignores, as "\a\b".</summary>
+    public HashSet<string> IgnoredIn(string worktree) => _ignored.GetValueOrDefault(worktree, s_none);
     /// <summary>The id as the target spells it. A folder that is not in the target yet keeps its own name.</summary>
     public string WorktreeId(string adminFolder) => _ids.GetValueOrDefault(adminFolder, adminFolder);
     public IEnumerable<string> LinkedIds => _ids.Values.Where(id => id.Length > 0);
@@ -54,7 +55,7 @@ internal sealed class RepoNode(RepoTarget target)
 /// <param name="WorktreeId">Null = this is the common git folder.</param>
 internal sealed record WatchRoot(string Path, RepoNode Repo, string? WorktreeId)
 {
-    public string Key => "r|" + Repo.Id + "|" + WorktreeId + (WorktreeId is null ? "|git|" : "|" + Repo.TrackedKey + "|") + Path.ToUpperInvariant();
+    public string Key => "r|" + Repo.Id + "|" + WorktreeId + (WorktreeId is null ? "|git|" : "||") + Path.ToUpperInvariant();
 }
 
 /// <param name="Folder">The folder as the agent reader spells it. Changes are reported in this spelling.</param>
@@ -100,19 +101,17 @@ internal sealed class WatchMap
 
     public static readonly WatchMap Empty = new([], []);
 
+    readonly Dictionary<string, WatchRoot> _roots = [];
+    readonly HashSet<string> _agents = [];
     readonly Dictionary<string, Node> _nodes = new(StringComparer.OrdinalIgnoreCase);
     readonly HashSet<string> _above = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<string, Node>.AlternateLookup<ReadOnlySpan<char>> _byPath;
     readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> _isAbove;
-    static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> s_noise =
-        new HashSet<string>(NoiseFolders.Default, StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
 
     public WatchMap(IEnumerable<WatchRoot> roots, IEnumerable<AgentRoot> agents)
     {
-        var keys = new HashSet<string>();
-        foreach (var r in roots) if (keys.Add(r.Key)) { NodeFor(r.Path).Roots.Add(r); Roots.Add(r); }
-        foreach (var a in agents) if (keys.Add(a.Key)) { NodeFor(a.Path).Agents.Add(a); Agents.Add(a); }
-        Keys = keys;
+        foreach (var r in roots) if (_roots.TryAdd(r.Key, r)) { NodeFor(r.Path).Roots.Add(r); Roots.Add(r); }
+        foreach (var a in agents) if (_agents.Add(a.Key)) { NodeFor(a.Path).Agents.Add(a); Agents.Add(a); }
         _byPath = _nodes.GetAlternateLookup<ReadOnlySpan<char>>();
         _isAbove = _above.GetAlternateLookup<ReadOnlySpan<char>>();
     }
@@ -120,10 +119,12 @@ internal sealed class WatchMap
     public List<WatchRoot> Roots { get; } = [];
     public List<AgentRoot> Agents { get; } = [];
     public IReadOnlyCollection<Node> Nodes => _nodes.Values;
-    /// <summary>One string per root. A root whose key is not in the previous map is new.</summary>
-    public HashSet<string> Keys { get; }
 
-    public bool SameAs(WatchMap other) => Keys.SetEquals(other.Keys) && LinkedIds().SetEquals(other.LinkedIds());
+    /// <summary>False: changes in this root were dropped until now, because it is new, or because git does not ignore one of its folders any more.</summary>
+    public bool Reported(WatchRoot r) => _roots.TryGetValue(r.Key, out var old) && (r.WorktreeId is null || old.Repo.IgnoredIn(r.WorktreeId).IsSubsetOf(r.Repo.IgnoredIn(r.WorktreeId)));
+    public bool Reported(AgentRoot a) => _agents.Contains(a.Key);
+
+    public bool SameAs(WatchMap other) => _roots.Count == other._roots.Count && Roots.All(r => other.Reported(r) && Reported(other._roots[r.Key])) && _agents.SetEquals(other._agents) && LinkedIds().SetEquals(other.LinkedIds());
     HashSet<string> LinkedIds() => [.. Roots.Where(r => r.WorktreeId is null).SelectMany(r => r.Repo.LinkedIds.Append(r.Repo.HasMain ? "+" : "-"), (r, id) => r.Repo.Id + "|" + id)];
 
     Node NodeFor(string path)
@@ -185,11 +186,11 @@ internal sealed class WatchMap
         admin = null;
         if (root.WorktreeId is not null)
         {
-            while (rest.Length > 0)
-            {
-                var seg = Next(ref rest);
-                if (Is(seg, ".git") || s_noise.TryGetValue(seg, out var name) && !root.Repo.IsTracked(name)) return DirKind.Quiet;
-            }
+            foreach (var seg in rest.Split('\\')) if (Is(rest[seg], ".git")) return DirKind.Quiet;
+            // Other ignored folders can hold work, and "git worktree remove" deletes it. The list of these is a part of the status.
+            var ignored = root.Repo.IgnoredIn(root.WorktreeId);
+            if (ignored.Count > 0 && NoiseFolders.IsIn(rest, '\\'))
+                for (var at = ignored.GetAlternateLookup<ReadOnlySpan<char>>(); rest.Length > 0; rest = rest[..rest.LastIndexOf('\\')]) if (at.Contains(rest)) return DirKind.Quiet;
             return DirKind.Files;
         }
         if (rest.Length == 0) return DirKind.GitTop;

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using AgentRepos.Core.Model;
+using AgentRepos.Core.Monitoring;
 using Microsoft.Win32.SafeHandles;
 
 namespace AgentRepos.Core.Git;
@@ -460,7 +461,7 @@ internal static partial class GitFiles
                 {
                     if (--limit < 0) break;
                     if (e is not DirectoryInfo sub) { if (e.LastWriteTimeUtc > newest) newest = e.LastWriteTimeUtc; }
-                    else if (!e.Attributes.HasFlag(FileAttributes.ReparsePoint) && e.Name != ".git" && !Monitoring.NoiseFolders.Default.Contains(e.Name, StringComparer.OrdinalIgnoreCase)) todo.Enqueue(sub);
+                    else if (!e.Attributes.HasFlag(FileAttributes.ReparsePoint) && e.Name != ".git" && !NoiseFolders.Default.Contains(e.Name, StringComparer.OrdinalIgnoreCase)) todo.Enqueue(sub);
                 }
             }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
@@ -502,16 +503,18 @@ internal static partial class GitFiles
     /// Files that the user or an agent marked with "git update-index --skip-worktree" or "--assume-unchanged", with their size and write time at the last
     /// check. git status leaves out their changes. Reads the index file, because "git ls-files -v" would be one more process for each worktree.
     /// </summary>
-    public static List<(string Path, uint Size, uint WrittenAt)> ReadUnchecked(string indexFile, int oidBytes)
+    /// <returns>Watched: folders that lead to a tracked file in "bin", "obj" and so on, relative with '/'. Null when the index cannot be read.</returns>
+    public static (List<(string Path, uint Size, uint WrittenAt)> Unchecked, HashSet<string>? Watched) ReadIndex(string indexFile, int oidBytes)
     {
-        var res = new List<(string, uint, uint)>();
+        var res = new List<(string, uint, uint)>(); var watched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             ReadOnlySpan<byte> all = ReadBytes(indexFile);
             static uint Int(ReadOnlySpan<byte> s) => BinaryPrimitives.ReadUInt32BigEndian(s);
             var version = Int(all[4..]);
-            if (!all.StartsWith("DIRC"u8) || version is < 2 or > 4) return res;
+            if (!all.StartsWith("DIRC"u8) || version is < 2 or > 4) return (res, null);
             var name = new List<byte>(); // version 4 stores only the difference to the name before
+            byte[] folder = []; // of the entry before: most files follow another one in the same folder
             int at = 12;
             for (uint n = Int(all[8..]); n > 0; n--)
             {
@@ -527,12 +530,16 @@ internal static partial class GitFiles
                 int length = e[size..].IndexOf((byte)0);
                 bool marked = (flags & 0x8000) != 0 || (more & 0x4000) != 0;
                 if (version == 4) name.AddRange(e.Slice(size, length));
-                if (marked) res.Add((Encoding.UTF8.GetString(version == 4 ? CollectionsMarshal.AsSpan(name) : e.Slice(size, length)), Int(e[36..]), Int(e[8..])));
+                var path = version == 4 ? CollectionsMarshal.AsSpan(name) : e.Slice(size, length);
+                if (marked) res.Add((Encoding.UTF8.GetString(path), Int(e[36..]), Int(e[8..])));
+                var parent = path[..Math.Max(0, path.LastIndexOf((byte)'/'))];
+                if (!parent.SequenceEqual(folder) && Encoding.UTF8.GetString(folder = parent.ToArray()) is var f && NoiseFolders.IsIn(f, '/'))
+                    while (watched.Add(f) && f.LastIndexOf('/') is > 0 and var cut) f = f[..cut];
                 at += version == 4 ? size + length + 1 : (size + length + 8) & ~7;
             }
         }
-        catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException or IndexOutOfRangeException) { }
-        return res;
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException or IndexOutOfRangeException) { return (res, null); }
+        return (res, watched);
     }
 
     /// <summary>Null when the file does not exist.</summary>

@@ -62,22 +62,30 @@ public sealed partial class RepoReader
             var r = await _git.RunAsync(w.Path, args, env: env, background: background, lowIntegrity: split, ct: ct).ConfigureAwait(false);
             if (!r.Ok) throw GitFailedException.Of(args, r);
             var work = AddUnchecked(ParseStatus(r.Out, w.Path, nested, w.IsMain ? null : all.FirstOrDefault(m => m is { IsMain: true, Exists: true })?.Path), w, at.GitDir);
+            if (split) work = work with { IgnoredFolders = [] }; // tracked files can be in the other part of the index
             return (work, GapIn(r.Err) ?? (filters.Count > 0 && work.Modified > 0 ? "The repository names its own filter programs. AgentRepos does not start them, so a file can be in the list that has no change." : null));
         }
         finally { if (Directory.Exists(lfs)) MergeDetector.Delete(lfs); }
     }
 
-    readonly ConcurrentDictionary<string, (DateTime, long, List<(string Path, uint Size, uint WrittenAt)> Files)> _unchecked = new(StringComparer.OrdinalIgnoreCase);
+    readonly ConcurrentDictionary<string, (DateTime, long, List<(string Path, uint Size, uint WrittenAt)> Files, HashSet<string>? Watched)> _unchecked = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>A sparse checkout marks each file that is not in the folder. More than this are not looked at.</summary>
     const int MaxUnchecked = 1000;
 
-    /// <summary>Adds changed files that git does not look at to the ignored ones: "git worktree remove" deletes both without a question.</summary>
+    /// <summary>
+    /// Adds changed files that git does not look at to the ignored ones: "git worktree remove" deletes both without a question.
+    /// Git tells the changes of a tracked file also in an ignored folder. Then the monitor must watch the folder.
+    /// </summary>
     WorkingState AddUnchecked(WorkingState work, WorktreeInfo w, string gitDir)
     {
         var index = new FileInfo(Path.Combine(gitDir, "index"));
         if (!index.Exists) return work;
         if (!_unchecked.TryGetValue(gitDir, out var known) || (known.Item1, known.Item2) != (index.LastWriteTimeUtc, index.Length))
-            _unchecked[gitDir] = known = (index.LastWriteTimeUtc, index.Length, GitFiles.ReadUnchecked(index.FullName, w.Head.Length == 64 ? 32 : 20));
+        {
+            var (files, watched) = GitFiles.ReadIndex(index.FullName, w.Head.Length == 64 ? 32 : 20);
+            _unchecked[gitDir] = known = (index.LastWriteTimeUtc, index.Length, files, watched);
+        }
+        if (known.Watched is not { Count: 0 }) work = work with { IgnoredFolders = [.. work.IgnoredFolders.Where(f => known.Watched?.Contains(f) == false)] };
         var changed = known.Files.Take(MaxUnchecked).Where(f => new FileInfo(Path.Combine(w.Path, f.Path)) is { Exists: true } now
             && ((uint)now.Length != f.Size || (uint)new DateTimeOffset(now.LastWriteTimeUtc).ToUnixTimeSeconds() != f.WrittenAt)).Select(f => f.Path).ToList();
         return changed.Count == 0 ? work : work with { Ignored = [.. changed.Concat(work.Ignored).Take(WorkingState.MaxIgnored)], IgnoredTotal = work.IgnoredTotal + changed.Count };
@@ -141,6 +149,7 @@ public sealed partial class RepoReader
         int staged = 0, modified = 0, deleted = 0, untracked = 0, conflicted = 0, total = 0;
         var files = new List<ChangedFile>(); DateTimeOffset? newest = null; var ignored = new List<string>(); int hidden = 0, compared = 0;
         var skip = nested?.Select(n => Path.Combine(root, n.Replace('/', '\\'))).ToList();
+        var folders = new List<string>();
         var f = text.Split('\0');
         for (int i = 0; i < f.Length; i++)
         {
@@ -160,6 +169,7 @@ public sealed partial class RepoReader
                 case 'u': conflicted++; status = 'U'; fields = 10; break;
                 case '?': untracked++; status = '?'; fields = 1; break;
                 case '!':
+                    if (e.EndsWith('/') && folders.Count < WorkingState.MaxIgnoredFolders) folders.Add(e[2..^1]);
                     if (BuildOutput.Contains(e[2..]) || main is not null && !e.EndsWith('/') && compared++ < MaxComparedFiles && GitFiles.AreEqual(Path.Combine(root, e[2..]), Path.Combine(main, e[2..]))) continue;
                     if (e.EndsWith('/') && hidden < MaxSearchedFolders && !GitFiles.HasWork(Path.Combine(root, e[2..]), skip)) continue;
                     if (hidden++ < WorkingState.MaxIgnored) ignored.Add(e[2..]);
@@ -174,7 +184,7 @@ public sealed partial class RepoReader
             if (written is not null && (newest is null || written > newest)) newest = written;
             if (files.Count < WorkingState.MaxFiles) files.Add(new(path, status, written));
         }
-        return new() { Staged = staged, Modified = modified, Deleted = deleted, Untracked = untracked, Conflicted = conflicted, Total = total, Files = files, Ignored = ignored, IgnoredTotal = hidden, NewestChange = newest, ReadAt = DateTimeOffset.UtcNow };
+        return new() { Staged = staged, Modified = modified, Deleted = deleted, Untracked = untracked, Conflicted = conflicted, Total = total, Files = files, Ignored = ignored, IgnoredTotal = hidden, IgnoredFolders = folders, NewestChange = newest, ReadAt = DateTimeOffset.UtcNow };
     }
 
     /// <summary>git shows a new folder as one entry "folder/". Its own write time does not change when a file in it is edited.</summary>

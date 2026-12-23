@@ -69,7 +69,8 @@ public sealed class ChangeMonitorTests : IDisposable
     public async Task Things_that_do_not_matter_are_not_reported(bool watcher)
     {
         await using var m = new MonitorHarness(_dir, watcher);
-        var app = m.NewRepo(); m.AddWorktree("a");
+        var app = m.NewRepo("app", false, "src/bin", "node_modules"); m.AddWorktree("a");
+        m.Repos[0] = m.Repos[0] with { Ignored = [.. m.Repos[0].Ignored, ("a", "obj")] };
         foreach (var f in (string[])["app/src/bin/", "app/node_modules/p/", "wt/a/obj/"]) Directory.CreateDirectory(_dir[f]);
         await m.StartAsync();
 
@@ -93,16 +94,23 @@ public sealed class ChangeMonitorTests : IDisposable
     }
 
     [Theory] [InlineData(false)] [InlineData(true)]
-    public async Task Tracked_files_in_a_noise_folder_count(bool watcher)
+    public async Task A_build_folder_counts_when_git_does_not_ignore_it(bool watcher)
     {
         await using var m = new MonitorHarness(_dir, watcher);
-        m.NewRepo("app", false, "Bin"); m.NewRepo("other");
+        m.NewRepo(); m.NewRepo("other", false, "tools/bin");
         Directory.CreateDirectory(_dir["app/tools/bin"]); Directory.CreateDirectory(_dir["other/tools/bin"]);
         await m.StartAsync();
         _dir.Write("app/tools/bin/run.cmd", "x"); _dir.Write("other/tools/bin/run.cmd", "x");
         var (repos, _) = await m.TakeAsync();
         Assert.Equal("Status[main]", repos["app"]);
         Assert.False(repos.ContainsKey("other"));
+        // From now on git shows the folder. The change above was dropped.
+        m.Repos[1] = m.Repos[1] with { Ignored = [] };
+        await m.SetAsync();
+        Assert.Equal("Status[main]", await m.TakeRepoAsync("other"));
+        m.Repos[1] = m.Repos[1] with { Ignored = [("", "tools/bin")] };
+        await m.SetAsync();
+        Assert.Equal("", await m.TakeRepoAsync("other"));
     }
 
     [Theory] [InlineData(false)] [InlineData(true)]

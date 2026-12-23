@@ -74,9 +74,6 @@ public interface IRepoReader
     /// <summary>Main checkouts below a folder. Linked worktrees are left out. Does not follow junctions.</summary>
     Task<IReadOnlyList<string>> FindRepositoriesAsync(string folder, int maxDepth, CancellationToken ct);
 
-    /// <summary>Which of the folder names (bin, obj, ...) hold tracked files in this repository. Usually none. The monitor must not ignore these.</summary>
-    Task<IReadOnlyList<string>> FindTrackedNoiseAsync(string path, IReadOnlyList<string> names, CancellationToken ct);
-
     /// <summary>Folders with a .git file whose repository is gone or does not list them.</summary>
     /// <param name="managedRoots">Folder and depth at which worktrees are, with the agent that owns the root.</param>
     IReadOnlyList<OrphanFolder> FindOrphans(IEnumerable<(string Root, string? Agent)> managedRoots, CancellationToken ct);

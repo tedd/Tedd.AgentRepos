@@ -42,7 +42,6 @@ public sealed class TrackerEngineTests : IDisposable
         public Task<IReadOnlyList<CommitInfo>> ReadCommitsAsync(RepoSnapshot s, string tip, int max, CancellationToken ct) => Inner.ReadCommitsAsync(s, tip, max, ct);
         public Task<IReadOnlyList<CommitInfo>> ReadOpenCommitsAsync(RepoSnapshot s, CancellationToken ct) => Inner.ReadOpenCommitsAsync(s, ct);
         public Task<IReadOnlyList<string>> FindRepositoriesAsync(string f, int d, CancellationToken ct) => Inner.FindRepositoriesAsync(f, d, ct);
-        public Task<IReadOnlyList<string>> FindTrackedNoiseAsync(string p, IReadOnlyList<string> n, CancellationToken ct) => Inner.FindTrackedNoiseAsync(p, n, ct);
         public IReadOnlyList<OrphanFolder> FindOrphans(IEnumerable<(string Root, string? Agent)> r, CancellationToken ct) => Inner.FindOrphans(r, ct);
     }
 

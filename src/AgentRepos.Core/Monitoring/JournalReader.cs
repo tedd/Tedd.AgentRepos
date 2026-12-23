@@ -279,7 +279,7 @@ internal sealed class JournalReader
 
     void SwapMap(WatchMap map, bool first)
     {
-        var added = first ? [] : map.Roots.Where(r => !_map.Keys.Contains(r.Key)).Cast<object>().Concat(map.Agents.Where(a => !_map.Keys.Contains(a.Key))).ToHashSet(ReferenceEqualityComparer.Instance);
+        var added = first ? [] : map.Roots.Where(r => !_map.Reported(r)).Cast<object>().Concat(map.Agents.Where(a => !_map.Reported(a))).ToHashSet(ReferenceEqualityComparer.Instance);
         _map = map;
         _folders.Clear();
         foreach (var path in _present.Keys) if (!map.IsRoot(path)) _present.Remove(path);

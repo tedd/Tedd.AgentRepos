@@ -15,6 +15,7 @@ public sealed class EngineRealTests : IDisposable
 {
     readonly TestFolder _dir = new();
     readonly ConcurrentQueue<Notice> _notices = [];
+    int _statusRuns;
     public void Dispose() => _dir.Dispose();
 
     TrackerEngine Create(IReadOnlyList<RepoConfig> repos)
@@ -22,7 +23,9 @@ public sealed class EngineRealTests : IDisposable
         var settings = new SettingsStore(_dir["data/settings.json"]);
         if (settings.Current.Repos.Count == 0) settings.Update(s => s with { Repos = [.. repos] });
         var index = new IndexStore(_dir["data/index.db"]);
-        var e = new TrackerEngine(settings, index, GitRepo.Reader(_dir), new ChangeMonitor(index), new Attributor(), [], Quick with { Notice = TimeSpan.FromSeconds(1), CatchUp = TimeSpan.FromSeconds(6) }, Home(_dir));
+        var reader = GitRepo.Reader(_dir, out var git);
+        git.Started = a => { if (a[0] == "status") Interlocked.Increment(ref _statusRuns); };
+        var e = new TrackerEngine(settings, index, reader, new ChangeMonitor(index), new Attributor(), [], Quick with { Notice = TimeSpan.FromSeconds(1), CatchUp = TimeSpan.FromSeconds(6) }, Home(_dir));
         e.NoticeRaised += _notices.Enqueue;
         return e;
     }
@@ -81,5 +84,65 @@ public sealed class EngineRealTests : IDisposable
         await Until(() => Tree() is { Exists: false }, "missing folder");
         await Until(() => { try { Directory.Move(_dir["away"], _dir["wt"]); return true; } catch (IOException) { return false; } }, "move back");
         await Until(() => Tree() is { Exists: true, Dirty: true }, "uncommitted work");
+    }
+
+    static WorktreeInfo Tree(TrackerEngine e, string id = "wt") => e.GetRepo("r1")!.Snapshot.Worktrees.Single(w => w.Id == id);
+
+    /// <summary>The first scans are done, the monitor watches, and no change waits.</summary>
+    async Task WatchingRealAsync(TrackerEngine e)
+    {
+        await Until(() => e.Coverage.Complete && e.MonitorStatus.Count > 0, "first scans");
+        for (int runs = -1; runs != _statusRuns || e.ScansRunning > 0;) { runs = _statusRuns; await QuietAsync(2500); }
+    }
+
+    /// <summary>Names of build folders alone say nothing: an agent can have its work there.</summary>
+    [Theory]
+    [InlineData("a script that only the branch of the agent has")] [InlineData("a script that is committed later")] [InlineData("a script that is committed while the app is closed")]
+    [InlineData("a script in an ignored folder")] [InlineData("a folder that is older than its first file")]
+    public async Task Work_in_a_build_folder_is_seen(string what)
+    {
+        var r = new GitRepo(_dir);
+        r.Commit("a", ("a.txt", "a"), (".gitignore", what.Contains("ignored") ? "bin/\n" : "obj/\n"));
+        r.Run("worktree", "add", "-q", "-b", "agent/x", _dir["wt"]);
+        void AddScript() { r.Write("tools/bin/run.cmd", "one", _dir["wt"]); r.RunIn(_dir["wt"], "add", "-f", "tools/bin/run.cmd"); r.RunIn(_dir["wt"], "commit", "-q", "-m", "script"); }
+        if (what.Contains("only the branch") || what.Contains("ignored")) AddScript();
+        if (what.Contains("closed"))
+        {
+            await using (var first = Create([r.Config()])) { first.Start(); await WatchingRealAsync(first); }
+            AddScript();
+        }
+        await using var e = Create([r.Config()]);
+        e.Start();
+        await WatchingRealAsync(e);
+        if (what.Contains("later")) AddScript();
+        if (what.Contains("older")) Directory.CreateDirectory(_dir["wt/tools/bin"]);
+        await WatchingRealAsync(e);
+        Assert.True(Tree(e).KnownClean);
+        r.Write("tools/bin/run.cmd", "work of an agent", _dir["wt"]);
+        await Until(() => Tree(e).Dirty, "uncommitted work");
+        await Until(() => e.Todo.Any(t => t.Files == 1), "item in the list");
+    }
+
+    [Fact]
+    public async Task A_build_starts_no_git_process()
+    {
+        var r = new GitRepo(_dir);
+        r.Commit("a", ("a.txt", "a"), (".gitignore", "[Bb]in/\n[Oo]bj/\n/artifacts/\nnode_modules/*\n"));
+        r.Run("worktree", "add", "-q", "-b", "agent/x", _dir["wt"]);
+        await using var e = Create([r.Config()]);
+        e.Start();
+        await WatchingRealAsync(e);
+        void Build(int n) { foreach (var f in (string[])["src/bin/Debug/x.dll", "src/obj/x.json", "artifacts/bin/x/x.dll", "node_modules/p/x.js"]) for (int i = 0; i < 20; i++) r.Write(f + i, "build " + n, _dir["wt"]); }
+        int runs = _statusRuns;
+        Build(1);
+        await Until(() => Tree(e).Work!.IgnoredFolders.Count == 4, "status with the new folders");
+        await WatchingRealAsync(e);
+        Assert.InRange(_statusRuns - runs, 1, 3); // git must say once that it ignores the folders
+        runs = _statusRuns;
+        for (int n = 2; n < 6; n++) { Build(n); await QuietAsync(1200); }
+        await QuietAsync(2500);
+        Assert.Equal((runs, true), (_statusRuns, Tree(e).KnownClean));
+        r.Write("src/new.txt", "work", _dir["wt"]);
+        await Until(() => Tree(e).Dirty, "uncommitted work");
     }
 }

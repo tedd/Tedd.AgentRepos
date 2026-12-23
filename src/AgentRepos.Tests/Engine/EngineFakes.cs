@@ -84,7 +84,6 @@ sealed class FakeReader : IRepoReader
     public readonly ConcurrentDictionary<string, bool> BadStatus = new();
     public Func<string, Task>? BeforeRead;
     public Func<RepoSnapshot, Task<RepoSnapshot>>? Resolve;
-    public Func<string, IReadOnlyList<string>>? Noise;
 
     public async Task<RepoSnapshot> ReadAsync(RepoConfig r, RepoSnapshot? p, RefreshScope s, IMergeCache m, CancellationToken ct)
     {
@@ -113,7 +112,6 @@ sealed class FakeReader : IRepoReader
         Task.FromResult<IReadOnlyList<CommitInfo>>(s.State == RepoState.Ok ? [new(tip, [], DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "Test Person", "person@example.invalid", "Work")] : []);
     public Task<IReadOnlyList<CommitInfo>> ReadOpenCommitsAsync(RepoSnapshot s, CancellationToken ct) => Task.FromResult<IReadOnlyList<CommitInfo>>([]);
     public Task<IReadOnlyList<string>> FindRepositoriesAsync(string f, int d, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
-    public Task<IReadOnlyList<string>> FindTrackedNoiseAsync(string p, IReadOnlyList<string> n, CancellationToken ct) => Task.FromResult(Noise?.Invoke(p) ?? []);
     public IReadOnlyList<OrphanFolder> FindOrphans(IEnumerable<(string Root, string? Agent)> r, CancellationToken ct) { OrphanRoots.Enqueue([.. r.Select(x => x.Root)]); return []; }
 
     public int Count(string repo) => Reads.Count(r => r.Repo == repo);

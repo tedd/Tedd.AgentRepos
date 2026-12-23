@@ -57,17 +57,6 @@ public sealed class FolderTests : IDisposable
         Assert.Equal((new DateTimeOffset(time), PathNorm.Native(Path.Combine(r.Git, "worktrees/pruned")), null), (list[1].LastWrite!.Value, list[1].GitDirTarget, list[4].GitDirTarget));
     }
 
-    [Fact]
-    public async Task Build_folders_with_tracked_files()
-    {
-        var r = new GitRepo(_dir); r.Commit("one", ("tools/Bin/run.cmd", "1"), ("obj.txt", "1"), ("venv/x", "1"));
-        r.Write("obj/new.txt", "1");
-        var reader = GitRepo.Reader(_dir);
-        Assert.Equal(["bin", "venv"], await reader.FindTrackedNoiseAsync(r.Path, NoiseFolders.Default, Ct));
-        Assert.Empty(await reader.FindTrackedNoiseAsync(r.Path, ["obj"], Ct));
-        Assert.Empty(await reader.FindTrackedNoiseAsync(_dir["nothing"], ["obj"], Ct));
-    }
-
     void Move(string from, string to) => Directory.Move(_dir[from], _dir[to]);
 
     void CopyFolder(string from, string to)
@@ -123,7 +112,7 @@ public sealed class ReadOnlyTests : IDisposable
         Assert.Equal([MergeState.NotMerged, MergeState.NotMerged, MergeState.MergedBySquash], new[] { "conflict", "open", "squash" }.Select(n => s.Branches.Single(b => b.Name == n).Merge));
         Assert.Equal(1, s.Branches.Single(b => b.Name == "wt").DroppedCommits);
         await reader.ReadOpenCommitsAsync(s, Ct); await reader.ReadCommitsAsync(s, s.Branches[0].Tip, 10, Ct);
-        await reader.FindRepositoriesAsync(_dir.Path, 3, Ct); await reader.FindTrackedNoiseAsync(r.Path, NoiseFolders.Default, Ct); reader.FindOrphans([(_dir.Path, null)], Ct);
+        await reader.FindRepositoriesAsync(_dir.Path, 3, Ct); reader.FindOrphans([(_dir.Path, null)], Ct);
         Assert.Contains("merge-tree", calls); Assert.Contains("status", calls);
         var after = List(r.Path, _dir["wt"], _dir["det"], _dir["origin.git"]);
         var changes = string.Join("\n", before.Except(after).Select(e => "before " + e).Concat(after.Except(before).Select(e => "after " + e)).Select(e => e.Replace(_dir.Path, "")));

@@ -172,12 +172,15 @@ public sealed record WorkingState
     /// </summary>
     public IReadOnlyList<string> Ignored { get; init; } = [];
     public int IgnoredTotal { get; init; }
+    /// <summary>Folders that git ignores with all their content, at most <see cref="MaxIgnoredFolders"/>, relative with '/'. Only for the monitor: most of them hold build output.</summary>
+    public IReadOnlyList<string> IgnoredFolders { get; init; } = [];
     /// <summary>Newest write time of a changed file. Null when only deletions exist.</summary>
     public DateTimeOffset? NewestChange { get; init; }
     public DateTimeOffset ReadAt { get; init; }
 
     public const int MaxFiles = 200;
     public const int MaxIgnored = 20;
+    public const int MaxIgnoredFolders = 1000;
     public bool IsDirty => Total > 0;
 }
 

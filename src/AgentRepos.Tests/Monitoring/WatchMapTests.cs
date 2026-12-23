@@ -7,8 +7,8 @@ using GitFiles = AgentRepos.Core.Monitoring.GitFiles;
 
 public sealed class WatchMapTests
 {
-    static readonly RepoNode s_repo = new(new("r", "", [("", ""), ("a", "")], ["vendor", "bin"]));
-    static readonly RepoNode s_plain = new(new("p", "", [("", "")], []));
+    static readonly RepoNode s_repo = new(new("r", "", [("", ""), ("a", "")], [("", "node_modules"), ("", "src/obj"), ("", "out"), ("a", "bin")]));
+    static readonly RepoNode s_plain = new(new("p", "", [("", "")], [("", "node_modules")]));
     static readonly WatchMap s_map = new(
     [
         new(@"\r", s_repo, ""), new(@"\r\.git", s_repo, null), new(@"\r\.claude\worktrees\a", s_repo, "a"),
@@ -29,10 +29,15 @@ public sealed class WatchMapTests
     [InlineData(@"\r", "r::Files")]
     [InlineData(@"\R\SRC\deep", "r::Files")]
     [InlineData(@"\r\src\obj", "-")]
+    [InlineData(@"\R\SRC\OBJ\x", "-")]
+    [InlineData(@"\r\src\objects", "r::Files")]
+    [InlineData(@"\r\tools\obj", "r::Files")] // nobody said that git ignores this one
     [InlineData(@"\r\node_modules\x\y", "-")]
     [InlineData(@"\r\binary", "r::Files")]
-    [InlineData(@"\r\src\Bin\x", "r::Files")] // tracked in this repository
-    [InlineData(@"\p\src\bin\x", "-")]
+    [InlineData(@"\r\out\bin\x", "-")]
+    [InlineData(@"\r\out\notes", "r::Files")] // git ignores it, but it can be work
+    [InlineData(@"\r\bin\x", "r::Files")]
+    [InlineData(@"\r\.claude\worktrees\a\bin\x", "-")]
     [InlineData(@"\r\sub\.git\refs", "-")] // a nested repository that is not a target
     [InlineData(@"\r2\src", "-")]
     [InlineData(@"\", "-")]
@@ -98,6 +103,18 @@ public sealed class WatchMapTests
         WatchMap Map(params (string, string)[] worktrees) { var n = new RepoNode(new("r", "", worktrees, [])); return new([new(@"\r", n, ""), new(@"\r\.git", n, null)], []); }
         Assert.True(Map(("", "")).SameAs(Map(("", ""))));
         Assert.False(Map(("", "")).SameAs(Map(("", ""), ("a", "")))); // worktree "a" is on another volume, but its admin folder is here
+    }
+
+    [Theory]
+    [InlineData("bin", "bin", true, true)]
+    [InlineData("bin", "bin,src/obj", false, true)]
+    [InlineData("bin,src/obj", "bin", false, false)] // changes in src/obj were dropped until now
+    [InlineData("bin", "obj", false, false)]
+    public void A_folder_that_git_does_not_ignore_any_more_must_be_read_again(string old, string now, bool same, bool reported)
+    {
+        static WatchMap Map(string ignored) { var n = new RepoNode(new("r", "", [("", "")], [.. ignored.Split(',').Select(f => ("", f))])); return new([new(@"\r", n, ""), new(@"\r\.git", n, null)], []); }
+        Assert.Equal(same, Map(old).SameAs(Map(now)));
+        Assert.Equal([reported, true], Map(now).Roots.Select(Map(old).Reported));
     }
 }
 

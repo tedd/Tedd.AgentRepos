@@ -108,14 +108,14 @@ internal sealed class MonitorHarness : IAsyncDisposable
         : s.Parts + (s.Parts.HasFlag(RefreshParts.Status) ? "[" + (s.WorktreeIds is null ? "*" : string.Join(',', s.WorktreeIds.Select(w => w == "" ? "main" : w).Order())) + "]" : "");
 
     /// <summary>A repository with one commit. Its target has the worktrees that exist now.</summary>
-    public string NewRepo(string name = "app", bool reftable = false, params string[] trackedNoise)
+    public string NewRepo(string name = "app", bool reftable = false, params string[] ignored)
     {
         var path = Dir[name];
         Directory.CreateDirectory(path);
         Git(path, reftable ? ["init", "-q", "-b", "main", "--ref-format=reftable"] : ["init", "-q", "-b", "main"]);
         Dir.Write(name + "/a.txt", "one");
         Git(path, "add", "."); Git(path, "commit", "-qm", "first");
-        Repos.Add(new(name, Dir[name + "/.git"], [("", path)], trackedNoise));
+        Repos.Add(new(name, Dir[name + "/.git"], [("", path)], [.. ignored.Select(f => ("", f))]));
         return path;
     }
 

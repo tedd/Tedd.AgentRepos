@@ -44,8 +44,8 @@ internal sealed class FolderWatcher : IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            foreach (var r in map.Roots) if (!_map.Keys.Contains(r.Key)) _added.AddAll(r);
-            foreach (var a in map.Agents) if (!_map.Keys.Contains(a.Key)) _added.AddAll(a);
+            foreach (var r in map.Roots) if (!_map.Reported(r)) _added.AddAll(r);
+            foreach (var a in map.Agents) if (!_map.Reported(a)) _added.AddAll(a);
             _map = map;
             _check.Change(0, Timeout.Infinite);
         }
@@ -154,7 +154,7 @@ internal sealed class FolderWatcher : IDisposable
             if (_disposed) return;
             bool wasEmpty = _batch.IsEmpty;
             foreach (var hit in c.Hits)
-                // "Changed" of a noise folder, or of another worktree in this one, says only that something in it changed.
+                // "Changed" of an ignored build folder, or of another worktree in this one, says only that something in it changed.
                 if (hit.Kind != DirKind.Files || own is null || own.Hits.Any(h => h.Root == hit.Root)) Apply(hit, name, type);
             if (!name.EndsWith("-shm", StringComparison.OrdinalIgnoreCase)) foreach (var a in c.Agents) _batch.AddFolder(a.Root.AgentId, a.Folder);
             if (wasEmpty && !_batch.IsEmpty) _flush.Change(FlushDelay, Timeout.Infinite);

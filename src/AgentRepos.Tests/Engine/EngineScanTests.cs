@@ -325,13 +325,35 @@ public sealed class EngineScanTests : IDisposable
         var agent = new FakeSource(AgentIds.Claude);
         _h.Sources.Add(agent);
         int calls = 0;
-        _h.Git.Noise = p => !p.EndsWith("r1") ? [] : Interlocked.Increment(ref calls) <= 2 ? throw new TimeoutException("git ls-files did not finish.") : ["bin"];
+        _h.Git.BeforeRead = r => r == "r1" && Interlocked.Increment(ref calls) <= 2 ? throw new TimeoutException("git did not finish.") : Task.CompletedTask;
         await using var e = await _h.StartAsync();
-        await Until(() => _h.Monitor.Targets?.Repos.Count == 2 && !agent.Requests.IsEmpty, "targets and agents");
+        await Until(() => _h.Monitor.Targets?.Repos.Any(r => r.RepoId == "r2") == true && !agent.Requests.IsEmpty, "targets and agents");
         await Until(() => _h.Monitor.Saved > 0, "timer");
-        await Until(() => _h.Monitor.Targets!.Repos.Single(r => r.RepoId == "r1").TrackedNoise.Contains("bin"), "third try");
-        // Until now the monitor left "bin" out, thus the status is read again.
-        await Until(() => _h.Git.Reads.Any(r => r is { Repo: "r1", Scope.Parts: RefreshParts.Status }), "status");
+        await Until(() => _h.Monitor.Targets!.Repos.Count == 2, "third try");
+    }
+
+    [Fact]
+    public async Task The_monitor_leaves_out_only_the_folders_that_git_ignores_now()
+    {
+        _h.Add("r1", _h.Tree("a", Clean with { IgnoredFolders = ["bin", "src/obj"] }), _h.Tree("b"));
+        string Ignored() => string.Join(',', _h.Monitor.Targets?.Repos.SingleOrDefault()?.Ignored.Select(i => i.WorktreeId + ":" + i.Folder) ?? ["no targets"]);
+        await using (var e = await _h.StartAsync())
+        {
+            await Until(() => Ignored() == "a:bin,a:src/obj", "first status");
+            _h.ChangeTree("r1", "a", w => w with { Work = Clean with { IgnoredFolders = ["src/obj"] } });
+            _h.ChangeTree("r1", "b", w => w with { Work = Clean with { IgnoredFolders = ["bin"] } });
+            _h.Monitor.Tell("r1", new(RefreshParts.Status, new HashSet<string> { "a" }));
+            await Until(() => Ignored() == "a:src/obj", "second status");
+            _h.Monitor.Tell("r1", new(RefreshParts.Status, new HashSet<string> { "b" }));
+            await Until(() => Ignored() == "a:src/obj,b:bin", "status of the other worktree");
+        }
+        // The next start knows them before the first status.
+        _h.Monitor = new();
+        _h.Git.BeforeRead = _ => Task.Delay(Timeout.Infinite, TestContext.Current.CancellationToken);
+        var again = _h.Create();
+        again.Start();
+        await Until(() => _h.Monitor.Targets is not null, "targets");
+        Assert.Equal("a:src/obj,b:bin", Ignored());
     }
 
     [Fact]

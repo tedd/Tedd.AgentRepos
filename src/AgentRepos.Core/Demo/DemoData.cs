@@ -167,7 +167,6 @@ public sealed class DemoRepoReader : IRepoReader
     public Task<RepoIdentity> IdentifyAsync(string path, CancellationToken ct) =>
         Task.FromResult(new RepoIdentity(RepoState.NotAGitRepository, path, "", null, null, [], "Demo mode cannot add repositories."));
     public Task<IReadOnlyList<string>> FindRepositoriesAsync(string folder, int maxDepth, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([@"D:\Code\sample-one", @"D:\Code\sample-two"]);
-    public Task<IReadOnlyList<string>> FindTrackedNoiseAsync(string path, IReadOnlyList<string> names, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
     public IReadOnlyList<OrphanFolder> FindOrphans(IEnumerable<(string Root, string? Agent)> managedRoots, CancellationToken ct) =>
         [new(@"C:\Users\demo\.codex\worktrees\3f9a\Acme.Webshop", AgentIds.Codex, @"D:\Code\Acme.Webshop\.git\worktrees\old", DemoData.Ago(39), "The repository does not list this folder any more.")];
 }

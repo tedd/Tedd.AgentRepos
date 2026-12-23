@@ -49,7 +49,7 @@ public sealed partial class TrackerEngine : IAsyncDisposable
     public event Action<Notice>? NoticeRaised;
 
     // Keys of a retry plan. No worktree folder can have such a name.
-    const string Whole = "*", Merges = "*merges", Noise = "*noise", Targets = "*targets", Map = "*map";
+    const string Whole = "*", Merges = "*merges", Targets = "*targets", Map = "*map";
 
     sealed class RepoEntry(RepoConfig config, RepoView view, EngineTimes times)
     {
@@ -68,8 +68,6 @@ public sealed partial class TrackerEngine : IAsyncDisposable
         public RepoSnapshot? Baseline;
         public volatile IReadOnlyList<CommitInfo>? Open;
         public Dictionary<string, RefMemory>? Memory;
-        public IReadOnlyList<string> TrackedNoise = [];
-        public bool NoiseRead;
         public DateTimeOffset LastFull;
         /// <summary>What could not be read: worktree ids, or one of the constants above.</summary>
         public readonly RetryPlan Retry = new(times.Retry);
@@ -220,7 +218,6 @@ public sealed partial class TrackerEngine : IAsyncDisposable
         foreach (var e in Active())
         {
             var due = e.Retry.TakeDue(now);
-            if (due.Remove(Noise)) _targets.Request();
             if (due.Remove(Merges)) StartResolve(e);
             if (due.Remove(Whole)) Enqueue(e, RefreshScope.Everything);
             else if (due.Count > 0) Enqueue(e, new(RefreshParts.Status, due.ToHashSet()));
@@ -334,10 +331,9 @@ public sealed partial class TrackerEngine : IAsyncDisposable
         await _targetsGate.WaitAsync(_stop.Token);
         try
         {
-            foreach (var e in Active()) if (!e.NoiseRead && HasData(e.View.Snapshot)) await ReadNoiseAsync(e);
             // Read after all waiting, so that an older list of worktrees never replaces a newer one.
-            var repos = Active().Select(e => (e.View.Snapshot, e.TrackedNoise)).Where(x => x.Snapshot.CommonDir.Length > 0 && HasData(x.Snapshot))
-                .Select(x => new RepoTarget(x.Snapshot.RepoId, x.Snapshot.CommonDir, x.Snapshot.Worktrees.Where(w => w.Exists).Select(w => (w.Id, w.Path)).ToList(), x.TrackedNoise)).ToList();
+            var repos = Active().Select(e => e.View.Snapshot).Where(s => s.CommonDir.Length > 0 && HasData(s))
+                .Select(s => new RepoTarget(s.RepoId, s.CommonDir, s.Worktrees.Where(w => w.Exists).Select(w => (w.Id, w.Path)).ToList(), Ignored(s).ToList())).ToList();
             var agents = _agents.Values.Where(a => Settings.Current.IsTracked(a.Source.AgentId)).Select(a => new AgentTarget(a.Source.AgentId, a.Source.Watches, a.Polled = [.. a.Source.PolledFiles])).ToList();
             await _monitor.SetTargetsAsync(new(repos, agents), _stop.Token);
             _watchedSince ??= DateTimeOffset.UtcNow;
@@ -346,29 +342,6 @@ public sealed partial class TrackerEngine : IAsyncDisposable
         catch (Exception e) when (!_stop.IsCancellationRequested) { AppLog.Error("monitor", e); _retry.Failed(Targets, DateTimeOffset.UtcNow); }
         finally { _targetsGate.Release(); }
         RaiseChanged();
-    }
-
-    /// <summary>Tracked files in "bin" or "obj" are rare, and the test costs some 100 ms. Thus the answer is kept for a week.</summary>
-    async Task ReadNoiseAsync(RepoEntry e)
-    {
-        var id = e.Config.Id;
-        try
-        {
-            var saved = Index.GetValue("noise:" + id)?.Split('|');
-            if (saved is { Length: 2 }) e.TrackedNoise = saved[1].Split(',', StringSplitOptions.RemoveEmptyEntries);
-            if (saved is not { Length: 2 } || !long.TryParse(saved[0], out var ms) || DateTimeOffset.UtcNow - DateTimeOffset.FromUnixTimeMilliseconds(ms) >= TimeSpan.FromDays(7))
-            {
-                var now = await _git.FindTrackedNoiseAsync(e.View.Snapshot.Path, NoiseFolders.Default, _stop.Token);
-                Index.SetValue("noise:" + id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + "|" + string.Join(',', now));
-                // The monitor left these folders out until now.
-                if (e.Retry.Has(Noise) && now.Except(e.TrackedNoise).Any()) Enqueue(e, new(RefreshParts.Status));
-                e.TrackedNoise = now;
-            }
-            e.NoiseRead = true;
-            e.Retry.Done(Noise);
-        }
-        // The old answer is used until the next try. One repository must not keep the monitor away from the others.
-        catch (Exception x) when (!_stop.IsCancellationRequested) { AppLog.Error("tracked files in build folders", x); e.Retry.Failed(Noise, DateTimeOffset.UtcNow); }
     }
 
     // ---------- scans ----------
@@ -445,7 +418,7 @@ public sealed partial class TrackerEngine : IAsyncDisposable
         var now = DateTimeOffset.UtcNow;
         if (snap.State != RepoState.Ok) { e.Retry.Failed(Whole, now); return; }
         var unknown = snap.Worktrees.Where(w => w.Exists && (w.StatusError is not null || w.Work is null)).Select(w => w.Id).ToHashSet();
-        e.Retry.Keep(k => k is Noise or Merges || unknown.Contains(k));
+        e.Retry.Keep(k => k == Merges || unknown.Contains(k));
         var tried = unknown.Where(id => scope.Parts.HasFlag(RefreshParts.Status) && (scope.WorktreeIds is null || scope.WorktreeIds.Contains(id))).ToList();
         foreach (var id in tried) e.Retry.Failed(id, now);
         unknown.RemoveWhere(e.Retry.Has);
@@ -488,7 +461,7 @@ public sealed partial class TrackerEngine : IAsyncDisposable
     bool Publish(RepoEntry e, RepoSnapshot snap, RepoSnapshot? expected = null)
     {
         int events = 0;
-        bool foldersChanged;
+        bool foldersChanged, ignoredChanged;
         lock (e.PublishGate)
         {
             var before = e.View.Snapshot;
@@ -510,17 +483,20 @@ public sealed partial class TrackerEngine : IAsyncDisposable
                 e.FromCache = false;
             }
             foldersChanged = HasData(before) != HasData(snap) || before.CommonDir != snap.CommonDir || !Folders(before).SequenceEqual(Folders(snap));
+            ignoredChanged = !Ignored(before).SequenceEqual(Ignored(snap));
             e.View = new(e.Config, snap, attribution);
             e.Dirty = true;
         }
         if (events > 0) ActivityChanged?.Invoke();
-        if (foldersChanged) { _targets.Request(); RequestMapAll(); _orphansWanted = true; }
+        if (foldersChanged || ignoredChanged) _targets.Request();
+        if (foldersChanged) { RequestMapAll(); _orphansWanted = true; }
         _todoRun.Request();
         RaiseChanged();
         return true;
     }
 
     static IEnumerable<string> Folders(RepoSnapshot s) => s.Worktrees.Where(w => w.Exists).Select(w => w.Id + "|" + w.Path);
+    static IEnumerable<(string, string)> Ignored(RepoSnapshot s) => s.Worktrees.Where(w => w.Exists && w.Work is not null).SelectMany(w => w.Work!.IgnoredFolders, (w, n) => (w.Id, n));
 
     /// <summary>New agent records can change who made what, without any change in the repository.</summary>
     void Reattribute(RepoEntry e)

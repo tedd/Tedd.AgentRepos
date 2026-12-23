@@ -46,6 +46,19 @@ public sealed class StatusTests : IDisposable
     }
     sealed class Reopen(Action a) : IDisposable { public void Dispose() => a(); }
 
+    [Theory] [InlineData("")] [InlineData("--index-version=4")] [InlineData("--split-index")]
+    public async Task Folders_that_git_ignores_with_all_their_content(string index)
+    {
+        _repo.Commit("two", (".gitignore", "bin/\n!/tools/bin/\n/obj/\n**/__pycache__/*\n/artifacts/\n"));
+        _repo.Write("lib/bin/run.cmd", "1"); _repo.Write("lib/bin/deep/run.cmd", "1"); _repo.Run("add", "-f", "lib/bin/deep/run.cmd"); _repo.Commit("three");
+        if (index.Length > 0) _repo.Run("update-index", index);
+        foreach (var f in (string[])["src/bin/net/x.dll", "tools/bin/run.cmd", "obj/x.json", "src/obj/x.json", "py/__pycache__/v/x.pyc", "artifacts/bin/x.dll", "lib/bin/new.cmd"]) _repo.Write(f, "1");
+        var work = (await Main()).Work!;
+        Assert.Equal(["src/", "tools/"], work.Files.Select(f => f.Path).Order(StringComparer.Ordinal));
+        // Tracked files can be in the shared part of a split index, and the app does not read that part
+        Assert.Equal(index == "--split-index" ? [] : ["artifacts", "obj", "py/__pycache__/v", "src/bin"], work.IgnoredFolders.Order(StringComparer.Ordinal));
+    }
+
     [Fact]
     public async Task A_folder_that_git_cannot_open_is_told()
     {

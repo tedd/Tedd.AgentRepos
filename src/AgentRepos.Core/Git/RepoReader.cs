@@ -189,18 +189,4 @@ public sealed partial class RepoReader : IRepoReader
     }, ct);
 
     static string[] RefsOf(string branch) => ["refs/heads/" + branch, "refs/remotes/origin/" + branch];
-
-    /// <summary>Which of the noise folder names hold tracked files in this repository (for example "bin" with scripts in it).</summary>
-    public Task<IReadOnlyList<string>> FindTrackedNoiseAsync(string path, IReadOnlyList<string> names, CancellationToken ct) => Task.Run<IReadOnlyList<string>>(async () =>
-    {
-        if (names.Count == 0 || GitFiles.Find(PathNorm.Native(path), up: false) is not { IsBare: false }) return [];
-        var r = await _git.RunAsync(PathNorm.Native(path), ["ls-files", "-z", "--", .. names.Select(n => ":(top,icase,glob)**/" + n + "/**")], ct: ct).ConfigureAwait(false);
-        if (!r.Ok) return [];
-        var set = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
-        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var file in r.Out.Split('\0', StringSplitOptions.RemoveEmptyEntries))
-            foreach (var part in file.Split('/')[..^1])
-                if (set.TryGetValue(part, out var name)) found.Add(name);
-        return names.Where(found.Contains).ToList();
-    }, ct);
 }

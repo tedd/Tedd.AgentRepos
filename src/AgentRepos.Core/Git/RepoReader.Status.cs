@@ -51,7 +51,8 @@ public sealed partial class RepoReader
         // git-lfs copies a changed file into its storage each time that it is asked for the state
         var lfs = Path.Combine(_scratch, "lfs-" + Guid.NewGuid().ToString("N")[..12]);
         List<(string Key, string Value)> config = [("lfs.storage", lfs.Replace('\\', '/')), ("core.filemode", "false")];
-        foreach (var f in await ForeignFiltersAsync(at, w.Path, env, ct).ConfigureAwait(false)) config.AddRange([($"filter.{f}.clean", ""), ($"filter.{f}.process", ""), ($"filter.{f}.required", "false")]);
+        var filters = await ForeignFiltersAsync(at, w.Path, env, ct).ConfigureAwait(false);
+        foreach (var f in filters) config.AddRange([($"filter.{f}.clean", ""), ($"filter.{f}.process", ""), ($"filter.{f}.required", "false")]);
         // Not with "-c": the name of a filter can have a "="
         env["GIT_CONFIG_COUNT"] = config.Count.ToString(CultureInfo.InvariantCulture);
         for (int i = 0; i < config.Count; i++) (env["GIT_CONFIG_KEY_" + i], env["GIT_CONFIG_VALUE_" + i]) = config[i];
@@ -59,7 +60,8 @@ public sealed partial class RepoReader
         {
             var r = await _git.RunAsync(w.Path, args, env: env, background: background, lowIntegrity: split, ct: ct).ConfigureAwait(false);
             if (!r.Ok) throw GitFailedException.Of(args, r);
-            return (ParseStatus(r.Out, w.Path, nested), GapIn(r.Err));
+            var work = ParseStatus(r.Out, w.Path, nested);
+            return (work, GapIn(r.Err) ?? (filters.Count > 0 && work.Modified > 0 ? "the repository names its own filter programs. AgentRepos does not start them, so a file can be in the list that has no change." : null));
         }
         finally { if (Directory.Exists(lfs)) MergeDetector.Delete(lfs); }
     }
@@ -86,14 +88,16 @@ public sealed partial class RepoReader
         (string Dir, string Name)[] files = [(at.CommonDir, "config"), (at.GitDir, "config.worktree")];
         bool Has(string word) => files.Any(f => GitFiles.ConfigHas(f.Dir, f.Name, word));
         bool includes = Has("include");
-        if (!includes && !Has("filter")) return [];
+        if (!includes && !Has("filter") && !(Has("lfs") && Has("extension."))) return [];
         var (a, b) = (GitFiles.WriteTime(Path.Combine(at.CommonDir, "config")), GitFiles.WriteTime(Path.Combine(at.GitDir, "config.worktree")));
         if (!includes && _filters.TryGetValue(at.GitDir, out var known) && (known.Item1, known.Item2) == (a, b)) return known.Names;
-        var r = await _git.RunAsync(folder, ["config", "--show-scope", "-z", "--get-regexp", @"^filter\..*\.(clean|process)$"], env: env, ct: ct).ConfigureAwait(false);
+        var r = await _git.RunAsync(folder, ["config", "--show-scope", "-z", "--get-regexp", @"^(filter\..*\.(clean|process)|lfs\.extension\..*)$"], env: env, ct: ct).ConfigureAwait(false);
         if (r.ExitCode is not (0 or 1)) throw GitFailedException.Of(["config"], r); // 1 = nothing found
         var f = r.Out.Split('\0'); var names = new HashSet<string>(StringComparer.Ordinal); // scope NUL key LF value NUL
         for (int i = 0; i + 1 < f.Length; i += 2)
-            if (f[i] is "local" or "worktree" && f[i + 1].Split('\n', 2) is [var key, .. var value] && !KnownFilters.Contains(value.Length == 0 ? "" : value[0].Trim())) names.Add(key["filter.".Length..key.LastIndexOf('.')]);
+            if (f[i] is "local" or "worktree" && f[i + 1].Split('\n', 2) is [var key, .. var value])
+                if (key.StartsWith("lfs.", StringComparison.Ordinal)) names.Add("lfs"); // git-lfs starts these programs
+                else if (!KnownFilters.Contains(value.Length == 0 ? "" : value[0].Trim())) names.Add(key["filter.".Length..key.LastIndexOf('.')]);
         _filters[at.GitDir] = (a, b, [.. names]);
         return [.. names];
     }

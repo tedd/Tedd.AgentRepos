@@ -121,9 +121,26 @@ public sealed class StatusTests : IDisposable
             Assert.Equal((null, false), (m.StatusError, m.Work!.IsDirty));
         }
         Assert.Equal(place == "include" ? 2 : 1, configs);
+        _repo.Write("a.txt", "2\n");
+        Assert.Contains("filter programs", (await Scan()).Main!.StatusError);                          // with a real filter this could be no change
+        File.WriteAllText(Path.Combine(_repo.Path, "a.txt"), "1\n"); Touch();
         Assert.False(File.Exists(marker));
         _repo.Run("--no-optional-locks", "status");                                                   // proof that the test can fail
         Assert.True(File.Exists(marker));
+    }
+
+    [Fact]
+    public async Task Programs_that_the_repository_names_for_git_lfs_do_not_start()
+    {
+        try { _repo.Run("lfs", "version"); } catch (InvalidOperationException) { Assert.Skip("git-lfs is not installed."); }
+        _repo.Run("lfs", "install", "--skip-repo"); _repo.Run("lfs", "track", "*.bin"); _repo.Commit("lfs", ("x.bin", "first text"));
+        var marker = _dir["ran.txt"].Replace('\\', '/');
+        _repo.Run("config", "lfs.extension.x.clean", "sh " + _dir.Write("clean.sh", $"touch '{marker}'\ncat\n").Replace('\\', '/')); _repo.Run("config", "lfs.extension.x.smudge", "cat"); _repo.Run("config", "lfs.extension.x.priority", "0");
+        File.SetLastWriteTimeUtc(Path.Combine(_repo.Path, "x.bin"), DateTime.UtcNow.AddDays(-1));
+        Assert.Contains("filter programs", (await Main()).StatusError);                                // the text is not what the index has
+        Assert.False(File.Exists(marker));
+        _repo.Run("--no-optional-locks", "status");
+        Assert.True(File.Exists(marker));                                                             // proof that the test can fail
     }
 
     [Theory] [InlineData(true)] [InlineData(false)]

@@ -17,7 +17,7 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
     /// <summary>Change it when the reader finds more in the same data. Then everything is compared again.</summary>
     const string ReaderVersion = "1";
     const string ReaderState = "reader", DatabaseState = "database", RecencyState = "recency", WorktreeState = "worktrees", PullRequestState = "pullrequests";
-    const int BatchRecords = 4000, BatchCharacters = 4_000_000;
+    const int BatchRecords = 3000, BatchCharacters = 1_500_000;
     /// <summary>The first batches are small, so that the user soon sees something.</summary>
     const int FirstChats = 50, FirstBatchRecords = 300;
     /// <summary>Cursor can write messages without a new time in the list of chats. So chats of the last hour are always compared.</summary>

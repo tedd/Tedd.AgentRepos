@@ -187,6 +187,38 @@ public sealed class IndexStoreTests : IDisposable
         Assert.All((string[])[Key, Mail, Password, "jane.doe", "hunter2secret"], x => Assert.DoesNotContain(x, bytes));
     }
 
+    /// <summary>The commit itself does not do it, because that would keep the write lock while the drive is busy.</summary>
+    [Fact]
+    public void The_log_is_moved_into_the_file_between_imports_and_small_writes_go_on()
+    {
+        var random = new Random(1);
+        string Words(int n) => string.Join(' ', Enumerable.Range(0, n).Select(_ => random.Next(500).ToString()));
+        var batches = Enumerable.Range(0, 20).Select(i =>
+        {
+            var b = new ImportBatch();
+            b.Conversations.Add(new() { SourceId = $"chat-{i:00}" });
+            for (int m = 0; m < 250; m++) b.Messages.Add(new($"chat-{i:00}", "m" + m, m, MessageRole.User, "needle " + Words(1500), T));
+            return b;
+        }).ToList();
+        long log = 0;
+        bool done = false;
+        int marks = 0;
+        var user = new Thread(() => { while (!Volatile.Read(ref done)) { _s.SetTodoMark("r", "k" + marks++, new("f", TodoState.Done, null)); Thread.Sleep(5); } });
+        user.Start();
+        Parallel.ForEach(batches, new ParallelOptions { MaxDegreeOfParallelism = 3 }, b =>
+        {
+            _s.ForAgent(AgentIds.Claude).Commit(b);
+            lock (batches) log = Math.Max(log, new FileInfo(_s.FilePath + "-wal").Length);
+        });
+        Volatile.Write(ref done, true);
+        user.Join();
+        Assert.Equal((20, marks), (_s.CountConversations(new()), _s.GetTodoMarks().Count));
+        Assert.Equal(250, _s.CountMessages(_s.FindConversation(AgentIds.Claude, "chat-07")!.Value, true));
+        Assert.Equal(200, _s.Search("needle", new(), 200).Count);
+        Assert.InRange(log, 16_000_000, 48_000_000);
+        Assert.True(new FileInfo(_s.FilePath).Length > log, "Nothing was moved.");
+    }
+
     [Fact]
     public void A_long_tool_line_is_cut_after_a_whole_character()
     {

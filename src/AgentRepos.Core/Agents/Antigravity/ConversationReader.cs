@@ -8,7 +8,7 @@ namespace AgentRepos.Core.Agents.Antigravity;
 /// <summary>Reads one conversation database in pieces. Each piece becomes one transaction of the index.</summary>
 sealed class ConversationReader(IReadOnlyList<AntigravityStore> stores, ConversationFile file, ConversationSummary? summary, bool forkParentKnown, bool hadNote, ModelNames models)
 {
-    const int MaxRecords = 3000, MaxChars = 4_000_000, MaxPending = 200;
+    const int MaxRecords = 3000, MaxChars = 1_500_000, MaxPending = 200;
 
     // Step types and states of Antigravity's own schema.
     const int UserInput = 14, Assistant = 15, Error = 17, OldCommand = 21, Checkpoint = 23;

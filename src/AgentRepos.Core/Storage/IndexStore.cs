@@ -13,7 +13,7 @@ public sealed partial class IndexStore : IDisposable
 {
     const int SchemaVersion = 2;
     readonly string _connectionString;
-    readonly Lock _writeLock = new();
+    readonly Lock _writeLock = new(), _importLock = new();
     readonly SqliteConnection _writer;
     readonly ConcurrentBag<SqliteConnection> _readers = [];
     readonly ConcurrentDictionary<(string Agent, string SourceId), long> _ids = new();
@@ -36,7 +36,8 @@ public sealed partial class IndexStore : IDisposable
         _writer = OpenConnection(cacheKb: 16384);
         try
         {
-            Exec(_writer, "PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=67108864;");
+            // Checkpoint does the usual work. The limit here is for a day with many other writes and no import.
+            Exec(_writer, "PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=67108864; PRAGMA wal_autocheckpoint=16000;");
             long v = Convert.ToInt64(Scalar(_writer, "PRAGMA user_version"));
             if (v > SchemaVersion) throw new InvalidOperationException($"The index was written by a newer version of AgentRepos (schema {v}).");
             if (v < SchemaVersion) Create(_writer, wasUsed: v > 0);
@@ -113,6 +114,25 @@ public sealed partial class IndexStore : IDisposable
     }
 
     void Write(Action<SqliteConnection> work) => Write<object?>(c => { work(c); return null; });
+
+    /// <summary>
+    /// Moves the write-ahead log into the database file when it has 16 MB. SQLite would do this in the commit that fills the log.
+    /// But it flushes the drive, which takes seconds when other programs write a lot, and until then nobody else could write.
+    /// </summary>
+    void Checkpoint()
+    {
+        const int Look = -1, Passive = 0, Pages = 4000;
+        Read(c =>
+        {
+            // An error is not important: the log stays, and the next import tries it again.
+            int Run(int mode, out int all) { SQLitePCL.raw.sqlite3_wal_checkpoint_v2(c.Handle, "main", mode, out all, out int moved); return all - moved; }
+            if (Run(Look, out _) < Pages) return false;
+            Run(Passive, out _);
+            // Pages that were written meanwhile keep the log from starting at its begin again. They are few, so nobody waits long for them.
+            if (Run(Look, out int size) > 0 && size > 2 * Pages) lock (_writeLock) Run(Passive, out _);
+            return true;
+        });
+    }
 
     public void Dispose()
     {

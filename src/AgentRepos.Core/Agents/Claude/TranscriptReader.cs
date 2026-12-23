@@ -14,8 +14,8 @@ sealed record TranscriptWork(TranscriptFile File, FileCursor? Cursor);
 /// </summary>
 sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTracker quota, CancellationToken ct)
 {
-    /// <summary>The first batches are small, so that the user sees the newest conversations soon. Larger ones cost less in total.</summary>
-    const int FirstBatches = 3, FirstRecords = 3000, FirstMs = 1000, BatchRecords = 10_000, BatchMs = 5000, BatchChars = 6_000_000, MaxText = 200_000;
+    /// <summary>The first batches are written early, so that the user sees the newest conversations soon. A batch of this size keeps the index busy for about half a second.</summary>
+    const int FirstBatches = 3, FirstMs = 1000, BatchRecords = 3000, BatchMs = 5000, BatchChars = 1_500_000, MaxText = 200_000;
     const string Synthetic = "<synthetic>";
 
     enum CallKind : byte { Shell, Edit, Script, Question }
@@ -512,7 +512,7 @@ sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTrac
 
     // ---------- batches ----------
 
-    bool IsFull => _batch.Count + _paths.Count + _usage.Count >= (_commits < FirstBatches ? FirstRecords : BatchRecords) || _chars >= BatchChars;
+    bool IsFull => _batch.Count + _paths.Count + _usage.Count >= BatchRecords || _chars >= BatchChars;
 
     /// <summary>Moves what was collected for the file into the batch, together with the cursor.</summary>
     void EndPart(bool complete)

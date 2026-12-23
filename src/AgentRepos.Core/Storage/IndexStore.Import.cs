@@ -49,6 +49,19 @@ public sealed partial class IndexStore
         var titles = b.Conversations.ConvertAll(v => v.Title is null ? null : Trim(SecretText.Hide(v.Title), 300));
         var texts = b.Messages.ConvertAll(m => m.Role == MessageRole.Tool ? Trim(SecretText.Hide(m.Text), 200) : SecretText.Hide(m.Text));
         var commands = b.GitActions.ConvertAll(g => Trim(SecretText.Hide(g.Command), 200));
+        IReadOnlyCollection<long> changedRoots;
+        // One at a time. So a small write, for example a mark of the user, waits only for the transaction of one batch.
+        lock (_importLock)
+        {
+            Checkpoint();
+            changedRoots = Store(agent, b, titles, texts, commands);
+        }
+        if (changedRoots.Count > 0) ConversationsChanged?.Invoke(changedRoots);
+    }
+
+    /// <summary>The transaction. Gives the main conversations that changed.</summary>
+    HashSet<long> Store(string agent, ImportBatch b, List<string?> titles, List<string> texts, List<string> commands)
+    {
         HashSet<long> changedRoots = [];
         bool records = false; // a row that the attribution keeps in memory is new or different
         lock (_writeLock)
@@ -207,7 +220,7 @@ public sealed partial class IndexStore
             if (records) Interlocked.Increment(ref _recordsVersion);
             Interlocked.Increment(ref _version);
         }
-        if (changedRoots.Count > 0) ConversationsChanged?.Invoke(changedRoots);
+        return changedRoots;
     }
 
     static string? NullIfEmpty(string? s) => string.IsNullOrEmpty(s) ? null : s;

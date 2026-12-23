@@ -102,5 +102,8 @@ public sealed class ItemTextTests
         var u = Titles(@"D:\one\fix", @"D:\two\fix");
         Assert.Equal(["one/fix", "two/fix"], [u["w0"], u["w1"]]);
         Assert.Equal("App", Titles(@"E:\App")["w0"]);
+        // Folders of agents, together with worktrees at other places of the same disk
+        var a = Titles(@"D:\me\.cursor\worktrees\App\cart", @"D:\me\.codex\worktrees\1a2b\App", @"D:\other\place", @"D:\me\worktrees\App");
+        Assert.Equal(["cart", "1a2b", "place"], [a["w0"], a["w1"], a["w2"]]);
     }
 }

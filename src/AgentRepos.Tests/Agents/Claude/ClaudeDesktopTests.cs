@@ -122,7 +122,7 @@ public sealed class ClaudeDesktopTests : IDisposable
         Assert.Equal(version, _f.Store.Version);
         var path = _f.Main(S1, Prompt(0, "found"), Answer(1, "yes"));
         await _f.Sync();
-        Assert.Equal(("", TokenCoverage.Recorded), (_f.Conversation(S1).Note, _f.Conversation(S1).Coverage));
+        Assert.Equal((null, TokenCoverage.Recorded), (_f.Conversation(S1).Note, _f.Conversation(S1).Coverage));
         // The messages are in the index, so a deleted transcript is no loss.
         File.Delete(path);
         await _f.Sync();

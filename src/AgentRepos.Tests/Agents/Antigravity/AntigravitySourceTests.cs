@@ -395,7 +395,7 @@ public sealed class AntigravitySourceTests : IDisposable
         _f.Conversation(A).User(0, "Grüße – suche das Frobnicator").Assistant(1, "Ich sehe 日本語", Tokens(1, 1, 1));
         _f.Sync();
         Assert.Equal(2, _f.Texts(A).Length);
-        Assert.Equal(("", TokenCoverage.Recorded), (_f.Row(A).Note, _f.Row(A).Coverage));
+        Assert.Equal((null, TokenCoverage.Recorded), (_f.Row(A).Note, _f.Row(A).Coverage));
     }
 
     [Fact]

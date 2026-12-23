@@ -102,8 +102,14 @@ public sealed class ReadOnlyTests : IDisposable
         foreach (var f in (string[])[Path.Combine(r.Path, "a.txt"), _dir["wt/a.txt"]]) File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddSeconds(-30));
 
         // Windows can finish the changes of the commands above some time later (a file that a virus scanner still reads is deleted when it is closed)
-        List<string> before; int waits = 0;
-        do { before = List(r.Path, _dir["wt"], _dir["det"], _dir["origin.git"]); await Task.Delay(3000, Ct); waits++; } while (waits < 10 && !before.SequenceEqual(List(r.Path, _dir["wt"], _dir["det"], _dir["origin.git"])));
+        var before = List(r.Path, _dir["wt"], _dir["det"], _dir["origin.git"]); int waits = 0;
+        for (int calm = 0; calm < 3 && waits < 20; waits++)
+        {
+            await Task.Delay(2500, Ct);
+            var next = List(r.Path, _dir["wt"], _dir["det"], _dir["origin.git"]);
+            calm = next.SequenceEqual(before) ? calm + 1 : 0;
+            before = next;
+        }
         TestContext.Current.SendDiagnosticMessage($"{format}: stable after {waits} looks");
         var reader = GitRepo.Reader(_dir, out var git); var calls = new System.Collections.Concurrent.ConcurrentQueue<string>(); git.Started = a => calls.Enqueue(a[0]);
         var cache = new MemoryCache(); var config = r.Config();

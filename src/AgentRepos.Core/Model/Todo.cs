@@ -4,7 +4,9 @@ public enum TodoKind
 {
     WorktreeUncommitted, DetachedCommits, HiddenSnapshot, OrphanFolder,
     BranchUnpushed, MainUncommitted, Stash, BranchNotMerged,
-    CleanupMergedWorktree, CleanupMissingFolder, CleanupIdleWorktree
+    CleanupMergedWorktree, CleanupMissingFolder, CleanupIdleWorktree,
+    /// <summary>A branch without own commits and without a worktree.</summary>
+    CleanupEmptyBranch
 }
 
 /// <summary>Groups of the to-do list in display order.</summary>

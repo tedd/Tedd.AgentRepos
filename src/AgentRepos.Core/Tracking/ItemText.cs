@@ -24,9 +24,8 @@ public static class ItemText
         if (d < TimeSpan.FromMinutes(1)) return "just now";
         if (d < TimeSpan.FromHours(1)) return Count((int)d.TotalMinutes, "minute") + " ago";
         if (d < TimeSpan.FromDays(1)) return Count((int)d.TotalHours, "hour") + " ago";
-        if (d < TimeSpan.FromDays(60)) return Count((int)d.TotalDays, "day") + " ago";
         int months = (int)(d.TotalDays / 30.4375);
-        return months < 24 ? Count(months, "month") + " ago" : Count(months / 12, "year") + " ago";
+        return months < 2 ? Count((int)d.TotalDays, "day") + " ago" : months < 24 ? Count(months, "month") + " ago" : Count(months / 12, "year") + " ago";
     }
 
     /// <summary>"14 Dec 2026 13:53" in the local time zone.</summary>
@@ -135,6 +134,13 @@ public static class ItemText
         }
         foreach (var x in items) titles[x.Id] = Title(x);
         return titles;
+    }
+
+    /// <summary>Last folder of a path. When that is only the name of the repository, the folder above it.</summary>
+    internal static string FolderTitle(string path, string repoFolder)
+    {
+        var p = path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+        return p.Length == 0 ? path : p.Length > 2 && string.Equals(p[^1], repoFolder, StringComparison.OrdinalIgnoreCase) ? p[^2] : p[^1];
     }
 
     // ---------- agents ----------

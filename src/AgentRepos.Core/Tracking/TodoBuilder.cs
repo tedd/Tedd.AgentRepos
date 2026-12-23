@@ -1,0 +1,260 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using AgentRepos.Core.Model;
+
+namespace AgentRepos.Core.Tracking;
+
+/// <summary>
+/// Makes the list of work that was left behind. One item per fact: the folder with uncommitted files also tells about the commits of its
+/// branch, and then the branch has no item of its own.
+/// </summary>
+public static class TodoBuilder
+{
+    /// <param name="marks">Key: <see cref="TodoItem.Key"/>.</param>
+    /// <param name="idle">Work that changed in this period is in progress and not a warning.</param>
+    /// <returns>All items in display order. Items that the user marked are in the list with their <see cref="TodoItem.State"/>.</returns>
+    public static IReadOnlyList<TodoItem> Build(IReadOnlyList<RepoView> repos, IReadOnlyList<OrphanFolder> orphans, IReadOnlyList<LiveSession> live,
+        IReadOnlyList<AgentWorktreeRow> agentWorktrees, IReadOnlyDictionary<string, TodoMark> marks, TimeSpan idle, DateTimeOffset now) =>
+        new Builder(repos, live, agentWorktrees, marks, idle, now).Build(orphans);
+
+    /// <param name="Rank">Order between items of the same kind.</param>
+    sealed record Entry(TodoItem Item, int Rank);
+
+    sealed class Builder
+    {
+        readonly IReadOnlyList<RepoView> _repos;
+        readonly IReadOnlyDictionary<string, TodoMark> _marks;
+        readonly TimeSpan _idle;
+        readonly DateTimeOffset _now;
+        readonly ILookup<string, AgentWorktreeRow> _agentWorktrees;
+        readonly IReadOnlyList<LiveSession> _live;
+        readonly Dictionary<string, string> _liveAt = new(StringComparer.Ordinal);
+        readonly HashSet<string> _known = new(StringComparer.Ordinal);
+        readonly List<Entry> _out = [];
+
+        public Builder(IReadOnlyList<RepoView> repos, IReadOnlyList<LiveSession> live, IReadOnlyList<AgentWorktreeRow> agentWorktrees, IReadOnlyDictionary<string, TodoMark> marks, TimeSpan idle, DateTimeOffset now)
+        {
+            _repos = repos; _live = live; _marks = marks; _idle = idle; _now = now;
+            _agentWorktrees = agentWorktrees.Where(w => w.DeletionRisk is not null).ToLookup(w => w.PathKey, StringComparer.Ordinal);
+            foreach (var r in repos) if (r.Snapshot.State == RepoState.Ok) foreach (var w in r.Snapshot.Worktrees) _known.Add(PathNorm.Key(w.Path));
+            // A session belongs to the innermost worktree. A worktree inside the main checkout must not make the main checkout busy.
+            foreach (var s in live)
+                for (var k = PathNorm.Key(s.Folder); k.Length > 0; k = k.LastIndexOf('/') is > 0 and var i ? k[..i] : "")
+                    if (_known.Contains(k)) { _liveAt.TryAdd(k, s.Agent); break; }
+        }
+
+        public List<TodoItem> Build(IReadOnlyList<OrphanFolder> orphans)
+        {
+            foreach (var r in _repos) if (r.Snapshot.State == RepoState.Ok) Repo(r);
+            foreach (var o in orphans) Orphan(o);
+            return [.. _out.OrderBy(e => e.Item.Urgency).ThenBy(e => e.Item.Kind).ThenBy(e => e.Rank).ThenByDescending(e => Math.Max(e.Item.Files, e.Item.Commits))
+                .ThenBy(e => e.Item.LastActivity ?? DateTimeOffset.MinValue).ThenBy(e => e.Item.RepoName, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Item.Title, StringComparer.OrdinalIgnoreCase).Select(e => e.Item)];
+        }
+
+        // ---------- one repository ----------
+
+        void Repo(RepoView r)
+        {
+            var s = r.Snapshot;
+            var primary = s.LocalBranches.Count > 0 ? s.LocalBranches[0] : null;
+            var branches = new Dictionary<string, BranchInfo>(StringComparer.Ordinal);
+            foreach (var b in s.Branches) branches.TryAdd(b.Name, b);
+            IReadOnlyDictionary<string, string>? titles = null;
+            var worktrees = new Dictionary<string, WorktreeInfo>(StringComparer.Ordinal);
+            var told = new HashSet<string>(StringComparer.Ordinal); // branches that the item of a worktree describes
+
+            foreach (var w in s.Worktrees)
+            {
+                worktrees.TryAdd(w.Id, w);
+                var b = w.Branch is null ? null : branches.GetValueOrDefault(w.Branch);
+                Worktree(r, w, b, primary, () => (b?.IsLocalBranch == true ? null : w.Branch) ?? (titles ??= ItemText.WorktreeTitles(s)).GetValueOrDefault(w.Id) ?? w.Id);
+                if (w is { Exists: true, Dirty: true, Branch: { } name }) told.Add(name);
+            }
+            foreach (var b in s.Branches) if (!told.Contains(b.Name)) Branch(r, b, b.WorktreeId is null ? null : worktrees.GetValueOrDefault(b.WorktreeId), primary);
+            foreach (var x in s.Stashes)
+                Add(r, ItemKeys.Stash(x.Oid), TodoKind.Stash, x.Message.Length > 0 ? ItemText.Cut(x.Message, 100) : "stash@{" + x.Index.ToString(CultureInfo.InvariantCulture) + "}",
+                    "A stash" + (x.Branch is null ? "" : " of the branch " + x.Branch) + ". It was made " + ItemText.Age(x.At, _now) + ". Only this computer has it, and dropping it is final.",
+                    x.Oid, 0, null, IsRecent(x.At), x.At, ItemAttribution.None, branch: x.Branch);
+            foreach (var h in s.Hidden)
+            {
+                var them = h.UniqueCommits == 1 ? "it" : "them";
+                Add(r, ItemKeys.Hidden(h.Ref), TodoKind.HiddenSnapshot, h.Subject.Length > 0 ? ItemText.Cut(h.Subject, 100) : h.Ref[(h.Ref.LastIndexOf('/') + 1)..],
+                    ItemText.Count(h.UniqueCommits, "commit") + " in a hidden snapshot, on no branch. " + (h.At is null ? "" : "It was saved " + ItemText.Age(h.At, _now) + ". ") + "Normal git tools do not show " + them + ", and git can delete " + them + ".",
+                    h.Oid, 0, null, IsRecent(h.At), h.At, h.Ref.StartsWith("refs/codex/", StringComparison.Ordinal) ? FromPlace(AgentIds.Codex, "Codex keeps its snapshots at this place.") : ItemAttribution.None, commits: h.UniqueCommits);
+            }
+        }
+
+        void Worktree(RepoView r, WorktreeInfo w, BranchInfo? b, string? primary, Func<string> title)
+        {
+            // The local branch moves with the daily work, so it does not tell about the files here.
+            var own = b is null or { IsLocalBranch: true } ? null : b;
+            var ofBranch = own is null ? ItemAttribution.None : r.For(own.Key);
+            var a = r.Attribution.GetValueOrDefault(w.Key) ?? ofBranch;
+            var key = PathNorm.Key(w.Path);
+            var live = _liveAt.GetValueOrDefault(key);
+            var last = Latest(w.Work?.NewestChange, a.LastAgentActivity, ofBranch.LastAgentActivity, own?.TipDate, w.IsMain || w.CreatedSource == DateSource.FirstSeen ? null : w.CreatedAt);
+            bool busy = live is not null || IsRecent(last);
+            // An entry from before the worktree is about a deleted worktree at the same path.
+            bool dated = w.CreatedSource is DateSource.Reflog or DateSource.WorktreeFolder;
+            var risk = _agentWorktrees[key].Where(x => !(dated && x.CreatedAt < w.CreatedAt - TimeSpan.FromMinutes(10))).GroupBy(x => x.Agent).Select(g => g.MaxBy(x => x.CreatedAt)!.DeletionRisk).Min();
+
+            void Item(TodoKind kind, string why, int commits = 0, int rank = 0) =>
+                Add(r, w.Key, kind, w.IsMain ? ItemText.MainCheckout : title(), why, w.Head, w.Work?.Total ?? 0, w.Work?.NewestChange, busy, last, a, rank, w.Branch, w.Path, commits, w.Exists ? risk : null);
+
+            if (!w.Exists)
+            {
+                if (b is null && w.UniqueCommits > 0)
+                    Item(TodoKind.DetachedCommits, "The folder is deleted, but its " + ItemText.Count(w.UniqueCommits, "commit") + (w.UniqueCommits == 1 ? " is" : " are") + " on no branch. git deletes " + (w.UniqueCommits == 1 ? "it" : "them") + " when it cleans up.", w.UniqueCommits);
+                else Item(TodoKind.CleanupMissingFolder, "The folder is deleted, but git still lists the worktree." + (w.Branch is null ? "" : " The branch " + w.Branch + " stays when you remove the entry.") + Lock(w));
+                return;
+            }
+            if (w.Work is { IsDirty: true } work)
+            {
+                bool merged = b?.IsMerged == true;
+                bool one = work.Total == 1;
+                var files = ItemText.Count(work.Total, work.Untracked == work.Total ? "new file" : "changed file");
+                var why = new StringBuilder(merged ? "Merged" + Into(b!, primary) + ", but has uncommitted changes: " + files + "." : files + (w.IsMain ? " in the main checkout, not committed." : ", not committed."));
+                why.Append(work.NewestChange is { } n ? " The last change was " + ItemText.Age(n, _now) + "." : " The time of the last change is not known.");
+                why.Append(w.IsMain ? " Discarding the changes destroys " : " Deleting the folder destroys ").Append(one ? "it." : "them.");
+                if (w.Operation != GitOperation.None) why.Append(" A ").Append(ItemText.Operation(w.Operation).ToLowerInvariant().Replace(" in progress", "")).Append(" is not finished.");
+                int commits = 0;
+                if (b is null)
+                {
+                    commits = w.UniqueCommits;
+                    if (commits > 0) why.Append(" It also has ").Append(ItemText.Count(commits, "commit")).Append(commits == 1 ? " that is on no branch." : " that are on no branch.");
+                }
+                else if (b.Merge is MergeState.NotMerged or MergeState.Unrelated)
+                {
+                    commits = ItemText.OwnUnpushed(b);
+                    why.Append(commits > 0 ? " The branch also has " + ItemText.Count(commits, "commit") + (commits == 1 ? " that is" : " that are") + " only on this computer." : " The branch is pushed, but not merged.");
+                }
+                else if (b.Merge == MergeState.Checking) why.Append(" The app still checks if the branch is merged.");
+                if (live is not null) why.Append(' ').Append(Session(live));
+                Item(w.IsMain ? TodoKind.MainUncommitted : TodoKind.WorktreeUncommitted, why.ToString(), commits, merged ? 1 : 0);
+                return;
+            }
+            if (w.IsMain) return;
+            if (b is null && w.UniqueCommits > 0)
+            {
+                bool one = w.UniqueCommits == 1;
+                Item(TodoKind.DetachedCommits, ItemText.Count(w.UniqueCommits, "commit") + (one ? " that is" : " that are") + " on no branch." + (last is null ? "" : " The last change was " + ItemText.Age(last, _now) + ".")
+                    + " Removing the worktree loses " + (one ? "it." : "them.") + (live is null ? "" : " " + Session(live)), w.UniqueCommits);
+                return;
+            }
+            // "Not read yet" is not "clean".
+            if (busy || w.Work is null || w.Operation != GitOperation.None) return;
+            var since = last is null ? "" : " The last change was " + ItemText.Age(last, _now) + ".";
+            if (b?.IsMerged == true)
+                Item(TodoKind.CleanupMergedWorktree, "The branch is merged" + Into(b, primary) + " and the folder has no uncommitted changes." + since + " You can remove the worktree." + Lock(w));
+            else if (w.Branch is null || b?.Merge == MergeState.NoCommits)
+                Item(TodoKind.CleanupIdleWorktree, "No uncommitted changes and no own commits." + since + " You can remove the worktree." + Lock(w));
+        }
+
+        void Branch(RepoView r, BranchInfo b, WorktreeInfo? w, string? primary)
+        {
+            var a = r.For(b.Key);
+            var live = w is { Exists: true } ? _liveAt.GetValueOrDefault(PathNorm.Key(w.Path)) : null;
+            bool empty = b.Merge == MergeState.NoCommits;
+            // The app sees all branches of a new repository for the first time, so "first seen" is not a sign of work.
+            var last = Latest(empty ? null : b.TipDate, a.LastAgentActivity, b.CreatedSource == DateSource.FirstSeen ? null : b.CreatedAt);
+            bool busy = live is not null || IsRecent(last);
+            void Item(TodoKind kind, string why, int commits, int rank = 0) =>
+                Add(r, b.Key, kind, b.Name, why, b.Tip, 0, null, busy, last, a, rank, b.Name, w?.Path, commits);
+
+            if (empty)
+            {
+                if (w is null && b.WorktreeId is null && !busy && !IsRecent(b.CreatedAt))
+                    Item(TodoKind.CleanupEmptyBranch, "The branch has no own commits." + (b.CreatedAt is null || b.CreatedSource == DateSource.FirstSeen ? "" : " It was created " + ItemText.Age(b.CreatedAt, _now) + ".") + " You can delete it.", 0);
+                return;
+            }
+            if (b.Merge is not (MergeState.NotMerged or MergeState.Unrelated)) return;
+
+            int local = ItemText.OwnUnpushed(b), all = Math.Max(b.Ahead, local);
+            string into = primary is null ? "" : " into " + primary;
+            var why = new StringBuilder();
+            if (local == 0)
+                why.Append(ItemText.Count(all, "commit")).Append(all == 1 ? " is" : " are").Append(" pushed, but not merged").Append(into).Append('.');
+            else if (local < all)
+                why.Append(ItemText.Count(all, "commit")).Append(" are not merged, and ").Append(local.ToString(CultureInfo.InvariantCulture)).Append(" of them ").Append(local == 1 ? "is" : "are").Append(" only on this computer.");
+            else
+                why.Append(ItemText.Count(local, "commit")).Append(", not merged and only on this computer.");
+            if (b.TipDate is not null) why.Append(" The last commit was ").Append(ItemText.Age(b.TipDate, _now)).Append('.');
+            if (local > 0) why.Append(" Deleting the branch destroys ").Append(local == 1 ? "it." : "them.");
+            else why.Append(" The remote has a copy").Append(r.Snapshot.RemoteStateAsOf is { } f ? ", as of the last fetch " + ItemText.Age(f, _now) + "." : ".");
+            if (b.UpstreamGone && local > 0) why.Append(" Its branch on the remote was deleted.");
+            if (b.Merge == MergeState.Unrelated) why.Append(" It has no common history with ").Append(primary ?? "the local branches").Append('.');
+            else if (b.Conflicts == true) why.Append(" Merging it").Append(into).Append(" gives conflicts.");
+            if (w is { Exists: true } && w.Operation != GitOperation.None) why.Append(" A ").Append(ItemText.Operation(w.Operation).ToLowerInvariant().Replace(" in progress", "")).Append(" is not finished.");
+            if (live is not null) why.Append(' ').Append(Session(live));
+            // A branch without a worktree is easier to forget, so it goes first.
+            Item(local > 0 ? TodoKind.BranchUnpushed : TodoKind.BranchNotMerged, why.ToString(), local > 0 ? local : all, w is { Exists: true } ? 1 : 0);
+        }
+
+        // ---------- folders that no repository lists ----------
+
+        void Orphan(OrphanFolder o)
+        {
+            var key = PathNorm.Key(o.Path);
+            if (key.Length == 0 || !_known.Add(key)) return;
+            var target = PathNorm.Key(o.GitDirTarget);
+            var repo = target.Length == 0 ? null : _repos.FirstOrDefault(r => PathNorm.Key(r.Snapshot.CommonDir) is { Length: > 0 } c && PathNorm.IsUnder(target, c));
+            string name = repo?.Config.DisplayName ?? "";
+            if (repo is null && PathNorm.Native(o.GitDirTarget) is { Length: > 0 } native && native.IndexOf(@"\.git", StringComparison.OrdinalIgnoreCase) is > 0 and var i) name = native[(native.LastIndexOf('\\', i - 1) + 1)..i];
+            var live = _live.FirstOrDefault(s => PathNorm.IsUnder(PathNorm.Key(s.Folder), key))?.Agent;
+            var row = _agentWorktrees[key].MaxBy(x => x.CreatedAt);
+            var why = o.Reason.Trim().TrimEnd('.');
+            why = (why.Length == 0 ? "git does not list this folder any more" : why) + ". Git tools do not show the files in it." + (o.LastWrite is null ? "" : " The last change was " + ItemText.Age(o.LastWrite, _now) + ".")
+                + " Deleting the folder destroys work that is not committed." + (live is null ? "" : " " + Session(live));
+            var a = o.Agent is null ? ItemAttribution.None : FromPlace(o.Agent, "The folder is in the place where " + AgentIds.DisplayName(o.Agent) + " keeps its worktrees.");
+            Add(repo?.Config.Id ?? "", name, ItemKeys.Orphan(o.Path), TodoKind.OrphanFolder, ItemText.FolderTitle(o.Path, name), why, "", 0, o.LastWrite, live is not null || IsRecent(o.LastWrite), o.LastWrite, a, path: o.Path, risk: row?.DeletionRisk);
+        }
+
+        static ItemAttribution FromPlace(string agent, string text) => new()
+        {
+            Creator = new(agent, ClaimLevel.Probable, null, null, null), Evidence = [new(agent, true, 85, "E4", text, null, null)]
+        };
+
+        // ---------- items ----------
+
+        void Add(RepoView r, string itemKey, TodoKind kind, string title, string why, string tip, int files, DateTimeOffset? newest, bool busy, DateTimeOffset? last, ItemAttribution a,
+            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null) =>
+            Add(r.Config.Id, r.Config.DisplayName, itemKey, kind, title, why, tip, files, newest, busy, last, a, rank, branch, path, commits, risk);
+
+        void Add(string repoId, string repoName, string itemKey, TodoKind kind, string title, string why, string tip, int files, DateTimeOffset? newest, bool busy, DateTimeOffset? last, ItemAttribution a,
+            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null)
+        {
+            var urgency = kind >= TodoKind.CleanupMergedWorktree ? Urgency.Cleanup : kind == TodoKind.BranchNotMerged || busy ? Urgency.NotMerged : Urgency.AtRisk;
+            var item = new TodoItem
+            {
+                RepoId = repoId, RepoName = repoName, ItemKey = itemKey, Kind = kind, Urgency = urgency, Title = title, Why = why, Branch = branch, Path = path, Files = files, Commits = commits,
+                LastActivity = last, InProgress = busy, DeletionRisk = risk, Attribution = a, Fingerprint = Fingerprint(kind, tip, files, newest)
+            };
+            if (_marks.TryGetValue(item.Key, out var m) && m.Fingerprint == item.Fingerprint)
+                if (m.State == TodoState.Done) item = item with { State = TodoState.Done };
+                else if (m.State == TodoState.Snoozed && (m.SnoozedUntil is not { } until || _now < until)) item = item with { State = TodoState.Snoozed, SnoozedUntil = m.SnoozedUntil };
+            _out.Add(new(item, rank));
+        }
+
+        /// <summary>
+        /// Stored with the marks of the user, so it must be the same in every run. The kind is a part of it: when the copy on the remote is
+        /// deleted, the tip stays the same, but the user must see the item again.
+        /// </summary>
+        static string Fingerprint(TodoKind kind, string tip, int files, DateTimeOffset? newest) =>
+            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{kind}|{tip}|{files}|{newest?.ToUnixTimeMilliseconds()}"))), 0, 8);
+
+        static string Into(BranchInfo b, string? primary) => (b.MergedInto ?? primary) is { } m ? " into " + m : "";
+        static string Session(string agent) => AgentIds.DisplayName(agent) + " has an open session here.";
+        static string Lock(WorktreeInfo w) => !w.Locked ? "" : " It is locked" + (string.IsNullOrWhiteSpace(w.LockReason) ? "." : ": " + ItemText.Cut(w.LockReason.Trim().TrimEnd('.'), 80) + ".");
+
+        /// <summary>Wrong dates in the future are left out. They would keep an item "in progress" for years.</summary>
+        bool IsReal(DateTimeOffset? t) => t is { } x && x <= _now + TimeSpan.FromDays(1);
+        bool IsRecent(DateTimeOffset? t) => IsReal(t) && _now - t < _idle;
+        DateTimeOffset? Latest(params ReadOnlySpan<DateTimeOffset?> times)
+        {
+            DateTimeOffset? best = null;
+            foreach (var t in times) if (IsReal(t) && (best is null || t > best)) best = t;
+            return best;
+        }
+    }
+}

@@ -1,0 +1,246 @@
+using AgentRepos.Core.Model;
+using AgentRepos.Core.Tracking;
+
+namespace AgentRepos.Tests.Tracking;
+
+public sealed class TodoBuilderTests
+{
+    static readonly DateTimeOffset Now = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+    static DateTimeOffset Ago(double days) => Now.AddDays(-days);
+
+    static WorkingState Dirty(int files, double? days = 12, int untracked = 0) => new() { Modified = files - untracked, Untracked = untracked, Total = files, NewestChange = days is { } d ? Ago(d) : null };
+    static WorktreeInfo W(string id, string? branch, WorkingState? work = null, double created = 40, int unique = 0) =>
+        new() { Id = id, Path = @"D:\work\" + id + @"\App", Branch = branch, Head = "h-" + id, Work = work ?? new(), CreatedAt = Ago(created), CreatedSource = DateSource.WorktreeFolder, UniqueCommits = unique };
+    static WorktreeInfo Home(WorkingState? work = null, string branch = "main") => new() { Id = "", Path = @"D:\src\App", IsMain = true, Branch = branch, Head = "m", Work = work ?? new() };
+    static BranchInfo B(string name, MergeState merge, int ahead = 0, int unpushed = 0, double days = 12, string? worktree = null, double? created = 40) => new()
+    {
+        Name = name, Tip = "t-" + name, TipDate = Ago(days), Merge = merge, Ahead = ahead, Unpushed = unpushed, WorktreeId = worktree, CreatedAt = created is { } c ? Ago(c) : null,
+        CreatedSource = created is null ? DateSource.Unknown : DateSource.Reflog, MergedInto = merge is MergeState.Merged or MergeState.MergedBySquash ? "main" : null
+    };
+    static BranchInfo Local => B("main", MergeState.Integration, days: 0.1, worktree: "");
+
+    static RepoView Repo(IEnumerable<BranchInfo> branches, IEnumerable<WorktreeInfo> worktrees, RepoState state = RepoState.Ok, IReadOnlyDictionary<string, ItemAttribution>? by = null) =>
+        new(new() { Id = "r", Path = @"D:\src\App" }, new() { RepoId = "r", Path = @"D:\src\App", CommonDir = @"D:\src\App\.git", State = state, LocalBranches = ["main"], Branches = [Local, .. branches], Worktrees = [.. worktrees] },
+            by ?? new Dictionary<string, ItemAttribution>());
+
+    static IReadOnlyList<TodoItem> Build(RepoView r, IReadOnlyList<LiveSession>? live = null, IReadOnlyList<AgentWorktreeRow>? registry = null, IReadOnlyDictionary<string, TodoMark>? marks = null, IReadOnlyList<OrphanFolder>? orphans = null, DateTimeOffset? now = null) =>
+        TodoBuilder.Build([r], orphans ?? [], live ?? [], registry ?? [], marks ?? new Dictionary<string, TodoMark>(), TimeSpan.FromHours(24), now ?? Now);
+
+    [Fact]
+    public void Forgotten_files_are_the_first_item_and_say_what_can_be_lost()
+    {
+        var i = Assert.Single(Build(Repo([B("feat/x", MergeState.NotMerged, 0, 0, worktree: "w")], [Home(), W("w", "feat/x", Dirty(7))])));
+        Assert.Equal((TodoKind.WorktreeUncommitted, Urgency.AtRisk, "feat/x", 7, false), (i.Kind, i.Urgency, i.Title, i.Files, i.InProgress));
+        Assert.StartsWith("7 changed files, not committed. The last change was 12 days ago. Deleting the folder destroys them.", i.Why);
+        Assert.Equal((@"D:\work\w\App", "feat/x", "r|worktree:w", Ago(12)), (i.Path, i.Branch, i.Key, i.LastActivity));
+    }
+
+    [Fact]
+    public void Dirty_worktree_and_its_unpushed_branch_are_one_item()
+    {
+        var r = Repo([B("feat/x", MergeState.NotMerged, 3, 3, worktree: "w")], [Home(), W("w", "feat/x", Dirty(1))]);
+        var i = Assert.Single(Build(r));
+        Assert.Equal("1 changed file, not committed. The last change was 12 days ago. Deleting the folder destroys it. The branch also has 3 commits that are only on this computer.", i.Why);
+        Assert.Equal(3, i.Commits);
+        // The same with a clean worktree: the branch is the item.
+        i = Assert.Single(Build(Repo([B("feat/x", MergeState.NotMerged, 3, 3, worktree: "w")], [Home(), W("w", "feat/x")])));
+        Assert.Equal((TodoKind.BranchUnpushed, "branch:feat/x", @"D:\work\w\App"), (i.Kind, i.ItemKey, i.Path));
+        Assert.Equal("3 commits, not merged and only on this computer. The last commit was 12 days ago. Deleting the branch destroys them.", i.Why);
+    }
+
+    [Fact]
+    public void Merged_branch_with_uncommitted_files_is_still_at_risk()
+    {
+        var i = Assert.Single(Build(Repo([B("feat/x", MergeState.MergedBySquash, 2, 2, worktree: "w")], [Home(), W("w", "feat/x", Dirty(4, untracked: 4))])));
+        Assert.Equal((TodoKind.WorktreeUncommitted, Urgency.AtRisk, 0), (i.Kind, i.Urgency, i.Commits));
+        Assert.StartsWith("Merged into main, but has uncommitted changes: 4 new files.", i.Why);
+    }
+
+    [Fact]
+    public void Only_deletions_have_no_date()
+    {
+        var i = Assert.Single(Build(Repo([], [Home(), W("w", null, Dirty(2, null))])));
+        Assert.Contains("The time of the last change is not known.", i.Why);
+        Assert.Equal((Urgency.AtRisk, "w"), (i.Urgency, i.Title));
+    }
+
+    [Fact]
+    public void Work_that_changed_in_the_idle_period_is_in_progress()
+    {
+        BranchInfo b = B("feat/x", MergeState.NotMerged, 1, 1, worktree: "w");
+        Assert.Equal((Urgency.NotMerged, true), Build(Repo([b], [Home(), W("w", "feat/x", Dirty(7, 0.5))])).Select(i => (i.Urgency, i.InProgress)).Single());
+        // The files are old, but the branch got a commit
+        Assert.True(Build(Repo([b with { TipDate = Ago(0.2) }], [Home(), W("w", "feat/x", Dirty(7))])).Single().InProgress);
+        // An agent worked there through commands
+        var by = new Dictionary<string, ItemAttribution> { ["worktree:w"] = new() { LastAgentActivity = Ago(0.3) } };
+        Assert.True(Build(Repo([b], [Home(), W("w", "feat/x", Dirty(7))], by: by)).Single().InProgress);
+        Assert.True(Build(Repo([B("y", MergeState.NotMerged, 1, 1, days: 0.1)], [Home()])).Single() is { InProgress: true, Urgency: Urgency.NotMerged, Kind: TodoKind.BranchUnpushed });
+    }
+
+    [Fact]
+    public void Live_session_counts_only_for_the_innermost_worktree()
+    {
+        var inner = W("in", "feat/x", Dirty(2)) with { Path = @"D:\src\App\.claude\worktrees\in" };
+        var r = Repo([B("feat/x", MergeState.NotMerged, worktree: "in")], [Home(Dirty(3)), inner]);
+        var items = Build(r, [new(AgentIds.Claude, "s", null, "/d/src/app/.claude/worktrees/in/src", false, Ago(3))]);
+        Assert.Equal([(TodoKind.MainUncommitted, false), (TodoKind.WorktreeUncommitted, true)], items.Select(i => (i.Kind, i.InProgress)));
+        Assert.EndsWith("Claude has an open session here.", items[1].Why);
+        Assert.DoesNotContain(Build(r, [new(AgentIds.Claude, "s", null, @"D:\src\App2", false, Now)]), i => i.InProgress);
+    }
+
+    [Fact]
+    public void Date_in_the_future_does_not_hide_the_work()
+    {
+        var i = Assert.Single(Build(Repo([], [Home(), W("w", null, Dirty(2, -400))])));
+        Assert.Equal((Urgency.AtRisk, false), (i.Urgency, i.InProgress));
+    }
+
+    [Fact]
+    public void First_seen_is_not_activity()
+    {
+        var b = B("feat/x", MergeState.NotMerged, 1, 1) with { CreatedAt = Now, CreatedSource = DateSource.FirstSeen };
+        Assert.Equal((Urgency.AtRisk, false), Build(Repo([b], [Home()])).Select(i => (i.Urgency, i.InProgress)).Single());
+    }
+
+    [Fact]
+    public void Order_is_by_what_is_lost()
+    {
+        var r = Repo(
+        [
+            B("pushed", MergeState.NotMerged, 5, 0), B("small", MergeState.NotMerged, 1, 1), B("big", MergeState.NotMerged, 9, 9), B("open", MergeState.NotMerged, 30, 30, worktree: "clean"),
+            B("done", MergeState.Merged, worktree: "done"), B("done2", MergeState.Merged, worktree: "done2"), B("dirty", MergeState.NotMerged, 1, 1, worktree: "dirty"), B("busy", MergeState.NotMerged, 1, 1, worktree: "busy")
+        ],
+        [
+            Home(Dirty(50)), W("done", "done", Dirty(80)), W("dirty", "dirty", Dirty(2)), W("clean", "open"), W("done2", "done2"), W("detached", null, unique: 2), W("busy", "busy", Dirty(5, 0.1)),
+            W("gone", null) with { Exists = false, Work = null }, W("idle", null)
+        ]);
+        r = r with { Snapshot = r.Snapshot with { Stashes = [new(0, "s1", Ago(100), "WIP on main", "main")], Hidden = [new("refs/codex/snapshots/1", "h1", Ago(30), "Save", 2)] } };
+        var items = Build(r, orphans: [new(@"C:\Users\me\.codex\worktrees\x\App", AgentIds.Codex, @"D:\src\App\.git\worktrees\x", Ago(60), "The repository does not list this folder")]);
+        Assert.Equal(
+        [
+            "WorktreeUncommitted dirty", "WorktreeUncommitted done", "DetachedCommits detached", "HiddenSnapshot Save", "OrphanFolder x", "BranchUnpushed big", "BranchUnpushed small", "BranchUnpushed open",
+            "MainUncommitted Main checkout", "Stash WIP on main", "WorktreeUncommitted busy", "BranchNotMerged pushed", "CleanupMergedWorktree done2", "CleanupMissingFolder gone", "CleanupIdleWorktree idle"
+        ], items.Select(i => i.Kind + " " + i.Title));
+        Assert.Equal((10, 2, 3), (items.Count(i => i.Urgency == Urgency.AtRisk), items.Count(i => i.Urgency == Urgency.NotMerged), items.Count(i => i.Urgency == Urgency.Cleanup)));
+        Assert.Equal(items.Count, items.Select(i => i.Key).Distinct().Count());
+    }
+
+    [Fact]
+    public void Checking_is_never_called_not_merged()
+    {
+        var b = B("feat/x", MergeState.Checking, 3, 3, worktree: "w");
+        Assert.Empty(Build(Repo([b], [Home(), W("w", "feat/x")])));
+        var i = Assert.Single(Build(Repo([b], [Home(), W("w", "feat/x", Dirty(1))])));
+        Assert.Contains("still checks", i.Why);
+        Assert.DoesNotContain("not merged", i.Why);
+    }
+
+    [Fact]
+    public void Folder_that_was_not_read_is_not_clean()
+    {
+        var r = Repo([B("done", MergeState.Merged, worktree: "a")], [Home(), W("a", "done") with { Work = null }, W("b", null) with { Work = null }]);
+        Assert.Empty(Build(r));
+    }
+
+    [Fact]
+    public void Empty_branch_is_clutter_only_after_the_idle_time()
+    {
+        Assert.Empty(Build(Repo([B("new", MergeState.NoCommits, created: 0.2)], [Home()])));
+        Assert.Empty(Build(Repo([B("used", MergeState.NoCommits, worktree: "w", created: 0.2)], [Home(), W("w", "used", created: 0.2)])));
+        var i = Assert.Single(Build(Repo([B("old", MergeState.NoCommits, created: 9)], [Home()])));
+        Assert.Equal((TodoKind.CleanupEmptyBranch, Urgency.Cleanup, "The branch has no own commits. It was created 9 days ago. You can delete it."), (i.Kind, i.Urgency, i.Why));
+        Assert.Equal(TodoKind.CleanupIdleWorktree, Build(Repo([B("old", MergeState.NoCommits, worktree: "w")], [Home(), W("w", "old")])).Single().Kind);
+    }
+
+    [Fact]
+    public void Cleanup_is_not_offered_where_an_agent_works()
+    {
+        var r = Repo([B("done", MergeState.Merged, worktree: "w")], [Home(), W("w", "done")]);
+        Assert.Equal(TodoKind.CleanupMergedWorktree, Build(r).Single().Kind);
+        Assert.Empty(Build(r, [new(AgentIds.Codex, "s", null, @"D:\work\w\App\src", true, Now)]));
+    }
+
+    [Fact]
+    public void Missing_folder_keeps_the_item_of_the_branch()
+    {
+        var gone = W("w", "feat/x") with { Exists = false, Work = null };
+        var items = Build(Repo([B("feat/x", MergeState.NotMerged, 2, 2, worktree: "w")], [Home(), gone]));
+        Assert.Equal([TodoKind.BranchUnpushed, TodoKind.CleanupMissingFolder], items.Select(i => i.Kind));
+        // Commits of a detached HEAD are lost with the entry, so this is not clutter.
+        var i = Assert.Single(Build(Repo([], [Home(), W("w", null, unique: 1) with { Exists = false, Work = null }])));
+        Assert.Equal((TodoKind.DetachedCommits, Urgency.AtRisk), (i.Kind, i.Urgency));
+        Assert.Contains("its 1 commit is on no branch", i.Why);
+    }
+
+    [Fact]
+    public void Branch_in_the_dirty_main_checkout_is_told_by_the_main_checkout()
+    {
+        var i = Assert.Single(Build(Repo([B("feat/x", MergeState.NotMerged, 2, 1, worktree: "")], [Home(Dirty(3), "feat/x")])));
+        Assert.Equal(TodoKind.MainUncommitted, i.Kind);
+        Assert.Equal("3 changed files in the main checkout, not committed. The last change was 12 days ago. Discarding the changes destroys them. The branch also has 1 commit that is only on this computer.", i.Why);
+    }
+
+    [Fact]
+    public void Pushed_branch_tells_how_old_the_facts_of_the_remote_are()
+    {
+        var r = Repo([B("feat/x", MergeState.NotMerged, 5, 0)], [Home()]);
+        r = r with { Snapshot = r.Snapshot with { RemoteStateAsOf = Ago(3) } };
+        var i = Assert.Single(Build(r));
+        Assert.Equal((TodoKind.BranchNotMerged, Urgency.NotMerged, 5), (i.Kind, i.Urgency, i.Commits));
+        Assert.Equal("5 commits are pushed, but not merged into main. The last commit was 12 days ago. The remote has a copy, as of the last fetch 3 days ago.", i.Why);
+        Assert.StartsWith("5 commits are not merged, and 1 of them is only on this computer.", Build(Repo([B("feat/x", MergeState.NotMerged, 5, 1)], [Home()])).Single().Why);
+    }
+
+    [Fact]
+    public void Repository_with_a_problem_gives_nothing() =>
+        Assert.Empty(Build(Repo([B("feat/x", MergeState.NotMerged, 1, 1)], [Home(Dirty(3)), W("w", null, Dirty(1))], RepoState.Missing)));
+
+    [Fact]
+    public void Deletion_by_the_agent_application_is_found_by_path()
+    {
+        static AgentWorktreeRow Row(DateTimeOffset created, DateTimeOffset? risk) => new(null, AgentIds.Claude, "d:/work/w/app", null, null, null, created, "the list", risk);
+        var r = Repo([], [Home(), W("w", null, Dirty(1), created: 40)]);
+        // The first entry is about an earlier worktree at the same path.
+        Assert.Equal(Now.AddDays(5), Build(r, registry: [Row(Ago(90), Now.AddDays(-50)), Row(Ago(40), Now.AddDays(5))]).Single().DeletionRisk);
+        Assert.Null(Build(r, registry: [Row(Ago(90), Now.AddDays(-50))]).Single().DeletionRisk);
+    }
+
+    [Fact]
+    public void Done_is_valid_until_the_item_changes()
+    {
+        var item = Build(Repo([], [Home(), W("w", null, Dirty(3))])).Single();
+        Dictionary<string, TodoMark> Mark(TodoState s, DateTimeOffset? until = null) => new() { [item.Key] = new(item.Fingerprint, s, until) };
+        TodoItem After(WorkingState work, Dictionary<string, TodoMark> m, DateTimeOffset? now = null) => Build(Repo([], [Home(), W("w", null, work)]), marks: m, now: now).Single();
+
+        Assert.Equal(TodoState.Done, After(Dirty(3), Mark(TodoState.Done)).State);
+        Assert.Equal(TodoState.Open, After(Dirty(4), Mark(TodoState.Done)).State);
+        Assert.Equal(TodoState.Open, After(Dirty(3, 11), Mark(TodoState.Done)).State);
+        Assert.Equal((TodoState.Snoozed, Now.AddDays(1)), (After(Dirty(3), Mark(TodoState.Snoozed, Now.AddDays(1))).State, After(Dirty(3), Mark(TodoState.Snoozed, Now.AddDays(1))).SnoozedUntil));
+        Assert.Equal(TodoState.Open, After(Dirty(3), Mark(TodoState.Snoozed, Now.AddMinutes(-1))).State);
+        Assert.Equal(TodoState.Open, After(Dirty(5), Mark(TodoState.Snoozed, Now.AddDays(1))).State);
+        Assert.Equal(TodoState.Snoozed, After(Dirty(3), Mark(TodoState.Snoozed)).State);
+    }
+
+    [Fact]
+    public void Fingerprint_is_stored_so_it_never_changes_between_versions()
+    {
+        var work = new WorkingState { Total = 3, Modified = 3, NewestChange = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero) };
+        Assert.Equal("26fbeb432d682750", Build(Repo([], [Home(), W("w", null, work)])).Single().Fingerprint);
+        // Pushed work that lost its copy on the remote is a new fact with the same tip.
+        Assert.NotEqual(Build(Repo([B("x", MergeState.NotMerged, 2, 0)], [Home()])).Single().Fingerprint, Build(Repo([B("x", MergeState.NotMerged, 2, 2)], [Home()])).Single().Fingerprint);
+    }
+
+    [Fact]
+    public void Orphan_folder_gets_its_repository_from_the_git_folder()
+    {
+        var items = Build(Repo([], [Home(), W("w", null)]), [new(AgentIds.Cursor, "s", null, @"C:\Users\me\.cursor\worktrees\Gone\abc\src", false, Now)], orphans:
+        [
+            new(@"C:\Users\me\.codex\worktrees\1a2b\App", AgentIds.Codex, "D:/src/App/.git/worktrees/x", Ago(75), "The repository does not list this folder."),
+            new(@"C:\Users\me\.cursor\worktrees\Gone\abc", AgentIds.Cursor, "D:/src/Gone/.git/worktrees/abc", Ago(300), "The repository is gone"),
+            new(@"D:\work\w\App", null, null, Ago(5), "Listed")
+        ]).Where(i => i.Kind == TodoKind.OrphanFolder).ToList();
+        Assert.Equal([("r", "App", "1a2b", Urgency.AtRisk), ("", "Gone", "abc", Urgency.NotMerged)], items.Select(i => (i.RepoId, i.RepoName, i.Title, i.Urgency)));
+        Assert.StartsWith("The repository does not list this folder. Git tools do not show the files in it. The last change was 2 months ago.", items[0].Why);
+        Assert.Equal((AgentIds.Codex, ClaimLevel.Probable), (items[0].Attribution.Creator!.Agent, items[0].Attribution.Creator!.Level));
+    }
+}

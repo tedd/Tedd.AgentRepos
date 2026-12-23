@@ -41,8 +41,8 @@ public static class SnapshotDiffer
         };
     }
 
-    /// <summary>The files in the folder are not known now. That is no change of the files.</summary>
-    static bool IsUnsure(WorktreeInfo w) => w.Exists ? w.Work is null || w.StatusError is not null : IsAway(w);
+    /// <summary>The files in the folder are not known now. That is no change of the files. But a file in a list that is not complete is still a change.</summary>
+    static bool IsUnsure(WorktreeInfo w) => w.Exists ? w.Work is null || w.StatusError is not null && !w.Dirty : IsAway(w);
 
     /// <summary>The folder can come back, or it is there without its .git file. Nobody removed the worktree.</summary>
     static bool IsAway(WorktreeInfo w) => w is { Exists: false, Missing: WorktreeMissing.NotReachable or WorktreeMissing.NetworkPath or WorktreeMissing.NoGitFile };
@@ -179,7 +179,7 @@ public static class SnapshotDiffer
                 if (w.Branch is null && w.Head != o.Head && w.Operation is not (GitOperation.Rebase or GitOperation.Bisect))
                     if (w.UniqueCommits > o.UniqueCommits) Add(ActivityKind.WorktreeUpdated, w.Key, name, ItemText.Count(w.UniqueCommits - o.UniqueCommits, "new commit") + " on no branch, last commit " + ItemText.ShortId(w.Head), null, w.Key);
                     else if (w.DroppedTip is not null && w.DroppedTip != o.DroppedTip) Add(ActivityKind.WorktreeUpdated, w.Key, name, "it moved away from " + Lost(w.DroppedCommits, w.DroppedTip), null, w.Key);
-                if (o.StatusError is not null || w.StatusError is not null || o.Work is not { } was || w.Work is not { } work) continue;
+                if (IsUnsure(o) || IsUnsure(w) || o.Work is not { } was || w.Work is not { } work) continue;
                 if (!was.IsDirty && work.IsDirty) Add(ActivityKind.WorktreeDirty, w.Key, name, ItemText.WorkState(work), work.NewestChange, w.Key);
                 else if (was.IsDirty && !work.IsDirty)
                     Add(ActivityKind.WorktreeClean, w.Key, name, o.Head != w.Head ? "clean after a new commit" : ItemText.Count(was.Total, "changed file") + (was.Total == 1 ? " is" : " are") + " gone without a commit" + (after.Stashes.Any(s => before.Stashes.All(x => x.Oid != s.Oid)) ? ", there is a new stash" : ""), null, w.Key);

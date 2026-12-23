@@ -214,6 +214,18 @@ public sealed class SnapshotDifferTests
         }
     }
 
+    /// <summary>For example, git cannot open one folder in the worktree.</summary>
+    [Fact]
+    public void A_file_in_a_list_that_is_not_complete_is_told_once()
+    {
+        RepoSnapshot clean = S([], W("w", null)), part = S([], W("w", null, 1) with { StatusError = "x" }), nothing = S([], W("w", null) with { StatusError = "x" });
+        Assert.Equal("WorktreeDirty w (1 modified)", Show(Diff(clean, part)));
+        var baseline = SnapshotDiffer.NextBaseline(clean, part);
+        Assert.Empty(Diff(baseline, part));
+        Assert.Empty(Diff(baseline, nothing));
+        Assert.Equal("WorktreeClean w (1 changed file is gone without a commit)", Show(Diff(SnapshotDiffer.NextBaseline(baseline, nothing), clean)));
+    }
+
     [Fact]
     public void New_commits_without_a_branch_are_told()
     {

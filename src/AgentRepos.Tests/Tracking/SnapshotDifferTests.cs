@@ -110,6 +110,30 @@ public sealed class SnapshotDifferTests
         Assert.Empty(Diff(S([B("x")]), S([B("x", merge: MergeState.Merged)]) with { LocalBranches = ["main", "dev"] }));
     }
 
+    [Theory]
+    [InlineData(MergeState.NoCommits)] [InlineData(MergeState.Merged)] [InlineData(MergeState.NotMerged)] [InlineData(MergeState.Checking)]
+    public void Commits_that_a_reset_removed_are_not_merged_and_not_pushed(MergeState state)
+    {
+        RepoSnapshot before = S([B("x", "0123456789abcdef", ahead: 2, unpushed: 2)]);
+        var reset = B("x", "m", state, state == MergeState.NotMerged ? 1 : 0, 0) with { DroppedTip = "0123456789abcdef", DroppedCommits = 2 };
+        var e = Diff(before, S([reset]));
+        Assert.Equal("BranchUpdated x (a reset removed 2 commits, last commit 0123456789)", Show(e));
+        // The last commit of the branch is now an old commit of main. Its time is not the time of the reset.
+        Assert.Equal(Now, e[0].At);
+        // Later work on the same branch can be merged and pushed.
+        Assert.Equal("BranchUpdated x (3 new commits: Add the parser)", Show(Diff(S([reset with { Merge = MergeState.NotMerged, Ahead = 0 }]), S([reset with { Merge = MergeState.NotMerged, Tip = "n", Ahead = 3, Unpushed = 3 }]))));
+        Assert.StartsWith("BranchMerged x (Merged into main", Show(Diff(S([reset with { Merge = MergeState.NotMerged }]), S([reset with { Merge = MergeState.Merged, MergedInto = "main" }]))));
+    }
+
+    [Fact]
+    public void Reset_of_commits_that_another_branch_has_is_not_a_merge()
+    {
+        Assert.Equal("BranchUpdated x (it has no own commits any more)", Show(Diff(S([B("x", ahead: 2)]), S([B("x", "m", MergeState.NoCommits, 0, 0)]))));
+        // Also in the local branch of the user, where commits are removed instead of added.
+        var main = B("main", "m2", MergeState.Integration, 0, 0, -9999) with { DroppedTip = "m", DroppedCommits = 1 };
+        Assert.Equal("BranchUpdated main (a reset removed 1 commit, last commit m)", Show(Diff(S([]), S([]) with { Branches = [main] })));
+    }
+
     [Fact]
     public void Baseline_keeps_the_state_while_the_merge_is_checked()
     {
@@ -153,9 +177,70 @@ public sealed class SnapshotDifferTests
     [Fact]
     public void Deleted_folder_is_told_once()
     {
-        RepoSnapshot there = S([], W("w", null, 1)), gone = S([], W("w", null) with { Exists = false, Work = null });
-        Assert.Equal("WorktreeRemoved w (the folder was deleted, git still lists it, it had 1 changed file)", Show(Diff(there, gone)));
+        RepoSnapshot there = S([], W("w", null, 1)), gone = S([], W("w", null) with { Exists = false, Work = null, Missing = WorktreeMissing.Deleted });
+        Assert.Equal("WorktreeRemoved w (the folder was deleted or moved, git still lists it, it had 1 changed file)", Show(Diff(there, gone)));
         Assert.Empty(Diff(gone, S([])));
+    }
+
+    [Theory]
+    [InlineData(WorktreeMissing.NotReachable)] [InlineData(WorktreeMissing.NetworkPath)] [InlineData(WorktreeMissing.NoGitFile)]
+    public void Folder_that_is_only_not_reachable_is_not_removed(WorktreeMissing reason)
+    {
+        RepoSnapshot there = S([], W("w", null, 1)), away = S([], W("w", null) with { Exists = false, Work = null, Missing = reason });
+        Assert.Empty(Diff(there, away));
+        // Back again, with one more file or without a change
+        var baseline = SnapshotDiffer.NextBaseline(there, away);
+        Assert.Empty(Diff(baseline, there));
+        Assert.Equal("WorktreeClean w (1 changed file is gone without a commit)", Show(Diff(baseline, S([], W("w", null)))));
+        // Really gone: the entry of git too, or only the folder
+        Assert.Equal("WorktreeRemoved w (no branch, it had 1 changed file)", Show(Diff(baseline, S([]))));
+        Assert.StartsWith("WorktreeRemoved w (the folder was deleted", Show(Diff(baseline, S([], W("w", null) with { Exists = false, Work = null, Missing = WorktreeMissing.Deleted }))));
+        // It was away since the first scan.
+        Assert.Equal("WorktreeRemoved w (no branch)", Show(Diff(SnapshotDiffer.NextBaseline(null, away), S([]))));
+    }
+
+    [Fact]
+    public void Failed_status_is_not_a_change()
+    {
+        RepoSnapshot dirty = S([], W("w", null, 4)), clean = S([], W("w", null)), failed = S([], W("w", null) with { StatusError = "x" }), nothing = S([], W("w", null) with { StatusError = "x", Work = null });
+        foreach (var f in (RepoSnapshot[])[failed, nothing])
+        {
+            Assert.Empty(Diff(dirty, f));
+            Assert.Empty(Diff(f, dirty));
+            var baseline = SnapshotDiffer.NextBaseline(dirty, f);
+            Assert.Empty(Diff(baseline, dirty));
+            Assert.Equal("WorktreeClean w (4 changed files are gone without a commit)", Show(Diff(baseline, clean)));
+            Assert.Equal("WorktreeDirty w (4 modified)", Show(Diff(SnapshotDiffer.NextBaseline(clean, f), dirty)));
+        }
+    }
+
+    [Fact]
+    public void New_commits_without_a_branch_are_told()
+    {
+        static WorktreeInfo D(string head, int unique) => W("w", null, head: head) with { UniqueCommits = unique };
+        var e = Diff(S([], D("1111", 0)), S([], D("2222222222222222", 5)));
+        Assert.Equal("WorktreeUpdated w (5 new commits on no branch, last commit 2222222222)", Show(e));
+        Assert.Equal("worktree:w", e[0].ItemKey);
+        Assert.Equal("WorktreeUpdated w (1 new commit on no branch, last commit 3)", Show(Diff(S([], D("2", 5)), S([], D("3", 6)))));
+        // The branch was left first
+        Assert.Equal("WorktreeUpdated w (1 new commit on no branch, last commit 3)", Show(Diff(S([B("x")], W("w", "x")), S([B("x")], D("3", 1)))));
+        // Another commit was checked out, or a branch was deleted.
+        Assert.Empty(Diff(S([], D("2", 5)), S([], D("3", 0))));
+        Assert.Empty(Diff(S([], D("2", 0)), S([], D("2", 5))));
+        // git works without a branch during a rebase.
+        Assert.Empty(Diff(S([B("x")], W("w", "x")), S([B("x")], D("3", 4) with { Operation = GitOperation.Rebase })));
+        // The main folder too
+        Assert.Equal("WorktreeUpdated Main checkout (2 new commits on no branch, last commit 9)", Show(Diff(S([]), S([]) with { Worktrees = [Home with { Branch = null, Head = "9", UniqueCommits = 2 }] })));
+        // A reset removed them.
+        Assert.Equal("WorktreeUpdated w (it moved away from 5 commits, last commit 2)", Show(Diff(S([], D("2", 5)), S([], D("m", 0) with { DroppedTip = "2", DroppedCommits = 5 }))));
+    }
+
+    [Fact]
+    public void Removed_item_tells_how_to_find_commits_that_only_its_log_had()
+    {
+        const string tip = "0123456789abcdef";
+        Assert.Equal("BranchDeleted x (No own commits, a reset removed 2 commits, last of them 0123456789)", Show(Diff(S([B("x", merge: MergeState.NoCommits) with { DroppedTip = tip, DroppedCommits = 2 }]), S([]))));
+        Assert.Equal("WorktreeRemoved w (no branch, it moved away from 2 commits, last commit 0123456789)", Show(Diff(S([], W("w", null) with { DroppedTip = tip, DroppedCommits = 2 }), S([]))));
     }
 
     [Fact]

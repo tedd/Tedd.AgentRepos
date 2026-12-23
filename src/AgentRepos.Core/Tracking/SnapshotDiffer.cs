@@ -30,16 +30,22 @@ public static class SnapshotDiffer
     {
         if (baseline is not { State: RepoState.Ok }) return after;
         if (after.State != RepoState.Ok) return baseline;
-        bool branches = after.Branches.Any(b => b.Merge == MergeState.Checking), worktrees = after.Worktrees.Any(w => w is { Exists: true, Work: null });
+        bool branches = after.Branches.Any(b => b.Merge == MergeState.Checking), worktrees = after.Worktrees.Any(IsUnsure);
         if (!branches && !worktrees) return after;
         var old = new Dictionary<string, BranchInfo>(StringComparer.Ordinal);
         foreach (var b in baseline.Branches) old.TryAdd(b.Name, b);
         return after with
         {
             Branches = !branches ? after.Branches : [.. after.Branches.Select(b => b.Merge == MergeState.Checking && Former(b, old) is { Merge: not MergeState.Checking and not MergeState.Integration } o ? b with { Merge = o.Merge, MergedInto = o.MergedInto, MergedCommit = o.MergedCommit } : b)],
-            Worktrees = !worktrees ? after.Worktrees : [.. after.Worktrees.Select(w => w is { Exists: true, Work: null } && baseline.Worktrees.FirstOrDefault(x => x.Id == w.Id) is { } o && SameWorktree(o, w) ? w with { Work = o.Work } : w)]
+            Worktrees = !worktrees ? after.Worktrees : [.. after.Worktrees.Select(w => !IsUnsure(w) || baseline.Worktrees.FirstOrDefault(x => x.Id == w.Id) is not { } o || !SameWorktree(o, w) ? w : w.Exists ? w with { Work = o.Work, StatusError = o.StatusError } : o)]
         };
     }
+
+    /// <summary>The files in the folder are not known now. That is no change of the files.</summary>
+    static bool IsUnsure(WorktreeInfo w) => w.Exists ? w.Work is null || w.StatusError is not null : IsAway(w);
+
+    /// <summary>The folder can come back, or it is there without its .git file. Nobody removed the worktree.</summary>
+    static bool IsAway(WorktreeInfo w) => w is { Exists: false, Missing: WorktreeMissing.NotReachable or WorktreeMissing.NetworkPath or WorktreeMissing.NoGitFile };
 
     /// <summary>The branch of a new worktree, from its event. Null for other events and for a worktree without a branch.</summary>
     public static string? BranchOf(ActivityEvent e) =>
@@ -94,8 +100,10 @@ public static class SnapshotDiffer
                     continue;
                 }
                 bool local = b.IsLocalBranch || o.IsLocalBranch;
-                if (o.Tip != b.Tip) Add(ActivityKind.BranchUpdated, b.Key, b.Name, local ? LocalBranch : NewTip(o, b), b.TipDate, b.Key);
-                if (local) continue;
+                // A branch without its own commits looks like a merged one.
+                bool moved = o.Tip != b.Tip, reset = moved && b.DroppedTip is not null && b.DroppedTip != o.DroppedTip;
+                if (moved) Add(ActivityKind.BranchUpdated, b.Key, b.Name, reset ? "a reset removed " + Lost(b.DroppedCommits, b.DroppedTip!) : local ? LocalBranch : NewTip(o, b), reset ? null : b.TipDate, b.Key);
+                if (local || reset) continue;
                 bool merged = b.IsMerged && o.Merge is MergeState.NotMerged or MergeState.Unrelated && sameLocals;
                 if (merged) Add(ActivityKind.BranchMerged, b.Key, b.Name, ItemText.BranchState(b), null, b.Key);
                 // A push of the local branch also makes the commits of merged branches "pushed". That is no event of those branches.
@@ -108,7 +116,9 @@ public static class SnapshotDiffer
         void Deleted(BranchInfo b) =>
             Add(ActivityKind.BranchDeleted, b.Key, b.Name, b.IsLocalBranch ? LocalBranch : b.Merge == MergeState.Checking ? null
                 // The short id is all that is needed to get the commits back.
-                : ItemText.BranchState(b) + (b.Merge is MergeState.NotMerged or MergeState.Unrelated && ItemText.OwnUnpushed(b) > 0 ? ", last commit " + ItemText.ShortId(b.Tip) : ""), null, b.Key);
+                : ItemText.BranchState(b) + (b.Merge is MergeState.NotMerged or MergeState.Unrelated && ItemText.OwnUnpushed(b) > 0 ? ", last commit " + ItemText.ShortId(b.Tip) : "") + (b.DroppedTip is { } lost ? ", last of them " + ItemText.ShortId(lost) : ""), null, b.Key);
+
+        static string Lost(int count, string last) => ItemText.Count(Math.Max(1, count), "commit") + ", last commit " + ItemText.ShortId(last);
 
         /// <summary>git writes the former names into the reflog. When that is lost, the creation time stays the same.</summary>
         static BranchInfo? Renamed(BranchInfo b, Dictionary<string, BranchInfo> gone)
@@ -123,6 +133,7 @@ public static class SnapshotDiffer
         static string? NewTip(BranchInfo o, BranchInfo b)
         {
             var subject = b.TipSubject.Length > 0 ? ItemText.Cut(b.TipSubject, 100) : null;
+            if (b.Merge == MergeState.NoCommits && o.Merge is MergeState.NotMerged or MergeState.Unrelated) return "it has no own commits any more";
             int added = b.Ahead - o.Ahead;
             if (added > 0) return ItemText.Count(added, "new commit") + (subject is null ? "" : ": " + subject);
             // Not more commits than before: amended, rebased or reset.
@@ -153,8 +164,13 @@ public static class SnapshotDiffer
                         Add(ActivityKind.WorktreeCreated, w.Key, name, w.Branch is null ? "no branch" : BranchDetail + w.Branch, w.CreatedSource is DateSource.Reflog or DateSource.WorktreeFolder ? w.CreatedAt : null, w.Key, true);
                     continue;
                 }
-                if (o.Exists && !w.Exists) { Add(ActivityKind.WorktreeRemoved, w.Key, name, "the folder was deleted, git still lists it" + Files(o), null, w.Key); continue; }
-                if (o.Work is not { } was || w.Work is not { } work) continue;
+                if (IsAway(w)) continue;
+                if ((o.Exists || IsAway(o)) && !w.Exists) { Add(ActivityKind.WorktreeRemoved, w.Key, name, "the folder was deleted or moved, git still lists it" + Files(o), null, w.Key); continue; }
+                // During a rebase git works without a branch. Its commits get one at the end.
+                if (w.Branch is null && w.Head != o.Head && w.Operation is not (GitOperation.Rebase or GitOperation.Bisect))
+                    if (w.UniqueCommits > o.UniqueCommits) Add(ActivityKind.WorktreeUpdated, w.Key, name, ItemText.Count(w.UniqueCommits - o.UniqueCommits, "new commit") + " on no branch, last commit " + ItemText.ShortId(w.Head), null, w.Key);
+                    else if (w.DroppedTip is not null && w.DroppedTip != o.DroppedTip) Add(ActivityKind.WorktreeUpdated, w.Key, name, "it moved away from " + Lost(w.DroppedCommits, w.DroppedTip), null, w.Key);
+                if (o.StatusError is not null || w.StatusError is not null || o.Work is not { } was || w.Work is not { } work) continue;
                 if (!was.IsDirty && work.IsDirty) Add(ActivityKind.WorktreeDirty, w.Key, name, ItemText.WorkState(work), work.NewestChange, w.Key);
                 else if (was.IsDirty && !work.IsDirty)
                     Add(ActivityKind.WorktreeClean, w.Key, name, o.Head != w.Head ? "clean after a new commit" : ItemText.Count(was.Total, "changed file") + (was.Total == 1 ? " is" : " are") + " gone without a commit" + (after.Stashes.Any(s => before.Stashes.All(x => x.Oid != s.Oid)) ? ", there is a new stash" : ""), null, w.Key);
@@ -165,8 +181,9 @@ public static class SnapshotDiffer
             {
                 // Without the worktree nothing in git leads to these commits. With the id the user can still make a branch, until git cleans up.
                 var commits = w is { Branch: null, UniqueCommits: > 0 } && after.Branches.All(b => b.Tip != w.Head) ? ", it had " + ItemText.Count(w.UniqueCommits, "commit") + " on no branch, last commit " + ItemText.ShortId(w.Head) : "";
+                if (w.DroppedTip is { } lost && after.Branches.All(b => b.Tip != lost)) commits += ", it moved away from " + Lost(w.DroppedCommits, lost);
                 // The deletion of the folder was already told.
-                if (w.Exists || commits.Length > 0) Add(ActivityKind.WorktreeRemoved, w.Key, oldTitles.GetValueOrDefault(w.Id) ?? w.Id, (w.Branch is null ? "no branch" : BranchDetail + w.Branch) + Files(w) + commits, null, w.Key);
+                if (w.Exists || IsAway(w) || commits.Length > 0) Add(ActivityKind.WorktreeRemoved, w.Key, oldTitles.GetValueOrDefault(w.Id) ?? w.Id, (w.Branch is null ? "no branch" : BranchDetail + w.Branch) + Files(w) + commits, null, w.Key);
             }
             static string Files(WorktreeInfo w) => w.Work is { IsDirty: true } x ? ", it had " + ItemText.Count(x.Total, "changed file") : "";
         }

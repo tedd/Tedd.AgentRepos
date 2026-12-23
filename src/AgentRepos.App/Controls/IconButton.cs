@@ -4,15 +4,16 @@ using WC = Microsoft.UI.Xaml.Controls;
 
 namespace AgentRepos.App.Controls;
 
-/// <summary>Quiet: no field until the mouse is on it. Card: a field for other content, which lies above it with InputTransparent.</summary>
-public enum ButtonKind { Normal, Primary, Quiet, Card }
+/// <summary>Quiet: no field until the mouse is on it. Link: the same with little space and the accent colour, to stand in a text. Card: a field for other content, which lies above it with InputTransparent.</summary>
+public enum ButtonKind { Normal, Primary, Quiet, Link, Card }
 
 /// <summary>A button of Windows with a picture, a text, or both. The tooltip is its name for a screen reader when it has no text.</summary>
 public sealed class IconButton : View
 {
     public static readonly BindableProperty TextProperty = BindableProperty.Create(nameof(Text), typeof(string), typeof(IconButton));
     public static readonly BindableProperty IconProperty = BindableProperty.Create(nameof(Icon), typeof(string), typeof(IconButton));
-    public static readonly BindableProperty KindProperty = BindableProperty.Create(nameof(Kind), typeof(ButtonKind), typeof(IconButton), ButtonKind.Normal);
+    public static readonly BindableProperty KindProperty = BindableProperty.Create(nameof(Kind), typeof(ButtonKind), typeof(IconButton), ButtonKind.Normal,
+        propertyChanged: (b, _, v) => { if (v is ButtonKind.Link) ((IconButton)b).SetDynamicResource(ColorProperty, "Accent"); });
     public static readonly BindableProperty ColorProperty = BindableProperty.Create(nameof(Color), typeof(Color), typeof(IconButton));
     public static readonly BindableProperty FillProperty = BindableProperty.Create(nameof(Fill), typeof(Color), typeof(IconButton));
     public static readonly BindableProperty EdgeProperty = BindableProperty.Create(nameof(Edge), typeof(Color), typeof(IconButton));
@@ -70,7 +71,7 @@ sealed class IconButtonHandler() : ViewHandler<IconButton, WC.Button>(Map)
     {
         var b = PlatformView;
         if (v.Kind == ButtonKind.Primary) b.Style = (W.Style)W.Application.Current.Resources["AccentButtonStyle"];
-        if (v.Kind == ButtonKind.Quiet) b.Resources["ButtonBackgroundDisabled"] = b.Resources["ButtonBorderBrushDisabled"] = b.Background = b.BorderBrush = new W.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        if (v.Kind is ButtonKind.Quiet or ButtonKind.Link) b.Resources["ButtonBackgroundDisabled"] = b.Resources["ButtonBorderBrushDisabled"] = b.Background = b.BorderBrush = new W.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
         if (v.Kind == ButtonKind.Card) { b.CornerRadius = new(8); b.HorizontalAlignment = W.HorizontalAlignment.Stretch; b.VerticalAlignment = W.VerticalAlignment.Stretch; }
     }
 
@@ -81,7 +82,7 @@ sealed class IconButtonHandler() : ViewHandler<IconButton, WC.Button>(Map)
         _text.Visibility = text ? W.Visibility.Visible : W.Visibility.Collapsed;
         Draw.SetPicture(_path, v.Icon);
         _picture!.Visibility = icon ? W.Visibility.Visible : W.Visibility.Collapsed;
-        PlatformView.Padding = v.Kind == ButtonKind.Card ? new(0) : text ? new(icon ? 9 : 11, 4, 11, 5) : new(6);
+        PlatformView.Padding = v.Kind == ButtonKind.Card ? new(0) : v.Kind == ButtonKind.Link ? new(4, 1, 4, 2) : text ? new(icon ? 9 : 11, 4, 11, 5) : new(6);
         SetName(v);
     }
 

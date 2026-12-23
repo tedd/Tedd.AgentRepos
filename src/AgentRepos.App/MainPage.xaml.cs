@@ -1,4 +1,5 @@
 using AgentRepos.App.WinUI;
+using Microsoft.AspNetCore.Components.WebView;
 using Microsoft.AspNetCore.Components.WebView.Maui;
 
 namespace AgentRepos.App;
@@ -22,6 +23,8 @@ public partial class MainPage : ContentPage
         if (Content is not null) return false;
         var v = new BlazorWebView { HostPage = "wwwroot/index.html" };
         v.RootComponents.Add(new RootComponent { Selector = "#app", ComponentType = MauiProgram.StartupError is null ? typeof(Components.Routes) : typeof(Components.StartupFailure) });
+        // For links that come around the filter of the chat text.
+        v.UrlLoading += (_, e) => { if (e.Url.Scheme is not ("https" or "http")) e.UrlLoadingStrategy = UrlLoadingStrategy.CancelLoad; };
         v.BlazorWebViewInitialized += (_, e) =>
         {
             Browser = e.WebView;

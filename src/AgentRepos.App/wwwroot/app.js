@@ -38,8 +38,8 @@
     }
   });
 
-  // ---------- links in chat text must not leave the app page ----------
-  document.addEventListener('click', e => { const a = e.target.closest?.('.md a[href]'); if (a && !/^https?:/i.test(a.getAttribute('href'))) e.preventDefault(); });
+  // ---------- links in chat text must not leave the app page. A click with the middle button is 'auxclick'. ----------
+  for (const type of ['click', 'auxclick']) document.addEventListener(type, e => { const a = e.target.closest?.('.md a[href]'); if (a && !/^https?:/i.test(a.getAttribute('href'))) e.preventDefault(); });
 
   window.ui = {
     openDialog(el) { if (el && !el.open) el.showModal(); },

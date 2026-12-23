@@ -176,8 +176,8 @@ internal sealed class FolderWatcher : IDisposable
                 break;
             case DirKind.WorktreeRefTable: _batch.Add(repo, GitFiles.Any, id); break;
             case DirKind.WorktreeList: if (!changed) _batch.Add(repo, worktrees | refs, null); break;
-            // Git writes a ref as "name.lock" and renames it. "Changed" comes only from lock files and folders.
-            case DirKind.Refs: if (!changed && !name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)) _batch.Add(repo, refs, null); break;
+            // Git renames "name.lock" over an existing ref, and Windows reports this as "Changed", the same as for a folder in which something changed.
+            case DirKind.Refs: if (!name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)) _batch.Add(repo, refs, null); break;
             case DirKind.RefTable: _batch.Add(repo, worktrees | refs | RefreshParts.Stashes, null); break;
             case DirKind.Stash: if (name.Equals("stash", StringComparison.OrdinalIgnoreCase)) _batch.Add(repo, RefreshParts.Stashes, null); break;
         }

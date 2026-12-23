@@ -22,7 +22,8 @@ public sealed partial class RepoReader
 
     /// <summary>Numbers that need a walk through the history. They stay valid while no ref moves.</summary>
     /// <param name="AheadBehind">Branch name to (ahead, behind) for each tip of the local branches.</param>
-    sealed record RefFacts(string Key, Dictionary<string, Dictionary<string, (int Ahead, int Behind)>> AheadBehind, Dictionary<string, int> Unpushed, Dictionary<string, int> Unique);
+    /// <param name="Dropped">Last commit that a reset took away to the result of <see cref="ReadDroppedAsync"/>.</param>
+    sealed record RefFacts(string Key, Dictionary<string, Dictionary<string, (int Ahead, int Behind)>> AheadBehind, Dictionary<string, int> Unpushed, Dictionary<string, int> Unique, Dictionary<string, (int Commits, bool InLocal)> Dropped);
 
     readonly ConcurrentDictionary<string, RefFacts> _facts = new();
 
@@ -108,20 +109,25 @@ public sealed partial class RepoReader
         var counted = old.Worktrees.Where(w => w.Branch is null).Select(w => (w.Id, w.Head)).ToHashSet();
         readRefs |= trees.Any(t => t.Branch is not null ? !known.Contains(t.Branch) : t.HeadOid is not null && !counted.Contains((t.Id, t.HeadOid)));
 
-        var branches = old.Branches; var local = old.LocalBranches; bool guessed = old.LocalBranchGuessed; var hidden = old.Hidden; RefFacts? facts = null; Dictionary<string, BranchBirth>? births = null;
+        var branches = old.Branches; var local = old.LocalBranches; bool guessed = old.LocalBranchGuessed; var hidden = old.Hidden; RefFacts? facts; Dictionary<string, BranchBirth>? births = null; List<WorktreeInfo>? worktrees = null;
         if (readRefs)
         {
             var refs = await ReadRefsAsync(at, ct).ConfigureAwait(false);
             (var locals, guessed) = LocalBranchesOf(repo.LocalBranches, refs, old, trees.FirstOrDefault(t => t.Id.Length == 0)?.Branch);
-            facts = await ReadFactsAsync(at, refs, locals, trees.Select(t => t.HeadOid).OfType<string>(), ct).ConfigureAwait(false);
             births = await ReadBirthsAsync(at, refs.Branches, ct).ConfigureAwait(false);
+            var (drops, detached) = (DropsOf(births), ReadDetachedDrops(at, trees.Where(t => t.HeadOid is not null).Select(t => t.Id)));
+            facts = await ReadFactsAsync(at, refs, locals, trees.Select(t => t.HeadOid).OfType<string>(), drops.Values.Concat(detached.Values), ct).ConfigureAwait(false);
             var before = old.Branches.ToDictionary(b => b.Name, StringComparer.Ordinal);
             branches = refs.Branches.Select(b => Describe(b, locals, facts, births.GetValueOrDefault(b.Name), before.GetValueOrDefault(b.Name)) with { RemoteCopyAt = RemoteCopyOf(b, refs, locals) is { } copy ? GitFiles.LastEntry(GitFiles.LogOf(at.CommonDir, copy)) : null }).ToList();
-            branches = await ApplyVerdictsAsync(at, branches, Targets(locals, facts), cache, ct).ConfigureAwait(false);
+            var targets = Targets(locals, facts); var results = new RunCache(cache);
+            branches = await ApplyVerdictsAsync(at, branches, targets, results, ct).ConfigureAwait(false);
+            worktrees = MakeWorktrees(trees, branches, old, facts);
+            // The answer can be in a branch without a verdict. Then wait for the merge test, which comes soon.
+            (branches, worktrees) = await SettleDropsAsync(at, branches, worktrees, old.Branches, drops, detached, facts, targets, results, test: !branches.Any(b => b.Merge == MergeState.Checking), ct).ConfigureAwait(false);
             hidden = refs.Snapshots.Select(h => h with { UniqueCommits = facts.Unique.GetValueOrDefault(h.Oid) }).Where(h => h.UniqueCommits > 0).ToList();
             local = locals.Select(l => l.Name).ToList();
         }
-        var worktrees = MakeWorktrees(trees, branches, old, facts);
+        worktrees ??= MakeWorktrees(trees, branches, old, null);
         if (births is not null) branches = DateByWorktree(branches, worktrees, births);
         return old with
         {
@@ -142,6 +148,7 @@ public sealed partial class RepoReader
             {
                 Id = t.Id, Path = t.Path, IsMain = t.Id.Length == 0, Branch = t.Branch, Head = head, Exists = t.Exists, Missing = t.Missing, Locked = t.Locked, LockReason = t.LockReason, Operation = t.Operation,
                 CreatedAt = t.CreatedAt, CreatedSource = t.CreatedSource, Work = same?.Work, StatusError = same?.StatusError, HasSubmodules = same?.HasSubmodules == true, CodexThreadId = t.CodexThreadId, ClaudeDesktopMark = t.ClaudeDesktopMark,
+                DroppedTip = t.HeadOid is not null && same?.Head == head ? same.DroppedTip : null, DroppedCommits = t.HeadOid is not null && same?.Head == head ? same.DroppedCommits : 0,
                 UniqueCommits = t.HeadOid is null ? 0 : facts is not null ? facts.Unique.GetValueOrDefault(t.HeadOid) : before.GetValueOrDefault(t.Id)?.UniqueCommits ?? 0,
             };
         }).ToList();
@@ -192,26 +199,36 @@ public sealed partial class RepoReader
         b = b with { Ahead = primary.Ahead, Behind = primary.Behind };
         if (locals.Any(l => l.Name == b.Name)) return b with { Merge = MergeState.Integration };
         if (locals.FirstOrDefault(l => l.Tips.Any(t => counts is not null && To(t).Ahead == 0)) is not { } home) return b with { Merge = MergeState.Checking };
-        return JudgeContained(b, birth, home.Name);
+        // After a reset the branch is empty, and only the commits before the reset can be merged
+        return birth?.Drop is { Later.Count: 0 } d && !facts.Dropped.GetValueOrDefault(d.Tip).InLocal ? b with { Merge = MergeState.NoCommits } : JudgeContained(b, birth, home.Name);
     }
 
     /// <summary>The branch has nothing that the local branch lacks: it is new and empty, or it is merged. "New" needs a creation line.</summary>
     static BranchInfo JudgeContained(BranchInfo b, BranchBirth? birth, string home) => birth is { At: not null, HadCommits: false, StartsWithForeignWork: false }
         ? b with { Merge = MergeState.NoCommits } : b with { Merge = MergeState.Merged, MergedInto = home };
 
-    /// <summary>Two processes, and none when no ref and no detached HEAD moved since the last call.</summary>
-    async Task<RefFacts> ReadFactsAsync(GitLayout at, RefList refs, List<LocalBranch> locals, IEnumerable<string> detached, CancellationToken ct)
+    /// <summary>Two processes, one more after a reset, and none when no ref and no detached HEAD moved since the last call.</summary>
+    async Task<RefFacts> ReadFactsAsync(GitLayout at, RefList refs, List<LocalBranch> locals, IEnumerable<string> detached, IEnumerable<Drop> drops, CancellationToken ct)
     {
+        var dropped = drops.Select(d => d.Tip).Distinct().Order(StringComparer.Ordinal).ToList();
         var loose = detached.Concat(refs.Snapshots.Select(s => s.Oid)).Distinct().Order(StringComparer.Ordinal).ToList();
         var bases = locals.SelectMany(l => l.Tips).Distinct().ToList();
         var shallow = GitFiles.WriteTime(Path.Combine(at.CommonDir, "shallow"))?.UtcTicks;
-        var key = Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes($"{refs.Text}\n{string.Join(' ', loose)}\n{string.Join(' ', bases)}\n{shallow}".AsSpan())));
+        var key = Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes($"{refs.Text}\n{string.Join(' ', loose)}\n{string.Join(' ', bases)}\n{string.Join(' ', dropped)}\n{shallow}".AsSpan())));
         var id = PathNorm.Key(at.CommonDir);
         if (_facts.TryGetValue(id, out var known) && known.Key == key) return known;
         var behind = ReadAheadBehindAsync(at, bases, ct);
-        var counts = ReadCountsAsync(at, refs, bases, loose, ct);
-        var (unpushed, unique) = await counts.ConfigureAwait(false);
-        return _facts[id] = new(key, await behind.ConfigureAwait(false), unpushed, unique);
+        (Dictionary<string, int>, Dictionary<string, int>) counts;
+        try { counts = await ReadCountsAsync(at, refs, bases, loose, dropped, ct).ConfigureAwait(false); }
+        catch (GitFailedException) when (dropped.Count > 0)
+        {
+            // gc can have deleted a part of the commits that no ref has. They must not stop the scan of all others.
+            var good = await Task.WhenAll(dropped.Select(async d => (await _git.RunAsync(WorkDir(at), ["rev-list", "--quiet", d, "--not", .. bases, "--"], ct: ct).ConfigureAwait(false)).Ok)).ConfigureAwait(false);
+            dropped = dropped.Where((_, i) => good[i]).ToList();
+            counts = await ReadCountsAsync(at, refs, bases, loose, dropped, ct).ConfigureAwait(false);
+        }
+        var (unpushed, unique) = counts;
+        return _facts[id] = new(key, await behind.ConfigureAwait(false), unpushed, unique, await ReadDroppedAsync(at, bases, dropped, unique, ct).ConfigureAwait(false));
     }
 
     async Task<Dictionary<string, Dictionary<string, (int, int)>>> ReadAheadBehindAsync(GitLayout at, List<string> bases, CancellationToken ct)
@@ -232,21 +249,24 @@ public sealed partial class RepoReader
     }
 
     /// <summary>
-    /// Unpushed commits per branch tip, and commits of detached HEADs and snapshots that no branch, remote or tag has.
+    /// Unpushed commits per branch tip, and commits of detached HEADs, snapshots and dropped tips that no branch, remote or tag has.
     /// One rev-list, then the counting in memory: one process per branch took minutes.
     /// </summary>
-    async Task<(Dictionary<string, int> Unpushed, Dictionary<string, int> Unique)> ReadCountsAsync(GitLayout at, RefList refs, List<string> bases, List<string> loose, CancellationToken ct)
+    async Task<(Dictionary<string, int> Unpushed, Dictionary<string, int> Unique)> ReadCountsAsync(GitLayout at, RefList refs, List<string> bases, List<string> loose, List<string> dropped, CancellationToken ct)
     {
         // Without a remote nothing is pushed. Then only the commits that are on no local branch are of interest.
         bool hasRemote = refs.Oids.Keys.Any(r => r.StartsWith("refs/remotes/", StringComparison.Ordinal)) || GitFiles.RemoteUrl(at.CommonDir, out _) is not null;
         var tips = refs.Branches.Select(b => b.Tip).ToList();
-        if (tips.Count == 0 && loose.Count == 0) return ([], []);
+        if (tips.Count == 0 && loose.Count == 0 && dropped.Count == 0) return ([], []);
         string[] exclude = hasRemote ? ["--remotes"] : [.. bases];
-        var o = await _git.ReadAsync(WorkDir(at), ["rev-list", "--parents", "--ignore-missing", "--stdin", "--branches", "--tags", "--not", .. exclude, "--"], string.Concat(loose.Select(l => l + "\n")), ct: ct).ConfigureAwait(false);
+        var o = await _git.ReadAsync(WorkDir(at), ["rev-list", "--parents", "--ignore-missing", "--stdin", "--branches", "--tags", "--not", .. exclude, "--"], string.Concat(loose.Concat(dropped).Select(l => l + "\n")), ct: ct).ConfigureAwait(false);
         var graph = new CommitGraph(o);
         var unpushed = tips.Distinct().ToDictionary(t => t, t => graph.Count(t), StringComparer.Ordinal);
         graph.Remove(tips.Concat(refs.Oids.Where(r => r.Key.StartsWith("refs/tags/", StringComparison.Ordinal)).Select(r => r.Value)));
-        return (unpushed, loose.ToDictionary(l => l, l => graph.Count(l), StringComparer.Ordinal));
+        var unique = loose.ToDictionary(l => l, l => graph.Count(l), StringComparer.Ordinal);
+        graph.Remove(loose);
+        foreach (var d in dropped) unique.TryAdd(d, graph.Count(d));
+        return (unpushed, unique);
     }
 
     /// <summary>The answer of "rev-list --parents" with numbers in place of object ids.</summary>
@@ -312,7 +332,7 @@ public sealed partial class RepoReader
             b = b with { CreatedAt = birth.At, CreatedSource = birth.At is null ? DateSource.Unknown : DateSource.Reflog, CreatedFrom = birth.From, FormerNames = birth.FormerNames, Merge = MergeState.Checking };
             if (locals.Any(l => l.Name == b.Name)) return b with { Merge = MergeState.Integration };
             // Without the history only equal tips can be judged
-            return locals.FirstOrDefault(l => l.Tips.Contains(b.Tip)) is { } home ? JudgeContained(b, birth, home.Name) : b;
+            return birth.Drop is not { Later.Count: 0 } && locals.FirstOrDefault(l => l.Tips.Contains(b.Tip)) is { } home ? JudgeContained(b, birth, home.Name) : b;
         }).ToList();
         var worktrees = MakeWorktrees(trees, branches, snapshot with { Worktrees = [] }, null);
         return snapshot with

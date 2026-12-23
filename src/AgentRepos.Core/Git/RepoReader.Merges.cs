@@ -37,7 +37,7 @@ public sealed partial class RepoReader
     };
 
     /// <summary>Settles the branches in state Checking for which the cache has an answer.</summary>
-    async Task<IReadOnlyList<BranchInfo>> ApplyVerdictsAsync(GitLayout at, IReadOnlyList<BranchInfo> branches, List<MergeTarget> targets, IMergeCache cache, CancellationToken ct)
+    async Task<IReadOnlyList<BranchInfo>> ApplyVerdictsAsync(GitLayout at, IReadOnlyList<BranchInfo> branches, List<MergeTarget> targets, RunCache cache, CancellationToken ct)
     {
         if (targets.Count == 0) return branches;
         var common = PathNorm.Key(GitFiles.FinalPath(at.CommonDir));
@@ -73,6 +73,29 @@ public sealed partial class RepoReader
         return res;
     }
 
+    /// <summary>Tests the branches in state Checking for which the cache has no answer.</summary>
+    /// <param name="ahead">Number of commits that a target lacks, or -1 to leave the branch out.</param>
+    async Task<IReadOnlyList<BranchInfo>> TestMergesAsync(GitLayout at, IReadOnlyList<BranchInfo> branches, List<MergeTarget> targets, Func<BranchInfo, string, int> ahead, RunCache results, CancellationToken ct)
+    {
+        var common = PathNorm.Key(GitFiles.FinalPath(at.CommonDir));
+        branches = await ApplyVerdictsAsync(at, branches, targets, results, ct).ConfigureAwait(false);
+        foreach (var target in targets)
+        {
+            var key = CacheKey(common, target.Name);
+            var todo = new List<(string Tip, int Ahead)>();
+            foreach (var b in branches.Where(b => b.Merge == MergeState.Checking && results.Get(key, b.Tip, target.Tip) is null).DistinctBy(b => b.Tip))
+                if (ahead(b, target.Tip) is not 0 and var n) { if (n > 0) todo.Add((b.Tip, n)); }
+                else results.SetForThisRun(key, b.Tip, target.Tip, new(MergeState.Merged, null, null)); // merged since the snapshot
+            await _detector.DetectAsync(WorkDir(at), at.CommonDir, target.Tip, todo, tip => results.GetOpenBefore(key, tip), (tip, verdict, store) =>
+            {
+                if (store) results.Set(key, tip, target.Tip, verdict); else results.SetForThisRun(key, tip, target.Tip, verdict);
+            }, ct).ConfigureAwait(false);
+            // A branch that is in one local branch needs no test against the others
+            branches = await ApplyVerdictsAsync(at, branches, targets, results, ct).ConfigureAwait(false);
+        }
+        return branches;
+    }
+
     public Task<RepoSnapshot> ResolveMergesAsync(RepoConfig repo, RepoSnapshot snapshot, IMergeCache cache, CancellationToken ct) => Task.Run(async () =>
     {
         if (snapshot.State != RepoState.Ok || !snapshot.Branches.Any(b => b.Merge == MergeState.Checking) || GitFiles.Find(snapshot.Path, up: false) is not { } at) return snapshot;
@@ -81,32 +104,23 @@ public sealed partial class RepoReader
             // The tips again, because a verdict belongs to an exact pair of commits. Costs one process when nothing moved.
             var refs = await ReadRefsAsync(at, ct).ConfigureAwait(false);
             var (locals, _) = LocalBranchesOf(snapshot.LocalBranches, refs, snapshot, null);
-            var facts = await ReadFactsAsync(at, refs, locals, snapshot.Worktrees.Where(w => w.Branch is null && w.Head.Length > 0).Select(w => w.Head), ct).ConfigureAwait(false);
+            var detached = snapshot.Worktrees.Where(w => w.Branch is null && w.Head.Length > 0).ToList();
+            var (drops, left) = (DropsOf(await ReadBirthsAsync(at, refs.Branches, ct).ConfigureAwait(false)), ReadDetachedDrops(at, detached.Select(w => w.Id)));
+            var facts = await ReadFactsAsync(at, refs, locals, detached.Select(w => w.Head), drops.Values.Concat(left.Values), ct).ConfigureAwait(false);
             var targets = Targets(locals, facts);
-            var common = PathNorm.Key(GitFiles.FinalPath(at.CommonDir));
             var results = new RunCache(cache);
-            var branches = await ApplyVerdictsAsync(at, snapshot.Branches, targets, results, ct).ConfigureAwait(false);
-            foreach (var target in targets)
-            {
-                var key = CacheKey(common, target.Name);
-                var todo = new List<(string Tip, int Ahead)>();
-                foreach (var b in branches.Where(b => b.Merge == MergeState.Checking && results.Get(key, b.Tip, target.Tip) is null).DistinctBy(b => b.Tip))
-                {
-                    int ahead = refs.Oids.GetValueOrDefault(Heads + b.Name) == b.Tip && facts.AheadBehind.GetValueOrDefault(b.Name) is { } c && c.TryGetValue(target.Tip, out var n) ? n.Ahead : Math.Max(1, b.Ahead);
-                    if (ahead == 0) results.SetForThisRun(key, b.Tip, target.Tip, new(MergeState.Merged, null, null)); // merged since the snapshot
-                    else todo.Add((b.Tip, ahead));
-                }
-                await _detector.DetectAsync(WorkDir(at), at.CommonDir, target.Tip, todo, tip => results.GetOpenBefore(key, tip), (tip, verdict, store) =>
-                {
-                    if (store) results.Set(key, tip, target.Tip, verdict); else results.SetForThisRun(key, tip, target.Tip, verdict);
-                }, ct).ConfigureAwait(false);
-                // A branch that is in one local branch needs no test against the others
-                branches = await ApplyVerdictsAsync(at, branches, targets, results, ct).ConfigureAwait(false);
-            }
-            _detector.KeepOnly(at.CommonDir, branches.Select(b => b.Tip));
-            var tips = branches.Select(b => b.Tip).Concat(refs.Branches.Select(b => b.Tip)).ToHashSet();
+            // A branch that waits only for the answer about its reset has no commits. When it moved since the snapshot, the next scan has the answer.
+            int Ahead(BranchInfo b, string target) => refs.Oids.GetValueOrDefault(Heads + b.Name) == b.Tip && facts.AheadBehind.GetValueOrDefault(b.Name) is { } c && c.TryGetValue(target, out var n) ? n.Ahead : b.Ahead == 0 ? -1 : b.Ahead;
+            var branches = await TestMergesAsync(at, snapshot.Branches, targets, Ahead, results, ct).ConfigureAwait(false);
+            // A log belongs to the present place of the branch
+            foreach (var b in branches) if (refs.Oids.GetValueOrDefault(Heads + b.Name) != b.Tip) drops.Remove(b.Name);
+            (branches, var worktrees) = await SettleDropsAsync(at, branches, snapshot.Worktrees, snapshot.Branches, drops, left, facts, targets, results, test: true, ct).ConfigureAwait(false);
+
+            var tips = branches.Concat(refs.Branches).Select(b => b.Tip).Concat(facts.Dropped.Keys).ToHashSet(StringComparer.Ordinal);
+            _detector.KeepOnly(at.CommonDir, tips);
+            var common = PathNorm.Key(GitFiles.FinalPath(at.CommonDir));
             foreach (var group in targets.GroupBy(t => t.Name)) cache.Prune(CacheKey(common, group.Key), tips, [.. group.Select(t => t.Tip)]);
-            return snapshot with { Branches = branches };
+            return snapshot with { Branches = branches, Worktrees = worktrees };
         }
         catch (Exception x) when (x is not OperationCanceledException)
         {

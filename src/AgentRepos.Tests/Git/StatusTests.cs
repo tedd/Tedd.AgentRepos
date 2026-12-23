@@ -77,11 +77,14 @@ public sealed class StatusTests : IDisposable
         // git must not look into ignored folders: they can have 100,000 files. If it did, it would complain about this one.
         using (Close(Path.Combine(_repo.Path, "node_modules"))) m = await Main();
         Assert.Null(m.StatusError);
-        Assert.Equal([".claude/", ".env", "data/", "new/data/"], m.Work!.Ignored.Order(StringComparer.Ordinal));
-        Assert.Equal((4, 1, "new/"), (m.Work.IgnoredTotal, m.Work.Total, m.Work.Files.Single().Path));
+        Assert.Equal([".env", "data/", "new/data/"], m.Work!.Ignored.Order(StringComparer.Ordinal));
+        Assert.Equal((3, 1, "new/"), (m.Work.IgnoredTotal, m.Work.Total, m.Work.Files.Single().Path));
         for (int i = 0; i < 30; i++) _repo.Write($"n{i}/.env", "1");
         m = await Main();
-        Assert.Equal((34, WorkingState.MaxIgnored), (m.Work!.IgnoredTotal, m.Work.Ignored.Count));
+        Assert.Equal((33, WorkingState.MaxIgnored), (m.Work!.IgnoredTotal, m.Work.Ignored.Count));
+        // A copy of the file in the main checkout is no work
+        _repo.Write(".env", "1", _dir["repo/local/wt"]); _repo.Write("n1/.env", "2", _dir["repo/local/wt"]);
+        Assert.Equal(["n1/.env"], (await Scan()).Worktrees[1].Work!.Ignored);
     }
 
     [Theory] [InlineData("2")] [InlineData("4")]

@@ -467,6 +467,16 @@ internal static partial class GitFiles
         return newest == default ? WriteTime(folder) : new DateTimeOffset(newest, TimeSpan.Zero);
     }
 
+    /// <summary>The same content. Only for small files, and false when one of them cannot be read.</summary>
+    public static bool AreEqual(string a, string b)
+    {
+        try
+        {
+            return new FileInfo(a) is { Exists: true, Length: <= 1 << 20 } x && new FileInfo(b) is { Exists: true } y && x.Length == y.Length && ReadBytes(a).AsSpan().SequenceEqual(ReadBytes(b));
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     /// <summary>Is there a file that is not build output? A folder that cannot be searched, or not to its end, counts as "yes".</summary>
     /// <param name="skip">Full paths of folders that are not a part of this one, for example other worktrees.</param>
     public static bool HasWork(string folder, IReadOnlyCollection<string>? skip = null, int limit = 1000)
@@ -478,7 +488,7 @@ internal static partial class GitFiles
                 foreach (var e in d.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
                 {
                     if (--limit < 0) return true;
-                    if (BuildOutput.Is(e.Name) || skip?.Contains(e.FullName, StringComparer.OrdinalIgnoreCase) == true) continue;
+                    if (BuildOutput.Contains(d.Name + "/" + e.Name) || skip?.Contains(e.FullName, StringComparer.OrdinalIgnoreCase) == true) continue;
                     if (e is not DirectoryInfo sub) return true;
                     if (!e.Attributes.HasFlag(FileAttributes.ReparsePoint)) todo.Enqueue(sub);
                 }
@@ -497,9 +507,7 @@ internal static partial class GitFiles
         var res = new List<(string, uint, uint)>();
         try
         {
-            using var fs = new FileStream(indexFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1); // git replaces the file at any time
-            var bytes = new byte[fs.Length]; fs.ReadExactly(bytes);
-            ReadOnlySpan<byte> all = bytes;
+            ReadOnlySpan<byte> all = ReadBytes(indexFile);
             static uint Int(ReadOnlySpan<byte> s) => BinaryPrimitives.ReadUInt32BigEndian(s);
             var version = Int(all[4..]);
             if (!all.StartsWith("DIRC"u8) || version is < 2 or > 4) return res;
@@ -542,6 +550,14 @@ internal static partial class GitFiles
         var t = ReadText(file); if (t is null) return null;
         int nl = t.IndexOf('\n');
         return (nl < 0 ? t : t[..nl]).TrimEnd('\r', ' ');
+    }
+
+    /// <summary>Does not stop another program that writes or replaces the file at the same time.</summary>
+    static byte[] ReadBytes(string file)
+    {
+        using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+        var bytes = new byte[fs.Length]; fs.ReadExactly(bytes);
+        return bytes;
     }
 
     static string? ReadText(string file)

@@ -19,7 +19,7 @@ public sealed partial class RepoReader
             try
             {
                 var (work, gap) = await ReadWorkingStateAsync(w, trees, background: ids is null && trees.Count > 1, ct).ConfigureAwait(false);
-                if (gap is not null) problems.Enqueue($"The status of {w.Path} is not complete: {gap}");
+                if (gap is not null) problems.Enqueue($"The status of {w.Path} is not complete. {gap}");
                 return w with { Work = work, StatusError = gap, HasSubmodules = GitFiles.HasSubmodules(w.Path) };
             }
             catch (Exception x) when (x is not OperationCanceledException)
@@ -33,7 +33,7 @@ public sealed partial class RepoReader
             }
         })).ConfigureAwait(false);
 
-    /// <returns>Gap: folders that git could not open. It only warns about them, and their files are not in the answer.</returns>
+    /// <returns>Gap: why the answer is not complete or not exact. For example, git only warns about folders that it could not open.</returns>
     async Task<(WorkingState Work, string? Gap)> ReadWorkingStateAsync(WorktreeInfo w, IReadOnlyList<WorktreeInfo> all, bool background, CancellationToken ct)
     {
         var at = GitFiles.Find(w.Path, up: false) ?? throw new IOException("The .git file in the folder does not lead to a repository.");
@@ -60,8 +60,8 @@ public sealed partial class RepoReader
         {
             var r = await _git.RunAsync(w.Path, args, env: env, background: background, lowIntegrity: split, ct: ct).ConfigureAwait(false);
             if (!r.Ok) throw GitFailedException.Of(args, r);
-            var work = AddUnchecked(ParseStatus(r.Out, w.Path, nested), w, at.GitDir);
-            return (work, GapIn(r.Err) ?? (filters.Count > 0 && work.Modified > 0 ? "the repository names its own filter programs. AgentRepos does not start them, so a file can be in the list that has no change." : null));
+            var work = AddUnchecked(ParseStatus(r.Out, w.Path, nested, w.IsMain ? null : all.FirstOrDefault(m => m is { IsMain: true, Exists: true })?.Path), w, at.GitDir);
+            return (work, GapIn(r.Err) ?? (filters.Count > 0 && work.Modified > 0 ? "The repository names its own filter programs. AgentRepos does not start them, so a file can be in the list that has no change." : null));
         }
         finally { if (Directory.Exists(lfs)) MergeDetector.Delete(lfs); }
     }
@@ -86,7 +86,7 @@ public sealed partial class RepoReader
     {
         const string start = "warning: could not open directory '";
         var folders = warnings.Split('\n').Where(l => l.StartsWith(start, StringComparison.Ordinal)).Select(l => l[start.Length..].Trim()).ToList();
-        return folders.Count == 0 ? null : $"git could not open {(folders.Count == 1 ? "a folder" : folders.Count.ToString(CultureInfo.InvariantCulture) + " folders")}, and files in it are not known: '{folders[0]}.";
+        return folders.Count == 0 ? null : $"Git could not open {(folders.Count == 1 ? "a folder" : folders.Count.ToString(CultureInfo.InvariantCulture) + " folders")}, and files in it are not known: '{folders[0]}.";
     }
 
     // ---------- programs that a repository names ----------
@@ -134,7 +134,8 @@ public sealed partial class RepoReader
     /// X = index against HEAD, Y = files against index, '.' = no change. "! path" is a file or folder that .gitignore hides.
     /// </summary>
     /// <param name="nested">Other worktrees in this one, from <see cref="NestedIn"/>.</param>
-    internal static WorkingState ParseStatus(string text, string root, IReadOnlyList<string>? nested = null)
+    /// <param name="main">The main checkout. A tool can copy files such as .env from there into each new worktree, and an equal copy is no work.</param>
+    internal static WorkingState ParseStatus(string text, string root, IReadOnlyList<string>? nested = null, string? main = null)
     {
         int staged = 0, modified = 0, deleted = 0, untracked = 0, conflicted = 0, total = 0;
         var files = new List<ChangedFile>(); DateTimeOffset? newest = null; var ignored = new List<string>(); int hidden = 0;
@@ -158,7 +159,8 @@ public sealed partial class RepoReader
                 case 'u': conflicted++; status = 'U'; fields = 10; break;
                 case '?': untracked++; status = '?'; fields = 1; break;
                 case '!':
-                    if (BuildOutput.Contains(e[2..]) || e.EndsWith('/') && hidden < MaxSearchedFolders && !GitFiles.HasWork(Path.Combine(root, e[2..]), skip)) continue;
+                    if (BuildOutput.Contains(e[2..]) || main is not null && !e.EndsWith('/') && GitFiles.AreEqual(Path.Combine(root, e[2..]), Path.Combine(main, e[2..]))) continue;
+                    if (e.EndsWith('/') && hidden < MaxSearchedFolders && !GitFiles.HasWork(Path.Combine(root, e[2..]), skip)) continue;
                     if (hidden++ < WorkingState.MaxIgnored) ignored.Add(e[2..]);
                     continue;
                 default: continue;

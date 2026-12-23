@@ -164,8 +164,122 @@ public sealed class TodoBuilderTests
     [Fact]
     public void Folder_that_was_not_read_is_not_clean()
     {
-        var r = Repo([B("done", MergeState.Merged, worktree: "a")], [Home(), W("a", "done") with { Work = null }, W("b", null) with { Work = null }]);
-        Assert.Empty(Build(r));
+        var r = Repo([B("done", MergeState.Merged, worktree: "a")], [Home() with { Work = null }, W("a", "done") with { Work = null }, W("b", null) with { Work = null }, W("new", null, created: 0.01) with { Work = null }]);
+        var items = Build(r);
+        // A worktree that was made now is read some seconds later. That is no warning.
+        Assert.Equal([("Main checkout (main)", Urgency.AtRisk), ("b", Urgency.AtRisk), ("done", Urgency.AtRisk), ("new", Urgency.NotMerged)], items.Select(i => (i.Title, i.Urgency)).OrderBy(i => i.Title, StringComparer.Ordinal));
+        Assert.All(items, i => Assert.Equal((TodoKind.StatusUnknown, "The folder was not read yet, so it is not known if it has uncommitted files."), (i.Kind, i.Why)));
+    }
+
+    [Fact]
+    public void Failed_status_is_told_and_gives_no_advice_to_remove_the_folder()
+    {
+        const string error = "Permission denied.";
+        var clean = new WorkingState { ReadAt = Ago(2) };
+        BranchInfo done = B("done", MergeState.Merged, worktree: "w"), empty = B("done", MergeState.NoCommits, worktree: "w");
+        foreach (var b in (BranchInfo[])[done, empty])
+        {
+            var i = Assert.Single(Build(Repo([b], [Home(), W("w", "done", clean) with { StatusError = error }])));
+            Assert.Equal((TodoKind.StatusUnknown, Urgency.AtRisk, "worktree:w", 0), (i.Kind, i.Urgency, i.ItemKey, i.Files));
+            Assert.Equal("The uncommitted files of this folder cannot be read: Permission denied. The app found none 2 days ago.", i.Why);
+        }
+        Assert.EndsWith("cannot be read: Permission denied.", Build(Repo([done], [Home(), W("w", "done") with { StatusError = error, Work = null }])).Single().Why);
+        // The branch has its own item, because this one does not tell about it.
+        Assert.Equal([TodoKind.BranchUnpushed, TodoKind.StatusUnknown], Build(Repo([B("x", MergeState.NotMerged, 1, 1, worktree: "w")], [Home(), W("w", "x", clean) with { StatusError = error }])).Select(i => i.Kind));
+        // Files that are known, and commits on no branch, are the worse news. The item then also tells about the failure.
+        var known = Build(Repo([], [Home(Dirty(2)) with { StatusError = error }, W("w", null, clean, unique: 1) with { StatusError = error }]));
+        Assert.Equal([TodoKind.DetachedCommits, TodoKind.MainUncommitted], known.Select(i => i.Kind));
+        Assert.All(known, i => Assert.Contains("cannot be read: Permission denied.", i.Why));
+    }
+
+    [Fact]
+    public void Failed_status_opens_a_done_item_again()
+    {
+        static string Print(WorktreeInfo w) => Build(Repo([], [Home(), w])).Single().Fingerprint;
+        var w = W("w", null, new() { ReadAt = Ago(2) }) with { StatusError = "a" };
+        Assert.Equal(Print(w), Print(w with { StatusError = "b" }));
+        Assert.NotEqual(Print(w), Print(w with { Work = new() { ReadAt = Ago(1) } }));
+        foreach (var x in (WorktreeInfo[])[W("w", null, Dirty(2)), W("w", null, unique: 1)]) Assert.NotEqual(Print(x), Print(x with { StatusError = "a" }));
+    }
+
+    [Theory]
+    [InlineData(WorktreeMissing.NotReachable, Urgency.NotMerged, "The folder cannot be reached now. It can be on a drive that is not connected.")]
+    [InlineData(WorktreeMissing.NetworkPath, Urgency.NotMerged, "The folder is on another computer, and the app does not contact it.")]
+    [InlineData(WorktreeMissing.NoGitFile, Urgency.AtRisk, "The folder is there, but its .git file is gone. Git tools do not show the files in it.")]
+    public void Folder_that_cannot_be_read_is_not_called_deleted(WorktreeMissing reason, Urgency urgency, string text)
+    {
+        var away = W("w", "done") with { Exists = false, Work = null, Missing = reason };
+        var i = Assert.Single(Build(Repo([B("done", MergeState.Merged, worktree: "w")], [Home(), away])));
+        Assert.Equal((TodoKind.WorktreeUnreachable, urgency, "done"), (i.Kind, i.Urgency, i.Title));
+        Assert.StartsWith(text, i.Why);
+        Assert.DoesNotContain("deleted", i.Why);
+        // The other reason is a new fact, so a done item comes back.
+        Assert.NotEqual(i.Fingerprint, Build(Repo([], [Home(), away with { Missing = reason == WorktreeMissing.NoGitFile ? WorktreeMissing.NotReachable : WorktreeMissing.NoGitFile }])).Single().Fingerprint);
+        // Commits on no branch are at risk, wherever the folder is.
+        i = Assert.Single(Build(Repo([], [Home(), W("w", null, unique: 2) with { Exists = false, Work = null, Missing = reason }])));
+        Assert.Equal((TodoKind.DetachedCommits, Urgency.AtRisk), (i.Kind, i.Urgency));
+        Assert.StartsWith(text, i.Why);
+        Assert.Contains("Its 2 commits are on no branch", i.Why);
+    }
+
+    [Theory]
+    [InlineData(MergeState.Merged)] [InlineData(MergeState.NoCommits)] [InlineData(MergeState.MergedBySquash)] [InlineData(MergeState.Integration)] [InlineData(MergeState.Checking)]
+    public void Commits_that_a_reset_removed_are_at_risk_and_nothing_is_offered_for_cleanup(MergeState state)
+    {
+        // The reset is on the last commit of main, which is new. That does not mean that somebody works on this branch.
+        var b = B("x", state, days: 0.01, worktree: "w") with { DroppedTip = "0123456789abcdef", DroppedCommits = 2 };
+        foreach (var trees in (WorktreeInfo[][])[[Home(), W("w", "x")], [Home()], [Home(), W("w", "x") with { Exists = false, Work = null }]])
+        {
+            var i = Assert.Single(Build(Repo([trees.Length == 1 ? b with { WorktreeId = null } : b], trees)));
+            Assert.Equal((TodoKind.DroppedCommits, Urgency.AtRisk, "branch:x", "x", 2, false), (i.Kind, i.Urgency, i.ItemKey, i.Title, i.Commits, i.Unmerged));
+            Assert.StartsWith("A reset removed 2 commits from the branch, and no other branch, remote or tag has them. The last one is 0123456789. Deleting the branch destroys the last trace of them.", i.Why);
+        }
+    }
+
+    [Fact]
+    public void Removed_commits_and_open_commits_of_one_branch_are_one_item()
+    {
+        var b = B("x", MergeState.NotMerged, 3, 1, worktree: "w") with { DroppedTip = "0123456789abcdef", DroppedCommits = 1 };
+        var i = Assert.Single(Build(Repo([b], [Home(), W("w", "x")])));
+        Assert.Equal((TodoKind.DroppedCommits, true), (i.Kind, i.Unmerged));
+        Assert.StartsWith("A reset removed 1 commit from the branch, and no other branch, remote or tag has it. The last one is 0123456789. Deleting the branch destroys the last trace of it. The branch also has 3 commits that are not merged, 1 of them only on this computer.", i.Why);
+        // The files in its folder are another fact. The branch is counted once.
+        var both = Build(Repo([b], [Home(), W("w", "x", Dirty(4))]));
+        Assert.Equal([(TodoKind.WorktreeUncommitted, false), (TodoKind.DroppedCommits, true)], both.Select(x => (x.Kind, x.Unmerged)));
+        // Done is for these removed commits. The tip counts only as long as it has work of its own.
+        string Print(BranchInfo x) => Build(Repo([x], [Home()])).Single().Fingerprint;
+        Assert.NotEqual(Print(b), Print(b with { Tip = "other" }));
+        Assert.NotEqual(Print(b), Print(b with { DroppedTip = "ffff" }));
+        Assert.Equal(Print(b with { Merge = MergeState.Merged }), Print(b with { Merge = MergeState.Merged, Tip = "other" }));
+    }
+
+    [Fact]
+    public void Commits_that_a_detached_worktree_left_are_at_risk()
+    {
+        var w = W("w", null) with { DroppedTip = "0123456789abcdef", DroppedCommits = 2 };
+        var i = Assert.Single(Build(Repo([], [Home(), w])));
+        Assert.Equal((TodoKind.DroppedCommits, Urgency.AtRisk, "worktree:w", 2), (i.Kind, i.Urgency, i.ItemKey, i.Commits));
+        Assert.Equal("The worktree moved away from 2 commits, and no branch, remote or tag has them. The last one is 0123456789. Removing the worktree destroys the last trace of them.", i.Why);
+        Assert.Equal(i.Fingerprint, Build(Repo([], [Home(), w with { Head = "other" }])).Single().Fingerprint);
+        Assert.Equal(TodoKind.DroppedCommits, Build(Repo([], [Home(), w with { Exists = false, Work = null }])).Single().Kind);
+        // The main folder has the same problem, but nobody removes it.
+        i = Assert.Single(Build(Repo([], [Home(branch: null) with { DroppedTip = "0123456789abcdef", DroppedCommits = 1 }])));
+        Assert.Equal("The main checkout moved away from 1 commit, and no branch, remote or tag has it. The last one is 0123456789. Git deletes it later.", i.Why);
+        // One item per folder
+        foreach (var x in (WorktreeInfo[])[w with { Work = Dirty(1) }, w with { UniqueCommits = 3 }, w with { StatusError = "x" }])
+            Assert.Contains("moved away from 2 commits", Assert.Single(Build(Repo([], [Home(), x]))).Why);
+    }
+
+    [Fact]
+    public void Cleanup_says_which_ignored_files_are_deleted_and_what_was_not_read()
+    {
+        static string Why(WorkingState work, bool modules = false) => Build(Repo([B("done", MergeState.Merged, worktree: "w")], [Home(), W("w", "done", work) with { HasSubmodules = modules }])).Single(i => i.Kind == TodoKind.CleanupMergedWorktree).Why;
+        Assert.EndsWith("You can remove the worktree. This also deletes 2 ignored files or folders: .env and data/.", Why(new() { Ignored = [".env", "data/"], IgnoredTotal = 2 }));
+        Assert.EndsWith("This also deletes 1 ignored file or folder: .env.", Why(new() { Ignored = [".env"], IgnoredTotal = 1 }));
+        Assert.EndsWith("This also deletes 1,200 ignored files or folders: a, b, c and 1,197 more.", Why(new() { Ignored = ["a", "b", "c", "d"], IgnoredTotal = 1200 }));
+        Assert.EndsWith("You can remove the worktree. It has submodules, and the app does not look for changes in them.", Why(new(), true));
+        Assert.EndsWith("You can remove the worktree.", Why(new()));
+        Assert.EndsWith("This also deletes 1 ignored file or folder: .env.", Build(Repo([], [Home(), W("w", null, new() { Ignored = [".env"], IgnoredTotal = 1 })])).Single().Why);
     }
 
     [Fact]
@@ -198,7 +312,7 @@ public sealed class TodoBuilderTests
         // Commits of a detached HEAD are lost with the entry, so this is not clutter.
         var i = Assert.Single(Build(Repo([], [Home(), W("w", null, unique: 1) with { Exists = false, Work = null }])));
         Assert.Equal((TodoKind.DetachedCommits, Urgency.AtRisk), (i.Kind, i.Urgency));
-        Assert.Contains("its 1 commit is on no branch", i.Why);
+        Assert.Equal("The folder was deleted or moved. Its 1 commit is on no branch, and git deletes it later.", i.Why);
     }
 
     [Fact]

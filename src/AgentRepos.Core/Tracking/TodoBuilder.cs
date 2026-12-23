@@ -85,7 +85,7 @@ public static class TodoBuilder
                 worktrees.TryAdd(w.Id, w);
                 var b = w.Branch is null ? null : branches.GetValueOrDefault(w.Branch);
                 Worktree(r, w, b, primary, () => (b?.IsLocalBranch == true ? null : w.Branch) ?? (titles ??= ItemText.WorktreeTitles(s)).GetValueOrDefault(w.Id) ?? w.Id);
-                if (w is { Exists: true, Dirty: true, Branch: { } name }) told.Add(name);
+                if (w is { Exists: true, Dirty: true, Branch: { } name } && b?.DroppedTip is null) told.Add(name);
             }
             foreach (var b in s.Branches) if (!told.Contains(b.Name)) Branch(r, b, b.WorktreeId is null ? null : worktrees.GetValueOrDefault(b.WorktreeId), primary);
             foreach (var x in s.Stashes)
@@ -115,17 +115,24 @@ public static class TodoBuilder
             bool dated = w.CreatedSource is DateSource.Reflog or DateSource.WorktreeFolder;
             var risk = _agentWorktrees[key].Where(x => !(dated && x.CreatedAt < w.CreatedAt - TimeSpan.FromMinutes(10))).GroupBy(x => x.Agent).Select(g => g.MaxBy(x => x.CreatedAt)!.DeletionRisk).Min();
 
-            void Item(TodoKind kind, string why, int commits = 0, int rank = 0, bool unmerged = false) =>
-                Add(r, w.Key, kind, w.IsMain ? ItemText.MainCheckout + " (" + (w.Branch ?? "no branch") + ")" : title(), why, w.Head, w.Work?.Total ?? 0, w.Work?.NewestChange, busy, last, a, rank, w.Branch, w.Path, commits, w.Exists ? risk : null, unmerged);
+            // An error of the whole scan says nothing about this folder.
+            bool unknown = w.Exists && (w.StatusError is not null || w.Work is null && r.Snapshot.State == RepoState.Ok);
+            bool away = !w.Exists && w.Missing is not (WorktreeMissing.None or WorktreeMissing.Deleted);
+            int loose = b is null ? w.UniqueCommits : 0;
+            // A branch tells about its own reset.
+            var dropped = w.DroppedTip == b?.DroppedTip ? null : w.DroppedTip;
 
-            if (!w.Exists)
+            void Item(TodoKind kind, string why, int commits = 0, int rank = 0, bool unmerged = false, Urgency? urgency = null)
             {
-                if (b is null && w.UniqueCommits > 0)
-                    Item(TodoKind.DetachedCommits, "The folder is deleted, but its " + ItemText.Count(w.UniqueCommits, "commit") + (w.UniqueCommits == 1 ? " is" : " are") + " on no branch. git deletes " + (w.UniqueCommits == 1 ? "it" : "them") + " when it cleans up.", w.UniqueCommits);
-                else Item(TodoKind.CleanupMissingFolder, "The folder is deleted, but git still lists the worktree." + (w.Branch is null ? "" : " The branch " + w.Branch + " stays when you remove the entry.") + Lock(w));
-                return;
+                // Bad news that is added to the text must open a done item again.
+                var tip = string.Concat(kind == TodoKind.DroppedCommits ? "" : w.Head, dropped is null ? "" : "|" + dropped, unknown ? "|?" : away ? "|" + w.Missing : "");
+                Add(r, w.Key, kind, w.IsMain ? ItemText.MainCheckout + " (" + (w.Branch ?? "no branch") + ")" : title(), why, tip, w.Work?.Total ?? 0, kind == TodoKind.StatusUnknown ? w.Work?.ReadAt : w.Work?.NewestChange,
+                    busy, last, a, rank, w.Branch, w.Path, commits, w.Exists || away ? risk : null, unmerged, urgency);
             }
-            if (w.Work is { IsDirty: true } work)
+            var left = dropped is null ? "" : " " + (w.IsMain ? "The main checkout" : "The worktree") + " moved away from " + Lost(w.DroppedCommits, dropped, "no branch", w.IsMain ? null : "Removing the worktree");
+            var tail = Unfinished(w) + (live is null ? "" : " " + Session(live));
+
+            if (w is { Exists: true, Work: { IsDirty: true } work })
             {
                 bool merged = b?.IsMerged == true, open = b?.Merge is MergeState.NotMerged or MergeState.Unrelated;
                 bool one = work.Total == 1;
@@ -133,6 +140,7 @@ public static class TodoBuilder
                 var why = new StringBuilder(merged ? "Merged" + Into(b!, primary) + ", but has uncommitted changes: " + files + "." : files + (w.IsMain ? " in the main checkout, not committed." : ", not committed."));
                 why.Append(work.NewestChange is { } n ? " The last change was " + ItemText.Age(n, _now) + "." : " The time of the last change is not known.");
                 why.Append(w.IsMain ? " Discarding the changes destroys " : " Deleting the folder destroys ").Append(one ? "it." : "them.");
+                if (w.StatusError is not null) why.Append(" This can be old or not complete, because the files cannot be read: ").Append(Reason(w)).Append('.');
                 why.Append(Unfinished(w));
                 int commits = 0;
                 if (b is null)
@@ -146,38 +154,58 @@ public static class TodoBuilder
                     why.Append(commits > 0 ? " The branch also has " + ItemText.Count(commits, "commit") + (commits == 1 ? " that is" : " that are") + " only on this computer." : " The branch was pushed, but is not merged.");
                 }
                 else if (b.Merge == MergeState.Checking) why.Append(" The app still checks if the branch is merged.");
+                why.Append(left);
                 if (live is not null) why.Append(' ').Append(Session(live));
-                Item(w.IsMain ? TodoKind.MainUncommitted : TodoKind.WorktreeUncommitted, why.ToString(), commits, merged ? 1 : 0, open);
+                Item(w.IsMain ? TodoKind.MainUncommitted : TodoKind.WorktreeUncommitted, why.ToString(), commits, merged ? 1 : 0, open && b!.DroppedTip is null);
                 return;
             }
-            if (b is null && w.UniqueCommits > 0)
+            var status = !unknown ? "" : w.StatusError is null ? " The folder was not read yet, so it is not known if it has uncommitted files."
+                : " The uncommitted files of this folder cannot be read: " + Reason(w) + "." + (w.Work is { } old && old.ReadAt != default ? " The app found none " + ItemText.Age(old.ReadAt, _now) + "." : "");
+            if (loose > 0)
             {
-                bool one = w.UniqueCommits == 1;
+                bool one = loose == 1;
                 var them = one ? "it" : "them";
-                Item(TodoKind.DetachedCommits, ItemText.Count(w.UniqueCommits, "commit") + (one ? " that is" : " that are") + " on no branch." + (last is null ? "" : " The last change was " + ItemText.Age(last, _now) + ".")
-                    + (w.IsMain ? " After a switch to a branch nothing leads to " + them + ", and git deletes " + them + " later." : " Removing the worktree loses " + them + ".") + Unfinished(w) + (live is null ? "" : " " + Session(live)), w.UniqueCommits);
-                return;
+                Item(TodoKind.DetachedCommits, (!w.Exists ? Gone(w) + " Its " + ItemText.Count(loose, "commit") + (one ? " is" : " are") + " on no branch, and git deletes " + them + " later."
+                    : ItemText.Count(loose, "commit") + (one ? " that is" : " that are") + " on no branch." + (last is null ? "" : " The last change was " + ItemText.Age(last, _now) + ".")
+                        + (w.IsMain ? " After a switch to a branch nothing leads to " + them + ", and git deletes " + them + " later." : " Removing the worktree loses " + them + "."))
+                    + left + status + tail, loose);
             }
-            if (w.IsMain) return;
-            // "Not read yet" is not "clean".
-            if (busy || w.Work is null || w.Operation != GitOperation.None) return;
-            var since = last is null ? "" : " The last change was " + ItemText.Age(last, _now) + ".";
-            if (b?.IsMerged == true)
-                Item(TodoKind.CleanupMergedWorktree, "The branch is merged" + Into(b, primary) + " and the folder has no uncommitted changes." + since + " You can remove the worktree." + Lock(w));
-            else if (w.Branch is null || b?.Merge == MergeState.NoCommits)
-                Item(TodoKind.CleanupIdleWorktree, "No uncommitted changes and no own commits." + since + " You can remove the worktree." + Lock(w));
+            else if (dropped is not null) Item(TodoKind.DroppedCommits, ((w.Exists ? "" : Gone(w)) + left + status + tail).TrimStart(), Math.Max(1, w.DroppedCommits));
+            else if (away)
+                Item(TodoKind.WorktreeUnreachable, Gone(w) + (w.Missing == WorktreeMissing.NoGitFile ? " Work that is not committed can be there." : " It is not known if it has uncommitted files.") + Lock(w) + tail,
+                    urgency: w.Missing == WorktreeMissing.NoGitFile ? null : Urgency.NotMerged);
+            else if (unknown) Item(TodoKind.StatusUnknown, (status + tail).TrimStart());
+            // After a reset the log of the worktree is the last trace of the commits.
+            else if (w.IsMain || b?.DroppedTip is not null) return;
+            else if (!w.Exists) Item(TodoKind.CleanupMissingFolder, Gone(w) + " Git still lists the worktree." + (w.Branch is null ? "" : " The branch " + w.Branch + " stays when you remove the entry.") + Lock(w));
+            else if (busy || w.Work is null || w.Operation != GitOperation.None) return;
+            else
+            {
+                var since = last is null ? "" : " The last change was " + ItemText.Age(last, _now) + ".";
+                if (b?.IsMerged == true) Item(TodoKind.CleanupMergedWorktree, "The branch is merged" + Into(b, primary) + " and the folder has no uncommitted changes." + since + Removal(w) + Lock(w));
+                else if (w.Branch is null || b?.Merge == MergeState.NoCommits) Item(TodoKind.CleanupIdleWorktree, "No uncommitted changes and no own commits." + since + Removal(w) + Lock(w));
+            }
         }
 
         void Branch(RepoView r, BranchInfo b, WorktreeInfo? w, string? primary)
         {
             var a = r.For(b.Key);
             var live = w is { Exists: true } ? _liveAt.GetValueOrDefault(PathNorm.Key(w.Path)) : null;
-            bool empty = b.Merge == MergeState.NoCommits;
-            // The app sees all branches of a new repository for the first time, so "first seen" is not a sign of work.
-            var last = Latest(empty ? null : b.TipDate, a.LastAgentActivity, b.CreatedSource == DateSource.FirstSeen ? null : b.CreatedAt);
+            bool empty = b.Merge == MergeState.NoCommits, open = b.Merge is MergeState.NotMerged or MergeState.Unrelated;
+            // Without own commits the tip is a commit of somebody else. The app sees all branches of a new repository for the first time, so "first seen" is not a sign of work.
+            var last = Latest(open ? b.TipDate : null, a.LastAgentActivity, b.CreatedSource == DateSource.FirstSeen ? null : b.CreatedAt);
             bool busy = live is not null || IsRecent(last);
-            void Item(TodoKind kind, string why, int commits, int rank = 0, bool unmerged = false) =>
-                Add(r, b.Key, kind, b.Name, why, b.Tip, 0, null, busy, last, a, rank, b.Name, w?.Path, commits, unmerged: unmerged);
+            void Item(TodoKind kind, string why, int commits, int rank = 0, string? tip = null) =>
+                Add(r, b.Key, kind, b.Name, why, tip ?? b.Tip, 0, null, busy, last, a, rank, b.Name, w?.Path, commits, unmerged: open);
+
+            int local = ItemText.OwnUnpushed(b), all = Math.Max(b.Ahead, local);
+            if (b.DroppedTip is { } dropped)
+            {
+                Item(TodoKind.DroppedCommits, "A reset removed " + Lost(b.DroppedCommits, dropped, "no other branch", "Deleting the branch", " from the branch")
+                    + (!open ? "" : " The branch also has " + ItemText.Count(all, "commit") + (all == 1 ? " that is" : " that are") + " not merged" + (local == 0 ? "." : local == all ? ", only on this computer." : ", " + local.ToString(CultureInfo.InvariantCulture) + " of them only on this computer."))
+                    + (w is { Exists: true } ? Unfinished(w) : "") + (live is null ? "" : " " + Session(live)), Math.Max(1, b.DroppedCommits), tip: open ? dropped + "|" + b.Tip : dropped);
+                return;
+            }
 
             if (empty)
             {
@@ -185,9 +213,8 @@ public static class TodoBuilder
                     Item(TodoKind.CleanupEmptyBranch, "The branch has no own commits." + (b.CreatedAt is null || b.CreatedSource == DateSource.FirstSeen ? "" : " It was created " + ItemText.Age(b.CreatedAt, _now) + ".") + " You can delete it.", 0);
                 return;
             }
-            if (b.Merge is not (MergeState.NotMerged or MergeState.Unrelated)) return;
+            if (!open) return;
 
-            int local = ItemText.OwnUnpushed(b), all = Math.Max(b.Ahead, local);
             string into = primary is null ? "" : " into " + primary;
             var why = new StringBuilder();
             if (local == 0)
@@ -205,7 +232,7 @@ public static class TodoBuilder
             if (w is { Exists: true }) why.Append(Unfinished(w));
             if (live is not null) why.Append(' ').Append(Session(live));
             // A branch without a worktree is easier to forget, so it goes first.
-            Item(local > 0 ? TodoKind.BranchUnpushed : TodoKind.BranchNotMerged, why.ToString(), local > 0 ? local : all, w is { Exists: true } ? 1 : 0, true);
+            Item(local > 0 ? TodoKind.BranchUnpushed : TodoKind.BranchNotMerged, why.ToString(), local > 0 ? local : all, w is { Exists: true } ? 1 : 0);
         }
 
         // ---------- folders that no repository lists ----------
@@ -235,13 +262,13 @@ public static class TodoBuilder
         // ---------- items ----------
 
         void Add(RepoView r, string itemKey, TodoKind kind, string title, string why, string tip, int files, DateTimeOffset? newest, bool busy, DateTimeOffset? last, ItemAttribution a,
-            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false) =>
-            Add(r.Config.Id, r.Config.DisplayName, itemKey, kind, title, why, tip, files, newest, busy, last, a, rank, branch, path, commits, risk, unmerged);
+            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false, Urgency? urgency = null) =>
+            Add(r.Config.Id, r.Config.DisplayName, itemKey, kind, title, why, tip, files, newest, busy, last, a, rank, branch, path, commits, risk, unmerged, urgency);
 
         void Add(string repoId, string repoName, string itemKey, TodoKind kind, string title, string why, string tip, int files, DateTimeOffset? newest, bool busy, DateTimeOffset? last, ItemAttribution a,
-            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false)
+            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false, Urgency? fixedUrgency = null)
         {
-            var urgency = UrgencyOf(kind, busy);
+            var urgency = fixedUrgency ?? UrgencyOf(kind, busy);
             var item = new TodoItem
             {
                 RepoId = repoId, RepoName = repoName, ItemKey = itemKey, Kind = kind, Urgency = urgency, Title = title, Why = why, Branch = branch, Path = path, Files = files, Commits = commits, Unmerged = unmerged,
@@ -259,6 +286,37 @@ public static class TodoBuilder
         /// </summary>
         static string Fingerprint(TodoKind kind, string tip, int files, DateTimeOffset? newest) =>
             Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"{kind}|{tip}|{files}|{newest?.ToUnixTimeMilliseconds()}"))), 0, 8);
+
+        /// <summary>Commits that only a reflog has.</summary>
+        /// <param name="end">What the user must not do. Null: nothing ends the reflog but its age.</param>
+        static string Lost(int count, string last, string nobody, string? end, string from = "")
+        {
+            var them = count > 1 ? "them" : "it";
+            return ItemText.Count(Math.Max(1, count), "commit") + from + ", and " + nobody + ", remote or tag has " + them + ". The last one is " + ItemText.ShortId(last) + ". " + (end is null ? "Git deletes " + them + " later." : end + " destroys the last trace of " + them + ".");
+        }
+
+        static string Gone(WorktreeInfo w) => w.Missing switch
+        {
+            WorktreeMissing.NoGitFile => "The folder is there, but its .git file is gone. Git tools do not show the files in it.",
+            WorktreeMissing.NotReachable => "The folder cannot be reached now. It can be on a drive that is not connected.",
+            WorktreeMissing.NetworkPath => "The folder is on another computer, and the app does not contact it.",
+            _ => "The folder was deleted or moved."
+        };
+
+        static string Reason(WorktreeInfo w) => ItemText.Cut(w.StatusError!.ReplaceLineEndings(" ").Trim().TrimEnd('.'), 200);
+
+        /// <summary>git removes a worktree with ignored files without a question.</summary>
+        static string Removal(WorktreeInfo w)
+        {
+            var text = " You can remove the worktree.";
+            if (w.Work is { IgnoredTotal: > 0 and var n } work)
+            {
+                var names = work.Ignored.Take(3).Select(f => ItemText.Cut(f, 60)).ToList();
+                if (names.Count > 0 && n > names.Count) names.Add((n - names.Count).ToString("#,0", CultureInfo.InvariantCulture) + " more");
+                text += " This also deletes " + ItemText.Count(n, "ignored file or folder", "ignored files or folders") + (names.Count == 0 ? "." : ": " + ItemText.Join(names) + ".");
+            }
+            return text + (w.HasSubmodules ? " It has submodules, and the app does not look for changes in them." : "");
+        }
 
         static string Into(BranchInfo b, string? primary) => (b.MergedInto ?? primary) is { } m ? " into " + m : "";
         static string Session(string agent) => AgentIds.DisplayName(agent) + " has an open session here.";

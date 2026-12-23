@@ -108,9 +108,7 @@ public static class SnapshotDiffer
         void Deleted(BranchInfo b) =>
             Add(ActivityKind.BranchDeleted, b.Key, b.Name, b.IsLocalBranch ? LocalBranch : b.Merge == MergeState.Checking ? null
                 // The short id is all that is needed to get the commits back.
-                : ItemText.BranchState(b) + (b.Merge is MergeState.NotMerged or MergeState.Unrelated && ItemText.OwnUnpushed(b) > 0 ? ", last commit " + ShortId(b.Tip) : ""), null, b.Key);
-
-        static string ShortId(string oid) => oid.Length > 10 ? oid[..10] : oid;
+                : ItemText.BranchState(b) + (b.Merge is MergeState.NotMerged or MergeState.Unrelated && ItemText.OwnUnpushed(b) > 0 ? ", last commit " + ItemText.ShortId(b.Tip) : ""), null, b.Key);
 
         /// <summary>git writes the former names into the reflog. When that is lost, the creation time stays the same.</summary>
         static BranchInfo? Renamed(BranchInfo b, Dictionary<string, BranchInfo> gone)
@@ -166,7 +164,7 @@ public static class SnapshotDiffer
             void Removed(WorktreeInfo w)
             {
                 // Without the worktree nothing in git leads to these commits. With the id the user can still make a branch, until git cleans up.
-                var commits = w is { Branch: null, UniqueCommits: > 0 } && after.Branches.All(b => b.Tip != w.Head) ? ", it had " + ItemText.Count(w.UniqueCommits, "commit") + " on no branch, last commit " + ShortId(w.Head) : "";
+                var commits = w is { Branch: null, UniqueCommits: > 0 } && after.Branches.All(b => b.Tip != w.Head) ? ", it had " + ItemText.Count(w.UniqueCommits, "commit") + " on no branch, last commit " + ItemText.ShortId(w.Head) : "";
                 // The deletion of the folder was already told.
                 if (w.Exists || commits.Length > 0) Add(ActivityKind.WorktreeRemoved, w.Key, oldTitles.GetValueOrDefault(w.Id) ?? w.Id, (w.Branch is null ? "no branch" : BranchDetail + w.Branch) + Files(w) + commits, null, w.Key);
             }

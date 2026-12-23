@@ -12,11 +12,25 @@ readonly record struct Slice(int Start, int End)
     public ReadOnlySpan<byte> Of(ReadOnlySpan<byte> line) => line[Start..End];
 }
 
+enum BlockType : byte { Other, Text, Image, ToolUse, ToolResult }
+
+struct TokenCount { public long Input, CacheWrite, CacheRead, Output; }
+
+/// <summary>One block of message.content.</summary>
+struct ContentBlock
+{
+    public BlockType Type;
+    public string? Id, Name;
+    public bool IsError;
+    public Slice Text, Input, Content;
+}
+
 struct TranscriptLine
 {
     public LineType Type;
     /// <summary>The line has the session id of its own file. Copied history of a fork can have another one.</summary>
-    public bool IsOwn, IsVirtual, IsMeta, IsCompactSummary, IsApiError;
+    public bool IsOwn;
+    public bool IsVirtual, IsMeta, IsCompactSummary, IsApiError;
     /// <summary>Unix ms, 0 when unknown.</summary>
     public long At;
     public string? Uuid, Cwd, GitBranch, Origin, RanBy;
@@ -24,32 +38,22 @@ struct TranscriptLine
     public string? Value;
     public string? Url, Repository;
     public int Number;
-    public Slice Message, ToolUseResult, Quota, Block, Worktree;
-}
-
-struct TokenCount { public long Input, CacheWrite, CacheRead, Output; }
-
-struct AssistantMessage
-{
-    public string? Id, Model;
+    public string? MessageId, Model;
     public bool HasUsage;
     public TokenCount Usage;
-    public Slice Iterations, Content;
+    /// <summary>The block of a "host-row" record.</summary>
+    public ContentBlock Block;
+    public Slice Iterations, ToolUseResult, Quota, Worktree;
 }
 
-/// <summary>One block of message.content.</summary>
-struct ContentBlock
-{
-    public string? Type, Id, Name;
-    public bool IsError;
-    public Slice Text, Input, Content;
-}
-
-/// <summary>Reads one line in one pass. Not thread safe: keeps the last folder and branch, which repeat on nearly all lines.</summary>
+/// <summary>Reads one line in one pass. Not thread safe: keeps the last folder, branch and model, which repeat on nearly all lines.</summary>
 sealed class TranscriptParser
 {
     byte[] _cwdRaw = [], _branchRaw = [], _modelRaw = [];
     string? _cwd, _branch, _model;
+
+    /// <summary>message.content of the last line. A plain string gives one text block.</summary>
+    public List<ContentBlock> Blocks { get; } = [];
 
     /// <summary>Records that are long or frequent and have no use here. They start with "type", so the first bytes decide.</summary>
     static bool IsIgnored(ReadOnlySpan<byte> l)
@@ -64,6 +68,7 @@ sealed class TranscriptParser
     public bool TryParse(ReadOnlySpan<byte> line, string sessionId, out TranscriptLine r)
     {
         r = default;
+        Blocks.Clear();
         if (IsIgnored(line)) return true;
         try
         {
@@ -81,7 +86,7 @@ sealed class TranscriptParser
                         : j.ValueTextEquals("custom-title"u8) ? LineType.CustomTitle : j.ValueTextEquals("ai-title"u8) ? LineType.AiTitle : j.ValueTextEquals("agent-name"u8) ? LineType.AgentName
                         : j.ValueTextEquals("relocated"u8) ? LineType.Relocated : j.ValueTextEquals("worktree-state"u8) ? LineType.WorktreeState : j.ValueTextEquals("pr-link"u8) ? LineType.PrLink : LineType.Other;
                 }
-                else if (n.SequenceEqual("message"u8)) r.Message = Json.Skip(ref j);
+                else if (n.SequenceEqual("message"u8)) Message(ref j, ref r);
                 else if (n.SequenceEqual("toolUseResult"u8)) r.ToolUseResult = Json.Skip(ref j);
                 else if (n.SequenceEqual("uuid"u8)) r.Uuid = Json.String(ref j);
                 else if (n.SequenceEqual("sessionId"u8)) { j.Read(); r.IsOwn = j.TokenType == JsonTokenType.String && j.ValueTextEquals(sessionId); j.Skip(); }
@@ -95,7 +100,7 @@ sealed class TranscriptParser
                 else if (n.SequenceEqual("ranByToolUseId"u8)) r.RanBy = Json.String(ref j);
                 else if (n.SequenceEqual("origin"u8)) r.Origin = Kind(ref j);
                 else if (n.SequenceEqual("quotaLimits"u8)) r.Quota = Json.Skip(ref j);
-                else if (n.SequenceEqual("block"u8)) r.Block = Json.Skip(ref j);
+                else if (n.SequenceEqual("block"u8)) { j.Read(); if (j.TokenType == JsonTokenType.StartObject) r.Block = Block(ref j); else j.Skip(); }
                 else if (n.SequenceEqual("worktreeSession"u8)) r.Worktree = Json.Skip(ref j);
                 else if (n.SequenceEqual("customTitle"u8) || n.SequenceEqual("aiTitle"u8) || n.SequenceEqual("agentName"u8) || n.SequenceEqual("relocatedCwd"u8)) r.Value = Json.String(ref j);
                 else if (n.SequenceEqual("prNumber"u8)) r.Number = (int)Json.Long(ref j);
@@ -117,28 +122,56 @@ sealed class TranscriptParser
         return kind;
     }
 
-    public AssistantMessage Assistant(ReadOnlySpan<byte> line, Slice message)
+    void Message(ref Utf8JsonReader j, ref TranscriptLine r)
     {
-        var m = default(AssistantMessage);
-        var j = new Utf8JsonReader(message.Of(line));
-        if (!j.Read() || j.TokenType != JsonTokenType.StartObject) return m;
+        j.Read();
+        if (j.TokenType != JsonTokenType.StartObject) { j.Skip(); return; }
         while (j.Read() && j.TokenType == JsonTokenType.PropertyName)
         {
-            if (j.ValueTextEquals("id"u8)) m.Id = Json.String(ref j);
-            else if (j.ValueTextEquals("model"u8)) m.Model = Json.Cached(ref j, ref _modelRaw, ref _model);
-            else if (j.ValueTextEquals("content"u8)) m.Content = Json.Skip(ref j, message.Start);
+            if (j.ValueTextEquals("content"u8))
+            {
+                j.Read();
+                if (j.TokenType == JsonTokenType.StartArray) { while (j.Read() && j.TokenType != JsonTokenType.EndArray) if (j.TokenType == JsonTokenType.StartObject) Blocks.Add(Block(ref j)); else j.Skip(); }
+                else if (j.TokenType == JsonTokenType.String) Blocks.Add(new() { Type = BlockType.Text, Text = new((int)j.TokenStartIndex, (int)j.BytesConsumed) });
+                else j.Skip();
+            }
+            else if (j.ValueTextEquals("id"u8)) r.MessageId = Json.String(ref j);
+            else if (j.ValueTextEquals("model"u8)) r.Model = Json.Cached(ref j, ref _modelRaw, ref _model);
             else if (j.ValueTextEquals("usage"u8))
             {
                 j.Read();
                 if (j.TokenType != JsonTokenType.StartObject) { j.Skip(); continue; }
-                m.HasUsage = true;
+                r.HasUsage = true;
                 while (j.Read() && j.TokenType == JsonTokenType.PropertyName)
-                    if (j.ValueTextEquals("iterations"u8)) m.Iterations = Json.Skip(ref j, message.Start);
-                    else if (!Tokens(ref j, ref m.Usage)) { j.Read(); j.Skip(); }
+                    if (j.ValueTextEquals("iterations"u8)) r.Iterations = Json.Skip(ref j);
+                    else if (!Tokens(ref j, ref r.Usage)) { j.Read(); j.Skip(); }
             }
             else { j.Read(); j.Skip(); }
         }
-        return m;
+    }
+
+    /// <summary>The reader stands on the start of the object.</summary>
+    static ContentBlock Block(ref Utf8JsonReader j)
+    {
+        var b = default(ContentBlock);
+        while (j.Read() && j.TokenType == JsonTokenType.PropertyName)
+        {
+            if (j.ValueTextEquals("type"u8))
+            {
+                j.Read();
+                if (j.TokenType != JsonTokenType.String) { j.Skip(); continue; }
+                b.Type = j.ValueTextEquals("text"u8) ? BlockType.Text : j.ValueTextEquals("tool_result"u8) ? BlockType.ToolResult : j.ValueTextEquals("image"u8) ? BlockType.Image
+                    : j.ValueTextEquals("tool_use"u8) || j.ValueTextEquals("server_tool_use"u8) ? BlockType.ToolUse : BlockType.Other;
+            }
+            else if (j.ValueTextEquals("id"u8) || j.ValueTextEquals("tool_use_id"u8)) b.Id = Json.String(ref j);
+            else if (j.ValueTextEquals("name"u8)) b.Name = Json.String(ref j);
+            else if (j.ValueTextEquals("text"u8)) b.Text = Json.Skip(ref j);
+            else if (j.ValueTextEquals("input"u8)) b.Input = Json.Skip(ref j);
+            else if (j.ValueTextEquals("content"u8)) b.Content = Json.Skip(ref j);
+            else if (j.ValueTextEquals("is_error"u8)) b.IsError = Json.Bool(ref j);
+            else { j.Read(); j.Skip(); }
+        }
+        return b;
     }
 
     /// <summary>Reads the property when it is one of the four token fields.</summary>
@@ -169,54 +202,6 @@ sealed class TranscriptParser
                 else if (!Tokens(ref j, ref t)) { j.Read(); j.Skip(); }
             if (type == "advisor_message") into.Add((i, model, t));
         }
-    }
-
-    /// <summary>The content of a user message. A plain string gives one text block.</summary>
-    public static void Blocks(ReadOnlySpan<byte> line, Slice content, List<ContentBlock> into)
-    {
-        into.Clear();
-        if (content.IsEmpty) return;
-        var j = new Utf8JsonReader(content.Of(line));
-        if (!j.Read()) return;
-        if (j.TokenType == JsonTokenType.String) { into.Add(new() { Type = "text", Text = content }); return; }
-        if (j.TokenType != JsonTokenType.StartArray) return;
-        while (j.Read() && j.TokenType != JsonTokenType.EndArray)
-            if (j.TokenType == JsonTokenType.StartObject) into.Add(Block(ref j, content.Start)); else j.Skip();
-    }
-
-    /// <summary>The reader stands on the start of the object.</summary>
-    static ContentBlock Block(ref Utf8JsonReader j, int origin)
-    {
-        var b = default(ContentBlock);
-        while (j.Read() && j.TokenType == JsonTokenType.PropertyName)
-        {
-            if (j.ValueTextEquals("type"u8)) b.Type = Json.String(ref j);
-            else if (j.ValueTextEquals("id"u8) || j.ValueTextEquals("tool_use_id"u8)) b.Id = Json.String(ref j);
-            else if (j.ValueTextEquals("name"u8)) b.Name = Json.String(ref j);
-            else if (j.ValueTextEquals("text"u8)) b.Text = Json.Skip(ref j, origin);
-            else if (j.ValueTextEquals("input"u8)) b.Input = Json.Skip(ref j, origin);
-            else if (j.ValueTextEquals("content"u8)) b.Content = Json.Skip(ref j, origin);
-            else if (j.ValueTextEquals("is_error"u8)) b.IsError = Json.Bool(ref j);
-            else { j.Read(); j.Skip(); }
-        }
-        return b;
-    }
-
-    public static ContentBlock SingleBlock(ReadOnlySpan<byte> line, Slice block)
-    {
-        if (block.IsEmpty) return default;
-        var j = new Utf8JsonReader(block.Of(line));
-        return j.Read() && j.TokenType == JsonTokenType.StartObject ? Block(ref j, block.Start) : default;
-    }
-
-    /// <summary>message.content of a user line.</summary>
-    public static Slice Content(ReadOnlySpan<byte> line, Slice message)
-    {
-        if (message.IsEmpty) return default;
-        var j = new Utf8JsonReader(message.Of(line));
-        if (!j.Read() || j.TokenType != JsonTokenType.StartObject) return default;
-        while (j.Read() && j.TokenType == JsonTokenType.PropertyName) { if (j.ValueTextEquals("content"u8)) return Json.Skip(ref j, message.Start); j.Read(); j.Skip(); }
-        return default;
     }
 }
 
@@ -273,11 +258,17 @@ static class Json
     public static string? TextOrBlocks(ReadOnlySpan<byte> line, Slice s)
     {
         if (s.IsEmpty) return null;
-        if (line[s.Start] == (byte)'"') return Text(line, s);
-        var blocks = new List<ContentBlock>();
-        TranscriptParser.Blocks(line, s, blocks);
+        var j = new Utf8JsonReader(s.Of(line));
+        if (!j.Read()) return null;
+        if (j.TokenType == JsonTokenType.String) return j.GetString();
+        if (j.TokenType != JsonTokenType.StartArray) return null;
         var sb = new StringBuilder();
-        foreach (var b in blocks) if (b.Type == "text" && Text(line, b.Text) is { } t) sb.Append(t).Append('\n');
+        while (j.Read() && j.TokenType != JsonTokenType.EndArray)
+        {
+            if (j.TokenType != JsonTokenType.StartObject) { j.Skip(); continue; }
+            while (j.Read() && j.TokenType == JsonTokenType.PropertyName)
+                if (j.ValueTextEquals("text"u8)) sb.Append(String(ref j)).Append('\n'); else { j.Read(); j.Skip(); }
+        }
         return sb.ToString();
     }
 }

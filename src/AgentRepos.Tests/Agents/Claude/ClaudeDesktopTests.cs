@@ -141,6 +141,36 @@ public sealed class ClaudeDesktopTests : IDisposable
     }
 
     [Fact]
+    public async Task A_transcript_that_is_continued_later_gets_the_note()
+    {
+        object Session(string cli, params string[] prior) => new { sessionId = "local_a", cliSessionId = cli, priorCliSessionIds = prior, title = "Long work", cwd = Repo, originCwd = Repo, createdAt = Ms(T), lastActivityAt = Ms(T) };
+        _f.Main(S1, Prompt(0, "before"));
+        _f.AppSession("a", Session(S1));
+        await _f.Sync();
+        Assert.Null(_f.Conversation(S1).Note);
+        _f.Main(S2, Prompt(9, "now"));
+        _f.AppSession("a", Session(S2, S1));
+        await _f.Sync();
+        Assert.Equal((DesktopIndex.PriorNote, null, "Long work"), (_f.Conversation(S1).Note, _f.Conversation(S2).Note, _f.Conversation(S2).Title));
+    }
+
+    [Fact]
+    public void The_store_that_was_written_last_is_used()
+    {
+        var package = _f.Dir["local/Packages/Claude_x/LocalCache/Roaming/Claude"];
+        var paths = new AgentRepos.Core.Agents.AgentPaths(_f.Dir["home"], _f.Dir["roaming"], _f.Dir["local"]);
+        Assert.Null(DesktopStore.FindFolder(paths));
+        Directory.CreateDirectory(Path.Combine(package, DesktopStore.SessionFolder));
+        Assert.Equal(package, DesktopStore.FindFolder(paths));
+        var normal = _f.Dir["roaming/Claude/claude-code-sessions"];
+        Directory.CreateDirectory(normal);
+        Directory.SetLastWriteTimeUtc(normal, DateTime.UtcNow.AddMinutes(1));
+        Assert.Equal(_f.Dir["roaming/Claude"], DesktopStore.FindFolder(paths));
+        Assert.True(DesktopStore.IsRelevant(package, Path.Combine(package, "git-worktrees.json")));
+        Assert.False(DesktopStore.IsRelevant(package, Path.Combine(package, "window-state.json")));
+    }
+
+    [Fact]
     public async Task Damaged_files_of_the_app_are_skipped()
     {
         _f.Main(S1, Prompt(0, "hello"));

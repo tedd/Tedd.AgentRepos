@@ -58,7 +58,7 @@ public sealed class ClaudeSource : IAgentSource
     {
         LastSync = default;
         var store = DesktopStore.FindFolder(_paths);
-        bool desktopChanged = request.Full || store is not null && request.ChangedFolders.Concat(request.ChangedFiles).Any(p => PathNorm.IsUnder(PathNorm.Key(p), PathNorm.Key(store)));
+        bool desktopChanged = request.Full || store is not null && request.ChangedFolders.Concat(request.ChangedFiles).Any(p => DesktopStore.IsRelevant(store, p));
         if (request.Full) progress?.Report(new(AgentId, "Reading sessions of the Claude app", 0, 0));
         var desktop = new DesktopStore(store, index).Sync(desktopChanged, ct);
         var quota = new QuotaTracker(index);

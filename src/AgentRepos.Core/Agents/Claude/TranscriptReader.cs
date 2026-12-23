@@ -14,7 +14,8 @@ sealed record TranscriptWork(TranscriptFile File, FileCursor? Cursor);
 /// </summary>
 sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTracker quota, CancellationToken ct)
 {
-    const int BatchRecords = 4000, BatchChars = 6_000_000, BatchMs = 1500, MaxText = 200_000;
+    /// <summary>The first batches are small, so that the user sees the newest conversations soon. Larger ones cost less in total.</summary>
+    const int FirstBatches = 3, FirstRecords = 3000, FirstMs = 1000, BatchRecords = 10_000, BatchMs = 5000, BatchChars = 6_000_000, MaxText = 200_000;
     const string Synthetic = "<synthetic>";
 
     enum CallKind : byte { Shell, Edit, Script, Question }
@@ -22,11 +23,10 @@ sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTrac
     sealed class Span { public long First, Last; public int Count; }
 
     readonly TranscriptParser _parser = new();
-    readonly List<ContentBlock> _blocks = [];
     readonly List<(int Index, string? Model, TokenCount Usage)> _advisor = [];
 
     ImportBatch _batch = new();
-    int _chars;
+    int _chars, _commits;
     long _batchStart = Environment.TickCount64;
     readonly List<(string Type, long Reset, long At)> _rejected = [];
 
@@ -128,7 +128,7 @@ sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTrac
                 if (!_restoring) Common(in r);
                 if (r.Type == LineType.User) User(start, line, in r); else Assistant(start, line, in r);
                 break;
-            case LineType.HostRow: Inner(line, in r); break;
+            case LineType.HostRow: Inner(in r); break;
             case LineType.CustomTitle: Title(r.Value, 3); break;
             case LineType.AiTitle: Title(r.Value, 2); break;
             case LineType.AgentName: Title(r.Value, 1); break;
@@ -217,19 +217,19 @@ sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTrac
 
     void User(long start, ReadOnlySpan<byte> line, in TranscriptLine r)
     {
-        TranscriptParser.Blocks(line, TranscriptParser.Content(line, r.Message), _blocks);
+        var blocks = _parser.Blocks;
         bool result = false;
-        for (int i = 0; i < _blocks.Count; i++) if (_blocks[i].Type == "tool_result") { result = true; Result(start + i, line, in r, _blocks[i]); }
+        for (int i = 0; i < blocks.Count; i++) if (blocks[i].Type == BlockType.ToolResult) { result = true; Result(start + i, line, in r, blocks[i]); }
         if (result || r.IsVirtual) return;
         if (r.IsCompactSummary) { Message(in r, start, 0, MessageRole.Notice, "Earlier messages were summarized to save space"); return; }
         if (r.IsMeta || r.Origin is not (null or "human")) return;
 
         var sb = new StringBuilder(); MessageRole? role = null;
-        foreach (var b in _blocks)
+        foreach (var b in blocks)
         {
             string? t = null;
-            if (b.Type == "image") t = "[image]";
-            else if (b.Type == "text" && Json.Text(line, b.Text) is { } raw && ClaudeText.FromUser(raw) is { } u) { t = u.Text; role = role == MessageRole.User ? role : u.Role; }
+            if (b.Type == BlockType.Image) t = "[image]";
+            else if (b.Type == BlockType.Text && Json.Text(line, b.Text) is { } raw && ClaudeText.FromUser(raw) is { } u) { t = u.Text; role = role == MessageRole.User ? role : u.Role; }
             if (string.IsNullOrEmpty(t)) continue;
             if (sb.Length > 0) sb.Append('\n');
             sb.Append(t);
@@ -263,30 +263,28 @@ sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTrac
 
     void Assistant(long start, ReadOnlySpan<byte> line, in TranscriptLine r)
     {
-        var m = _parser.Assistant(line, r.Message);
-        bool real = !r.IsVirtual && m.Model is not (null or Synthetic);
+        bool real = !r.IsVirtual && r.Model is not (null or Synthetic);
         if (real && !_restoring)
         {
-            _s.Model = m.Model;
-            if (m.HasUsage && m.Id is { Length: > 0 })
+            _s.Model = r.Model;
+            if (r.HasUsage && r.MessageId is { Length: > 0 } message)
             {
                 _s.HasUsage = true;
-                Usage(m.Id, m.Model, in r, m.Usage);
-                TranscriptParser.AdvisorCalls(line, m.Iterations, _advisor);
-                foreach (var a in _advisor) Usage(m.Id + "#" + a.Index, a.Model, in r, a.Usage);
+                Usage(message, r.Model, in r, r.Usage);
+                TranscriptParser.AdvisorCalls(line, r.Iterations, _advisor);
+                foreach (var a in _advisor) Usage(message + "#" + a.Index, a.Model, in r, a.Usage);
             }
         }
         if (!r.Quota.IsEmpty && !_restoring) Rejected(line, r.Quota, r.At);
-        TranscriptParser.Blocks(line, m.Content, _blocks);
-        for (int i = 0; i < _blocks.Count; i++)
+        for (int i = 0; i < _parser.Blocks.Count; i++)
         {
-            var b = _blocks[i];
-            if (b.Type == "text")
+            var b = _parser.Blocks[i];
+            if (b.Type == BlockType.Text)
             {
                 if (r.IsVirtual || Json.Text(line, b.Text) is not { } text) continue;
                 Message(in r, start + i, i, r.IsApiError ? MessageRole.Notice : MessageRole.Assistant, r.IsApiError && text.Length > 300 ? text[..300] + "…" : text);
             }
-            else if (b.Type is "tool_use" or "server_tool_use" && b.Name is { Length: > 0 }) ToolCall(start, i, line, in r, b);
+            else if (b.Type == BlockType.ToolUse && b.Name is { Length: > 0 }) ToolCall(start, i, line, in r, b);
         }
     }
 
@@ -350,13 +348,13 @@ sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTrac
     /// A call inside a script (REPL). The lines of such calls are written after the script and all have the time of that moment.
     /// The "host-row" records are written while the script runs, so they have the true time.
     /// </summary>
-    void Inner(ReadOnlySpan<byte> line, in TranscriptLine r)
+    void Inner(in TranscriptLine r)
     {
-        var b = TranscriptParser.SingleBlock(line, r.Block);
+        var b = r.Block;
         if (b.Id is not { Length: > 0 } id || r.At <= 0) return;
         if (_inner.Count > 2000) _inner.Clear();
-        if (b.Type == "tool_use") _inner.TryAdd(id, new(id, r.At, 0));
-        else if (b.Type == "tool_result" && _inner.TryGetValue(id, out var c)) _inner[id] = c with { End = r.At };
+        if (b.Type == BlockType.ToolUse) _inner.TryAdd(id, new(id, r.At, 0));
+        else if (b.Type == BlockType.ToolResult && _inner.TryGetValue(id, out var c)) _inner[id] = c with { End = r.At };
     }
 
     /// <summary>When the call ran. Without own times, the time of the script around it.</summary>
@@ -513,7 +511,7 @@ sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTrac
 
     // ---------- batches ----------
 
-    bool IsFull => _batch.Count + _paths.Count + _usage.Count >= BatchRecords || _chars >= BatchChars;
+    bool IsFull => _batch.Count + _paths.Count + _usage.Count >= (_commits < FirstBatches ? FirstRecords : BatchRecords) || _chars >= BatchChars;
 
     /// <summary>Moves what was collected for the file into the batch, together with the cursor.</summary>
     void EndPart(bool complete)
@@ -567,12 +565,19 @@ sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTrac
     }
 
     /// <summary>Commits when enough was collected, or when the last commit was some time ago, so that the user sees progress.</summary>
-    void CommitWhenFull() { if (IsFull || Environment.TickCount64 - _batchStart > BatchMs) Commit(); }
+    void CommitWhenFull() { if (IsFull || Environment.TickCount64 - _batchStart > (_commits < FirstBatches ? FirstMs : BatchMs)) Commit(); }
 
     public void Commit()
     {
         ct.ThrowIfCancellationRequested();
-        if (!_batch.IsEmpty) quota.Commit(index, _batch, _rejected);
+        if (!_batch.IsEmpty)
+        {
+            // The commit holds the write lock of the index. A thread with low priority would let everybody else wait for it on a busy computer.
+            var thread = Thread.CurrentThread; var priority = thread.Priority;
+            thread.Priority = ThreadPriority.Normal;
+            try { quota.Commit(index, _batch, _rejected); } finally { thread.Priority = priority; }
+            _commits++;
+        }
         _batch = new(); _chars = 0; _rejected.Clear(); _batchStart = Environment.TickCount64;
     }
 

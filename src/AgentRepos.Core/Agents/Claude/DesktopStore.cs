@@ -55,6 +55,13 @@ sealed class DesktopStore(string? folder, IAgentIndex index)
             ?? candidates.FirstOrDefault(Directory.Exists);
     }
 
+    /// <summary>Other files of the store change all the time and mean nothing here.</summary>
+    public static bool IsRelevant(string folder, string changed)
+    {
+        var key = PathNorm.Key(changed); var root = PathNorm.Key(folder);
+        return key == root || PathNorm.IsUnder(key, root + "/" + SessionFolder) || key == root + "/" + RegistryFile || key == root + "/" + UsageFile;
+    }
+
     /// <summary>Loads what is known and, when <paramref name="compare"/> is set, reads the files that changed.</summary>
     public DesktopIndex Sync(bool compare, CancellationToken ct)
     {
@@ -106,7 +113,7 @@ sealed class DesktopStore(string? folder, IAgentIndex index)
         if (s.Cli is not null)
         {
             b.Conversations.Add(new() { SourceId = s.Cli, Title = s.Title, Model = s.Model, Folder = s.Cwd, Branch = s.Branch, StartedAt = Time(s.Created), Archived = s.Archived });
-            foreach (var p in s.Prior ?? []) b.Conversations.Add(new() { SourceId = p, Archived = s.Archived });
+            foreach (var p in s.Prior ?? []) b.Conversations.Add(new() { SourceId = p, Archived = s.Archived, Note = DesktopIndex.PriorNote });
         }
         if (s.Branch is not null)
         {

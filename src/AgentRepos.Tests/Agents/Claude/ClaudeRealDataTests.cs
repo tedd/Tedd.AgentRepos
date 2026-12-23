@@ -41,6 +41,13 @@ public sealed class ClaudeRealDataTests
                 await source.SyncAsync(index, SyncRequest.Everything, null, Ct);
                 o.WriteLine($"next full sync {sw.ElapsedMilliseconds} ms, changed files={source.LastSync.Files} lines={source.LastSync.Lines}");
             }
+            var newest = store.GetConversations(new(), 0, 3).Select(c => c.SourcePath!).ToList();
+            for (int i = 0; i < 3; i++)
+            {
+                sw.Restart();
+                await source.SyncAsync(index, new(false, [], [newest[i]]), null, Ct);
+                o.WriteLine($"sync of one file {sw.ElapsedMilliseconds} ms, lines={source.LastSync.Lines}");
+            }
             sw.Restart();
             for (int i = 0; i < 20; i++) source.GetLiveSessions();
             o.WriteLine($"live sessions {sw.Elapsed.TotalMilliseconds / 20:F1} ms");
@@ -61,6 +68,27 @@ public sealed class ClaudeRealDataTests
                 + $"with prompt={rows.Count(r => r.UserMessages > 0)} prompts={rows.Sum(r => r.UserMessages)} answers={rows.Sum(r => r.AssistantMessages)}");
         }
         o.WriteLine($"closed index {new FileInfo(path).Length >> 20} MB");
+    }
+
+    /// <summary>The time without the database.</summary>
+    [Fact(Explicit = true)]
+    public async Task Reading_alone()
+    {
+        using var me = Process.GetCurrentProcess();
+        var cpu = me.TotalProcessorTime;
+        var sw = Stopwatch.StartNew();
+        var source = new ClaudeSource(AgentPaths.Current);
+        await source.SyncAsync(new Nothing(), SyncRequest.Everything, null, Ct);
+        me.Refresh();
+        TestContext.Current.TestOutputHelper!.WriteLine($"reading {sw.Elapsed.TotalSeconds:F1} s, cpu {(me.TotalProcessorTime - cpu).TotalSeconds:F1} s, files={source.LastSync.Files} bytes={source.LastSync.Bytes / 1e9:F2} GB, peak working set {me.PeakWorkingSet64 >> 20} MB");
+    }
+
+    sealed class Nothing : IAgentIndex
+    {
+        public FileCursor? GetCursor(string path) => null;
+        public IReadOnlyDictionary<string, FileCursor> GetCursors(string prefix) => new Dictionary<string, FileCursor>();
+        public string? GetState(string key) => null;
+        public void Commit(ImportBatch batch) { }
     }
 
     /// <summary>Counts what is written and how fast, without keeping it.</summary>

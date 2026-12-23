@@ -160,19 +160,23 @@ public sealed class ClaudeSourceTests : IDisposable
     [Fact]
     public async Task Tokens_count_once_per_message_and_belong_to_the_original()
     {
-        var original = _f.Main(S1, Prompt(0, "a"), Answer(1, "part one", "shared", 5), Answer(2, "part two", "shared", 30), Answer(3, "limit", "syn", 9, model: "<synthetic>"),
+        // Copied lines keep their uuid, so it is unique in one conversation only.
+        var copied = Answer(1, "part one", "shared", 5);
+        var original = _f.Main(S1, Prompt(0, "a"), copied, Answer(2, "part two", "shared", 30), Answer(3, "limit", "syn", 9, model: "<synthetic>"),
             Answer(4, "with advice", "adv", 7, usage: new
             {
                 input_tokens = 3, cache_creation_input_tokens = 20, cache_read_input_tokens = 100, output_tokens = 7,
                 iterations = new object[] { new { type = "message", input_tokens = 3, output_tokens = 7 }, new { type = "advisor_message", model = "claude-advisor", input_tokens = 50, output_tokens = 11 } }
             }));
         // A fork copies the history. It is written with the session id of the original, and its file can look older.
-        var fork = _f.Main(S2, Prompt(0, "a"), Answer(1, "part one", "shared", 5), Answer(9, "own", "own", 1, session: S2));
+        var fork = _f.Main(S2, Prompt(0, "a"), copied, Answer(9, "own", "own", 1, session: S2));
         File.SetCreationTimeUtc(fork, File.GetCreationTimeUtc(original).AddDays(-1));
         await _f.Sync();
         Assert.Equal(30 + 7 + 11, _f.Conversation(S1).Tokens.Output);
         Assert.Equal(3 + 3 + 50, _f.Conversation(S1).Tokens.Input);
         Assert.Equal(1, _f.Conversation(S2).Tokens.Output);
+        Assert.Contains(_f.Messages(S1), m => m.Text == "part one");
+        Assert.Contains(_f.Messages(S2), m => m.Text == "part one");
     }
 
     [Fact]
@@ -250,6 +254,40 @@ public sealed class ClaudeSourceTests : IDisposable
         Assert.Equal(1, _f.Edits(RepoKey));
         Assert.Equal(["REPL: Make the worktree", "Bash: git worktree add -b feat/a ../a"], _f.Messages(S1, true).Where(m => m.Role == MessageRole.Tool).Take(2).Select(m => m.Text));
         Assert.Equal(5, _f.Conversation(S1).Tokens.Output);
+    }
+
+    [Fact]
+    public async Task Very_long_lines_and_times_that_go_back()
+    {
+        _f.Main(S1, Prompt(50, "start"), Call(51, "b", "Bash", new { command = "bash make.sh && git commit -F message.txt" }), Result(55, "b", new string('x', 3_000_000) + "\n[topic 9f8e7d6] from the script\n"),
+            Call(56, "g", "Grep", new { pattern = "x" }), Result(57, "g", "[topic 1111111] text of a file, not of git"), Answer(20, "end"));
+        await _f.Sync();
+        Assert.Equal((T.AddSeconds(50), T.AddSeconds(57)), (_f.Conversation(S1).StartedAt, _f.Conversation(S1).LastActiveAt));
+        Assert.Equal(["start", "end"], _f.Messages(S1).Select(m => m.Text));
+        Assert.Single(_f.Store.GetCommitClaims(["9f8e7d6" + new string('0', 33), "1111111" + new string('0', 33)]));
+    }
+
+    [Fact]
+    public async Task Recorded_branch_is_used_for_the_first_folder_only()
+    {
+        // The recorded branch does not follow the folder of the line.
+        _f.Main(S1, Prompt(0, "a"), Prompt(1, "b", @"D:\Src\Other", "other"), Prompt(2, "c", Repo, "HEAD"), Prompt(3, "d", Repo, "feat/x"), Prompt(4, "e", Repo, "feat/x"));
+        await _f.Sync();
+        Assert.Equal([("feat/x", BranchRelation.Interacted), ("main", BranchRelation.StartedOn)], _f.Store.GetBranchLinks().OrderBy(l => l.Branch).Select(l => (l.Branch, l.Relation)));
+        Assert.Equal(1, _f.Uses("d:/src/other"));
+    }
+
+    [Fact]
+    public async Task Changed_folders_are_searched_for_transcripts()
+    {
+        _f.Main(S1, Prompt(0, "main"));
+        _f.Agent(S1, "aaaa", User(1, "task"), Answer(2, "agent"));
+        await _f.Sync(new(false, [_f.Dir[$"home/.claude/projects/{Slug}/{S1}/tool-results"], _f.Dir["elsewhere"]], [_f.Dir["home/.claude/settings.json"]]));
+        Assert.Equal(0, _f.Source.LastSync.Files);
+        await _f.Sync(new(false, [_f.Dir[$"home/.claude/projects/{Slug}/{S1}/subagents"]], []));
+        Assert.Equal(1, _f.Source.LastSync.Files);
+        await _f.Sync(new(false, [_f.Dir[$"home/.claude/projects/{Slug}"]], []));
+        Assert.Equal((1, 1), (_f.Source.LastSync.Files, _f.Conversation(S1).Subagents));
     }
 
     [Fact]

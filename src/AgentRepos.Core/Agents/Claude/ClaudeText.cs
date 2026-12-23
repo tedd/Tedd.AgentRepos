@@ -10,7 +10,7 @@ static partial class ClaudeText
 {
     /// <summary>Elements that Claude Code or the app put into a prompt. A person can also write about them, so only elements at the start or end are removed.</summary>
     static readonly string[] Injected = ["system-reminder", "ci-monitor-event", "side-sessions-event", "create-pr-command", "pr-created", "session-mentions", "recent-project-folders",
-        "task-notification", "local-command-stdout", "local-command-stderr", "local-command-caveat"];
+        "task-notification", "cross-session-message", "local-command-stdout", "local-command-stderr", "local-command-caveat"];
 
     /// <summary>Text of a user line that is not a tool result, a summary or marked as internal. Null when no person wrote it.</summary>
     public static (MessageRole Role, string Text)? FromUser(string text)

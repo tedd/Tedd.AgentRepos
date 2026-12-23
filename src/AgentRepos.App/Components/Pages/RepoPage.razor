@@ -57,7 +57,7 @@ else
                     {
                         <div class="empty"><h3>@(_text.Length > 0 || _pick.Count > 0 ? "Nothing fits the filter" : "No open work")</h3><p>@(_text.Length > 0 || _pick.Count > 0 ? "Change the search text or the agents." : !_view.Config.Monitored ? "The last read found none." : Coverage.Of([_view]).Text ?? "The branches are merged, and the folders are clean.")</p></div>
                     }
-                    <Virtualize Items="_rows" ItemSize="46" OverscanCount="8" Context="r"><TreeRowView @key="r.Id" Row="r" View="_view" Titles="_titles" OnToggle="Toggle" /></Virtualize>
+                    <Virtualize Items="_rows" ItemSize="46" OverscanCount="8" Context="r"><TreeRowView @key="r.Id" Row="r" Selected="@(r.Node is not null && Ui.Item is { } open && open.RepoId == Id && open.ItemKey == r.Id)" View="_view" Titles="_titles" OnToggle="Toggle" /></Virtualize>
                 </div>
             </div>
         }
@@ -86,8 +86,9 @@ else
         _lastItem = Item;
     }
 
-    protected override void OnInitialized() { base.OnInitialized(); Nav.LocationChanged += OnLocation; }
-    public override void Dispose() { Nav.LocationChanged -= OnLocation; base.Dispose(); }
+    protected override void OnInitialized() { base.OnInitialized(); Nav.LocationChanged += OnLocation; Ui.ItemChanged += OnItem; }
+    public override void Dispose() { Nav.LocationChanged -= OnLocation; Ui.ItemChanged -= OnItem; base.Dispose(); }
+    void OnItem() => _ = InvokeAsync(StateHasChanged);
 
     /// <summary>A second pop-up of the same item goes to the address that is open already. No parameter changes then.</summary>
     void OnLocation(object? sender, LocationChangedEventArgs e)

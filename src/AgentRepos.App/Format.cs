@@ -49,7 +49,7 @@ static class Format
     /// <summary>A short name and the reason for a worktree whose folder cannot be read.</summary>
     public static (string Badge, string Text) Missing(WorktreeInfo w) => w.Missing switch
     {
-        WorktreeMissing.NoGitFile => ("no .git file", "The folder has no .git file. Git tools do not show the files in it."),
+        WorktreeMissing.NoGitFile => ("no .git file", "The folder has no .git file. Git tools do not show the files in it, and uncommitted work can be there."),
         WorktreeMissing.NotReachable => ("drive not there", "The drive is not there now. The state of the files is not known."),
         WorktreeMissing.NetworkPath => ("other computer", "The folder is on another computer. AgentRepos does not contact it, so the state of the files is not known."),
         _ => ("folder missing", "The folder was deleted or moved. Git still lists the worktree.")

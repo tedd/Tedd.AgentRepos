@@ -28,8 +28,8 @@
                 @if (_loaded && _rows.Count == 0) { <div class="empty"><h3>No chats</h3><p>@(Engine.Agents.Any(a => a.Syncing) ? "The chats are still read." : "No agent worked here, or the agent is off in Settings.")</p></div> }
                 <Virtualize Items="_rows" ItemSize="56" Context="c">
                     <button class="chatrow @(c.Id == _chat?.Id ? "sel" : null)" @key="c.Id" @onclick="() => OpenChatAsync(c.Id, null)" data-chat="@c.Id">
-                        <AgentIcon Agent="@c.Agent" /><span class="row"><b class="cut grow">@(c.Title ?? "Chat without a title")</b><span class="second" style="white-space:nowrap">@Format.Ago(c.LastActiveAt)</span></span>
-                        <span></span><span class="second cut">@ItemText.Count(c.UserMessages + c.AssistantMessages, "message")@(c.Branch is null ? "" : " · " + c.Branch)@(c.Archived ? " · archived" : "")</span>
+                        <AgentIcon Agent="@c.Agent" /><span class="row"><b class="cut grow">@(c.Title ?? "Chat without a title")</b><span class="second when" style="white-space:nowrap">@Format.Ago(c.LastActiveAt)</span></span>
+                        <span></span><span class="second cut"><span class="narrow">@(Format.Ago(c.LastActiveAt) + ", ")</span>@ItemText.Count(c.UserMessages + c.AssistantMessages, "message")@(c.Branch is null ? "" : " · " + c.Branch)@(c.Archived ? " · archived" : "")</span>
                     </button>
                 </Virtualize>
                 @if (_rows.Count >= _limit) { <p style="padding:10px"><button class="btn small" @onclick="MoreChats">Show older chats</button></p> }

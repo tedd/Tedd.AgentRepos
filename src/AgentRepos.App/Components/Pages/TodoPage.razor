@@ -103,6 +103,7 @@
         var unknown = Ui.Coverage.Text;
         if (_filtered && Engine.Todo.Any(t => _closed || t.State == TodoState.Open)) return ("Nothing fits the filter", "Change the filter to see the other items." + (unknown is null ? "" : " " + unknown));
         var closed = _hidden > 0 && !_closed ? " " + ItemText.Count(_hidden, "item") + (_hidden == 1 ? " is" : " are") + " done or snoozed." : "";
+        if (Ui.Coverage.Monitored == 0) return ("Nothing is checked", unknown + " Go to Settings to change this.");
         if (unknown is not null) return ("Nothing found until now", unknown + closed);
         int off = Ui.Coverage.Off;
         return ("Nothing to do", (closed.Length > 0 ? closed[1..] : "The branches on this computer are merged, and the folders are clean.") + " Branches that are only on a server are not checked."

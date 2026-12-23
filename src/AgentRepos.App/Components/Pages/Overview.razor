@@ -54,7 +54,7 @@
                                     }
                                     else
                                     {
-                                        <td class="dim cut wide" style="max-width:130px">@(r.View.Snapshot.LocalBranches.FirstOrDefault() ?? "none")</td>
+                                        <td class="dim cut wide" style="max-width:130px">@if (r.View.Snapshot is { LocalBranchGuessed: true, LocalBranches: [var guess, ..] } && r.View.Config.LocalBranches.Count == 0) { <Badge Kind="warning" Icon="warning" Tip="@Format.Guessed(guess)">@guess</Badge> } else { @(r.View.Snapshot.LocalBranches.FirstOrDefault() ?? "none") }</td>
                                         <td class="num mid">@r.Branches</td><td class="num mid2">@Zero(r.Worktrees)</td>
                                         <td class="num">@if (r.Unknown > 0) { <Badge Kind="warning" Icon="warning" Tip="@r.DirtyTip">@(r.Files > 0 ? r.Files : "unknown")</Badge> } else if (r.Files > 0) { <Badge Kind="warning" Icon="file" Tip="@r.DirtyTip">@r.Files</Badge> } else { @Zero(0) }</td>
                                         <td class="num">@Zero(r.Open)</td>

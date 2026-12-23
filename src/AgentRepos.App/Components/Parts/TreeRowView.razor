@@ -13,7 +13,7 @@ else if (Row.Node is null)
 else
 {
     var n = Row.Node;
-    <div class="node @(Ui.Item?.ItemKey == n.Key ? "sel" : null)" role="button" tabindex="0" data-key="@n.Key" @onclick="Open" @onkeydown="OnArrow" @onkeypress="OnKey" @onkeypress:preventDefault="true">
+    <div class="node @(Selected ? "sel" : null)" role="button" tabindex="0" data-key="@n.Key" @onclick="Open" @onkeydown="OnArrow" @onkeypress="OnKey" @onkeypress:preventDefault="true">
         <div class="name">@Guides()
             @if (Row.Open is { } open) { <button class="twisty @(open ? "open" : null)" aria-label="@(open ? "Close" : "Open")" aria-expanded="@(open ? "true" : "false")" @onclick="() => OnToggle.InvokeAsync(n.Key)" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true" @onkeypress:stopPropagation="true"><Icon Name="chevron" /></button> } else { <span class="guide"></span> }
             @if (Kind is { } icon) { <span class="kind" data-tip="@KindTip"><Icon Name="@icon" /></span> }
@@ -39,6 +39,7 @@ else
     [Parameter, EditorRequired] public RepoView View { get; set; } = null!;
     /// <summary>Worktree id to its short name.</summary>
     [Parameter, EditorRequired] public IReadOnlyDictionary<string, string> Titles { get; set; } = null!;
+    [Parameter] public bool Selected { get; set; }
     [Parameter] public EventCallback<string> OnToggle { get; set; }
 
     TreeNode N => Row.Node!;

@@ -40,7 +40,7 @@
     CancellationTokenSource _load = new();
     RepoSnapshot? _shown;
 
-    protected override void OnInitialized() { base.OnInitialized(); Ui.ItemChanged += OnItem; }
+    protected override void OnInitialized() { base.OnInitialized(); Ui.ItemChanged += OnItem; if (Ui.Item is not null) OnItem(); }
     void OnItem() => _ = InvokeAsync(OpenAsync);
 
     async Task OpenAsync()
@@ -52,9 +52,9 @@
 
     async Task LoadAsync()
     {
-        await _load.CancelAsync();
-        _load = new();
-        var token = _load.Token; var item = _ref!;
+        var old = _load; var token = (_load = new()).Token; var item = _ref!;
+        await old.CancelAsync();
+        if (token.IsCancellationRequested) return;
         try
         {
             _shown = Engine.GetRepo(item.RepoId)?.Snapshot;
@@ -104,7 +104,7 @@
             }
             @if (b is not null)
             {
-                <dt>Branch</dt><dd>@(b.IsLocalBranch ? "Your local branch. Other work is compared with it." : ItemText.BranchState(b, Local))@if (b is { IsLocalBranch: false, HasOpenWork: true }) { <text> </text><button class="btn small" data-tip="Use as a local branch\nFor your own main branch, for example 'dev'. Other work is then compared with it too. You can change this in Settings." @onclick="() => MakeLocal(b.Name)">This is my own main branch</button> }@if (b.MergedCommit is { } mc) { <text> in commit </text><span class="mono">@mc[..Math.Min(9, mc.Length)]</span> }</dd>
+                <dt>Branch</dt><dd>@(b.IsLocalBranch ? "Your local branch. Other work is compared with it." : ItemText.BranchState(b, Local))@if (b is { IsLocalBranch: false, HasOpenWork: true }) { <button class="btn small" style="margin-left:8px" data-tip="Use as a local branch\nFor your own main branch, for example 'dev'. Other work is then compared with it too. You can change this in Settings." @onclick="() => MakeLocal(b.Name)">This is my own main branch</button> }@if (b.MergedCommit is { } mc) { <text> in commit </text><span class="mono">@mc[..Math.Min(9, mc.Length)]</span> }</dd>
                 @if (!b.IsLocalBranch) { <dt>Branch created</dt><dd>@Format.Date(b.CreatedAt) <span class="dim">(@Format.DateSourceText(b.CreatedSource))@(b.CreatedFrom is null ? "" : ", from " + b.CreatedFrom)</span></dd> }
                 @if (b.FormerNames.Count > 0) { <dt>Earlier names</dt><dd>@string.Join(", ", b.FormerNames)</dd> }
                 <dt>Last commit</dt><dd>@Format.Date(b.TipDate) <span class="dim">by @b.TipAuthor</span><div>@b.TipSubject</div></dd>

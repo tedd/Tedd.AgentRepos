@@ -2,6 +2,7 @@
 @inherits LiveComponent
 <div class="head"><div class="grow"><h1 tabindex="-1">Settings</h1></div></div>
 <div class="body"><div class="settings">
+    @if (Engine.Settings.SaveProblem is { } save) { <div class="note warning gap" role="status"><Icon Name="warning" /><span>@save</span></div> }
     <section>
         <h2 style="margin-bottom:8px">Repositories</h2>
         <div class="card flush">
@@ -15,21 +16,24 @@
             @if (S.Repos.Count == 0) { <div class="empty"><h3>The list is empty</h3><p>Add a folder with a git repository, or let AgentRepos find the repositories in a folder such as your source folder.</p></div> }
             else
             {
-                <table class="list">
-                    <thead><tr><th style="width:80px"><label class="check" data-tip="Switch all on or off"><input type="checkbox" aria-label="Monitor all" checked="@S.Repos.All(r => r.Monitored)" @onchange="e => MonitorAll(e.Value is true)" />Monitor</label></th><th>Repository</th><th style="width:330px" data-tip="Your own branches, separated by commas\nWork that is in none of them counts as not merged. The first one is the main one.">Local branches</th><th style="width:80px"></th></tr></thead>
+                var shown = Shown();
+                var many = _filter.Length == 0 ? "Monitor all" : $"Monitor the {ItemText.Count(shown.Count, "repository", "repositories")} below";
+                <table class="list repos">
+                    <thead><tr><th><label class="check" data-tip="@(many + "\nSwitch " + (_filter.Length == 0 ? "all" : "only these") + " on or off")"><input type="checkbox" id="monitor-all" aria-label="@many" disabled="@(shown.Count == 0)" checked="@(shown.Count > 0 && shown.All(r => r.Monitored))" @onchange="e => Monitor(shown, e.Value is true)" />Monitor</label></th><th>Repository</th><th data-tip="Your own branches, separated by commas\nWork that is in none of them counts as not merged. The first one is the main one.">Local branches</th><th></th></tr></thead>
                     <tbody>
-                        @foreach (var r in S.Repos.Where(r => _filter.Length == 0 || r.Path.Contains(_filter, StringComparison.OrdinalIgnoreCase)).OrderBy(r => r.DisplayName, StringComparer.OrdinalIgnoreCase))
+                        @foreach (var r in shown)
                         {
                             var snap = Engine.GetRepo(r.Id)?.Snapshot;
                             <tr @key="r.Id" data-repo="@r.Id">
                                 <td><input type="checkbox" checked="@r.Monitored" aria-label="@("Monitor " + r.DisplayName)" @onchange="e => Engine.UpdateRepo(r.Id, x => x with { Monitored = e.Value is true })" /></td>
-                                <td style="max-width:420px"><b class="cut" style="display:block">@r.DisplayName</b><span class="faint cut" style="display:block;font-size:12px">@r.Path</span>
+                                <td><b class="cut" style="display:block">@r.DisplayName</b><span class="faint cut" style="display:block;font-size:12px">@r.Path</span>
                                     @if (r.Monitored && snap is { State: not (RepoState.Ok or RepoState.NotScanned) }) { <Badge Kind="warning" Icon="warning">@(snap.State == RepoState.Missing ? "The folder does not exist now" : snap.State == RepoState.DubiousOwnership ? "Another Windows account owns the folder" : "It cannot be read")</Badge> }</td>
                                 <td><input type="text" style="width:100%" list="@("b-" + r.Id)" spellcheck="false" aria-label="@("Local branches of " + r.DisplayName)" value="@string.Join(", ", r.LocalBranches)" placeholder="@("automatic: " + (snap is { LocalBranches: { Count: > 0 } lb } && r.LocalBranches.Count == 0 ? lb[0] : "main"))" @onchange="e => SetBranches(r, (string?)e.Value)" />
                                     @if (snap is { State: RepoState.Ok }) { <datalist id="@("b-" + r.Id)">@foreach (var b in snap.Branches.OrderBy(b => b.Name.Count(c => c == '/')).ThenByDescending(b => b.TipDate).Take(60)) { <option value="@b.Name"></option> }</datalist> }
+                                    @if (r.LocalBranches.Count == 0 && snap is { State: RepoState.Ok, LocalBranchGuessed: true, LocalBranches: [var guess, ..] }) { <div class="hint"><Icon Name="warning" /><span>@Format.Guessed(guess)</span></div> }
                                     @if (Unknown(r, snap) is { Count: > 0 } u) { <div style="margin-top:4px"><Badge Kind="warning" Icon="warning">No branch with the name @string.Join(", ", u)</Badge></div> }</td>
-                                <td class="num">@if (_remove == r.Id) { <button class="btn small danger" @onclick="() => { _remove = null; Engine.RemoveRepo(r.Id); }" @onblur="() => _remove = null" data-tip="Only the list changes. The files stay.">Remove</button> }
-                                    else { <button class="btn quiet square" aria-label="@("Remove " + r.DisplayName + " from the list")" data-tip="Remove from the list\nThe files stay as they are." @onclick="() => _remove = r.Id"><Icon Name="trash" /></button> }</td>
+                                <td class="num">@if (_remove == r.Id) { <button class="btn small danger" id="remove-now" @onclick="() => RemoveAsync(r.Id)" @onblur="() => _remove = null" data-tip="Only the list changes. The files stay.">Remove</button> }
+                                    else { <button class="btn quiet square" aria-label="@("Remove " + r.DisplayName + " from the list")" data-tip="Remove from the list\nThe files stay as they are." @onclick='() => { _remove = r.Id; _focus = "#remove-now"; }'><Icon Name="trash" /></button> }</td>
                             </tr>
                         }
                     </tbody>
@@ -94,14 +98,14 @@
     <section class="section">
         <h2>Status</h2>
         <div class="card"><dl class="facts2" style="margin:0">
-            <dt>Change detection</dt><dd>@if (Engine.MonitorStatus.Count == 0) { <text>Starts with the first repository</text> } @foreach (var v in Engine.MonitorStatus) { <div>@v.Volume @v.Method@(v.Problem is null ? "" : ": " + v.Problem)</div> }</dd>
-            <dt>Data folder</dt><dd><span class="mono">@AppFolders.Data</span> <button class="btn small" @onclick="() => Desktop.OpenInExplorer(AppFolders.Data)">Open</button></dd>
+            <dt>Change detection</dt><dd>@if (Engine.MonitorStatus.Count == 0) { <text>Not started. It starts with the first monitored repository.</text> } @foreach (var v in Engine.MonitorStatus) { <div>@v.Volume @v.Method@(v.Problem is null ? "" : ": " + v.Problem)</div> }</dd>
+            <dt>Data folder</dt><dd><span class="mono">@AppFolders.Data</span> <button class="btn small" @onclick="() => Ui.OpenPath(AppFolders.Data)">Open</button></dd>
             <dt>Version</dt><dd>@typeof(MauiProgram).Assembly.GetName().Version?.ToString(3)</dd>
         </dl></div>
     </section>
 </div></div>
 
-<dialog @ref="_findDialog" aria-labelledby="find-title">
+<dialog @ref="_findDialog" aria-labelledby="find-title" @onclose="StopFind">
     <div class="dhead" style="padding-bottom:10px"><h2 id="find-title">Repositories in @_findRoot</h2>
         <p class="dim" role="status">@(_finding ? "Looking for repositories" : _found.Count == 0 ? "No repository was found, or all are in the list already." : ItemText.Count(_found.Count, "repository", "repositories") + " not in the list yet")</p></div>
     <div class="dbody" style="padding-top:0">
@@ -121,7 +125,7 @@
     static readonly (string, string)[] Themes = [("auto", "As in Windows"), ("light", "Light"), ("dark", "Dark")];
     AppSettings S => Engine.Settings.Current;
     string _filter = "", _findRoot = "";
-    string? _message, _remove;
+    string? _message, _remove, _focus;
     IReadOnlyList<RepoSuggestion> _suggestions = [];
     HashSet<string> _picked = [], _foundPick = [];
     List<string> _found = [];
@@ -130,7 +134,20 @@
     CancellationTokenSource _find = new();
     ElementReference _findDialog;
 
-    protected override Task OnInitializedAsync() => LoadSuggestionsAsync();
+    protected override Task OnInitializedAsync()
+    {
+        // The user can switch the pop-ups on in Windows while the app runs.
+        Toasts.UpdateState();
+        return LoadSuggestionsAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (_focus is not { } f) return;
+        _focus = null;
+        await RunJsAsync("ui.focus", f);
+    }
+
     protected override void OnData()
     {
         // The first read of the chats finds more folders.
@@ -160,24 +177,46 @@
     async Task FindAsync()
     {
         if (await Desktop.PickFolderAsync() is not { } root) return;
+        await _find.CancelAsync();
+        // A second search can start before the first one ends. Only the last one has a result.
+        var mine = _find = new();
         _findRoot = root; _finding = true; _found = []; _foundPick = [];
-        _find = new();
         StateHasChanged();
         await RunJsAsync("ui.openDialog", _findDialog);
         try
         {
             var known = S.Repos.Select(r => PathNorm.Key(r.Path)).ToHashSet();
-            var l = await Task.Run(() => Engine.FindRepositoriesAsync(root, _find.Token));
+            var l = await Task.Run(() => Engine.FindRepositoriesAsync(root, mine.Token));
+            if (mine != _find || mine.IsCancellationRequested) return;
             _found = l.Where(p => !known.Contains(PathNorm.Key(p))).Order(StringComparer.OrdinalIgnoreCase).ToList();
             _foundPick = _found.ToHashSet();
         }
         catch (OperationCanceledException) { }
-        _finding = false;
+        finally { if (mine == _find) _finding = false; }
     }
 
-    async Task CloseFind() { await _find.CancelAsync(); await RunJsAsync("ui.closeDialog", _findDialog); }
+    async Task CloseFind() { StopFind(); await RunJsAsync("ui.closeDialog", _findDialog); }
+    /// <summary>Also for Escape, which the browser handles.</summary>
+    void StopFind() => _find.Cancel();
+    public override void Dispose() { StopFind(); base.Dispose(); }
 
-    void MonitorAll(bool on) => Engine.Settings.Update(s => s with { Repos = [.. s.Repos.Select(r => r.Monitored == on ? r : r with { Monitored = on })] });
+    List<RepoConfig> Shown() => S.Repos.Where(r => _filter.Length == 0 || r.Path.Contains(_filter, StringComparison.OrdinalIgnoreCase) || r.DisplayName.Contains(_filter, StringComparison.OrdinalIgnoreCase)).OrderBy(r => r.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+
+    void Monitor(List<RepoConfig> shown, bool on)
+    {
+        var ids = shown.Select(r => r.Id).ToHashSet();
+        Engine.Settings.Update(s => s with { Repos = [.. s.Repos.Select(r => r.Monitored == on || !ids.Contains(r.Id) ? r : r with { Monitored = on })] });
+    }
+
+    /// <summary>Not on the thread of the page: the index can be busy with the chats for seconds.</summary>
+    async Task RemoveAsync(string id)
+    {
+        var l = Shown(); int at = l.FindIndex(r => r.Id == id);
+        var next = l.ElementAtOrDefault(at + 1) ?? l.ElementAtOrDefault(at - 1);
+        _remove = null;
+        await Task.Run(() => Engine.RemoveRepo(id));
+        _focus = next is null ? "#add-folder" : $"tr[data-repo='{next.Id}'] td:last-child button";
+    }
 
     void SetBranches(RepoConfig r, string? text) => Engine.UpdateRepo(r.Id, x => x with { LocalBranches = [.. (text ?? "").Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct()] });
     static List<string> Unknown(RepoConfig r, RepoSnapshot? s) => s is not { State: RepoState.Ok } ? [] : r.LocalBranches.Where(b => !s.LocalBranches.Contains(b)).ToList();

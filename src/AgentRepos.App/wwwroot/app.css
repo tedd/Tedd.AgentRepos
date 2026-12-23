@@ -1,5 +1,6 @@
 /* Colours: light and dark values side by side. Agent colours are the first three slots of a palette that is checked for
-   colour blindness, plus a neutral one. A colour never stands alone: a glyph or a word is always beside it. */
+   colour blindness, plus a neutral one. A colour never stands alone: a glyph or a word is always beside it.
+   Contrast: text at least 4.5 to 1 on every background, also --ink-3 on --hover and --selected; white glyphs on the agent colours at least 3 to 1. */
 :root {
   color-scheme: light dark;
   --page: light-dark(#f6f6f7, #101011);
@@ -11,7 +12,7 @@
   --line-strong: light-dark(#c8c8ce, #48484d);
   --ink: light-dark(#191919, #efefef);
   --ink-2: light-dark(#5c5c62, #a5a5ab);
-  --ink-3: light-dark(#707077, #8b8b92);
+  --ink-3: light-dark(#68686f, #95959c);
   --accent: light-dark(#1b64be, #6aabf1);
   --accent-fill: light-dark(#2370cd, #2370cd);
   --critical: light-dark(#b3261e, #ff8a80);
@@ -21,8 +22,8 @@
   --good: light-dark(#006c10, #53c556);
   --good-bg: light-dark(#e6f5e8, #14301a);
   --info-bg: light-dark(#eceef2, #2a2b2f);
-  --claude: light-dark(#f47230, #e76624);
-  --codex: light-dark(#00b894, #00a888);
+  --claude: light-dark(#e76624, #e76624);
+  --codex: light-dark(#00a085, #00a888);
   --antigravity: light-dark(#257de0, #338ced);
   --cursor: light-dark(#33343a, #d8d8dc);
   --other: light-dark(#77777f, #8b8b92);
@@ -98,7 +99,7 @@ label.check { display: inline-flex; align-items: center; gap: 8px; cursor: point
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 4s; } }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .empty { padding: 36px 20px; text-align: center; color: var(--ink-2); } .empty h3 { color: var(--ink); margin-bottom: 4px; }
-.note { display: flex; gap: 9px; padding: 9px 12px; border-radius: 7px; background: var(--info-bg); align-items: flex-start; } .note.warning { background: var(--warning-bg); } .note.critical { background: var(--critical-bg); } .note .icon { margin-top: 2px; }
+.note { display: flex; gap: 9px; padding: 9px 12px; border-radius: 7px; background: var(--info-bg); align-items: flex-start; } .note.warning { background: var(--warning-bg); } .note.critical { background: var(--critical-bg); } .note .icon { margin-top: 2px; } .note.gap { margin-bottom: 12px; }
 .section { margin-top: 22px; } .section > h2 { margin-bottom: 8px; }
 
 /* ---------- overview ---------- */
@@ -120,13 +121,13 @@ table.list td.fill { width: 45%; max-width: 0; } table.list td:first-child, tabl
 /* ---------- tree ---------- */
 .treebox { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-bottom: 16px; overflow: hidden; }
 .treehead, .node { display: grid; grid-template-columns: minmax(0, 1fr) 96px 92px 104px 96px 30px; align-items: center; column-gap: 10px; padding: 0 12px 0 14px; }
-.treehead { font-size: 12px; font-weight: 600; color: var(--ink-2); border-bottom: 1px solid var(--line); height: 32px; flex: none; }
+.treehead .icon { display: none; } .treehead { font-size: 12px; font-weight: 600; color: var(--ink-2); border-bottom: 1px solid var(--line); height: 32px; flex: none; }
 .tree { overflow-y: auto; flex: 1; min-height: 0; scrollbar-gutter: stable; }
 .treehead { scrollbar-gutter: stable; overflow: hidden; }
 .node { height: 46px; border: 0; width: 100%; background: none; text-align: left; cursor: pointer; position: relative; } .node:hover { background: var(--hover); } .node.sel { background: var(--selected); }
 .node.group { height: 34px; display: flex; gap: 7px; font-weight: 600; background: light-dark(#fafafb, #1d1d1e); border-bottom: 1px solid var(--line); border-top: 1px solid var(--line); margin-top: -1px; } .node.group .dim { font-weight: 400; }
 .node.file { height: 26px; cursor: default; font-size: 12.5px; } .node .name { display: flex; align-items: center; min-width: 0; height: 100%; }
-.node .kind { width: 20px; display: grid; place-items: center; flex: none; color: var(--ink-2); } .node .text { min-width: 0; padding-left: 9px; line-height: 1.32; } .node .title { font-weight: 600; } .node .second { font-size: 12px; color: var(--ink-2); }
+.node .kind { width: 20px; display: grid; place-items: center; flex: none; color: var(--ink-2); } .node .text { min-width: 0; padding-left: 9px; line-height: 1.32; } .node .title { font-weight: 600; } .node .text .badge { flex-shrink: 12; min-width: 28px; overflow: hidden; } .node .second { font-size: 12px; color: var(--ink-2); }
 .guide { width: 20px; align-self: stretch; flex: none; position: relative; } .guide.line::before, .guide.tee::before, .guide.end::before { content: ""; position: absolute; left: 10px; top: 0; bottom: 0; border-left: 1.5px solid var(--line-strong); } .guide.end::before { bottom: 50%; }
 .guide.tee::after, .guide.end::after { content: ""; position: absolute; left: 10px; top: 50%; width: 9px; border-top: 1.5px solid var(--line-strong); }
 .twisty { width: 20px; height: 24px; border: 0; background: none; padding: 0; cursor: pointer; flex: none; color: var(--ink-3); display: grid; place-items: center; border-radius: 4px; } .twisty:hover { background: var(--line); color: var(--ink); } .twisty .icon { width: 14px; height: 14px; transition: transform .1s; } .twisty.open .icon { transform: rotate(90deg); }
@@ -134,7 +135,7 @@ table.list td.fill { width: 45%; max-width: 0; } table.list td:first-child, tabl
 
 /* ---------- to-do ---------- */
 .todo { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 4px 10px; padding: 11px 14px 12px 14px; border-bottom: 1px solid var(--line); cursor: pointer; } .todo:last-child { border-bottom: 0; } .todo:hover { background: var(--hover); }
-.todo.inside { padding-left: 40px; } .todo .why { color: var(--ink-2); } .todo.closed { opacity: .6; } .todo .acts { display: flex; gap: 4px; align-items: center; }
+.todo.inside { padding-left: 40px; } .todo .why { color: var(--ink-2); } .todo.closed b { color: var(--ink-2); } .todo.closed .agent { opacity: .6; } .todo .acts { display: flex; gap: 4px; align-items: center; }
 .grouphead { display: flex; align-items: baseline; gap: 8px; margin: 20px 0 8px; } .grouphead .icon { align-self: center; } .grouphead p { color: var(--ink-2); }
 
 /* ---------- chats ---------- */
@@ -160,7 +161,7 @@ dialog .dhead { padding: 16px 20px 0; display: grid; gap: 9px; } dialog .dbody {
 .line { display: flex; gap: 10px; padding: 7px 2px; border-bottom: 1px solid var(--line); align-items: baseline; min-width: 0; } .line:last-child { border-bottom: 0; } .line .agent { align-self: center; } a.line, button.line { width: 100%; background: none; border-width: 0 0 1px; text-align: left; cursor: pointer; color: inherit; } button.line:hover { background: var(--hover); }
 
 /* ---------- messages of the app, tooltip, error ---------- */
-.toasts { position: fixed; right: 18px; bottom: 18px; z-index: 20; display: flex; flex-direction: column; gap: 9px; width: 360px; }
+.toasts { position: fixed; right: 18px; bottom: 18px; z-index: 20; display: flex; flex-direction: column; gap: 9px; width: min(360px, calc(100vw - 36px)); }
 .toast { background: var(--raised); border: 1px solid var(--line-strong); border-radius: 9px; box-shadow: 0 8px 26px #0003; padding: 11px 8px 11px 13px; display: grid; grid-template-columns: 20px minmax(0, 1fr) 28px; gap: 2px 10px; cursor: pointer; animation: rise .16s ease-out; } @keyframes rise { from { transform: translateY(8px); opacity: 0; } } .toast p { color: var(--ink-2); overflow-wrap: anywhere; }
 #tip { margin: 0; position: fixed; inset: auto; max-width: 440px; border: 0; border-radius: 7px; background: light-dark(#26272b, #3a3b40); color: #f3f3f5; padding: 7px 11px; font-size: 12.5px; line-height: 1.45; box-shadow: 0 5px 18px #0004; pointer-events: none; overflow-wrap: anywhere; } #tip strong { display: block; font-weight: 600; } #tip div { color: #cfd0d6; }
 #blazor-error-ui { display: none; position: fixed; inset: auto 0 0 0; background: var(--critical-bg); color: var(--critical); padding: 10px 24px; z-index: 40; }
@@ -168,8 +169,19 @@ dialog .dhead { padding: 16px 20px 0; display: grid; gap: 9px; } dialog .dbody {
 
 /* ---------- settings ---------- */
 .settings { max-width: 1060px; } .settings .card { padding: 14px 16px; } .settings .card.flush { padding: 0; overflow: hidden; } .settings .opts { display: grid; gap: 11px; } .settings .toolbar { display: flex; gap: 8px; padding: 11px 16px; border-bottom: 1px solid var(--line); align-items: center; }
+.repos { table-layout: fixed; } table.list.repos th:first-child { width: 104px; } table.list.repos th:nth-child(3) { width: 34%; } table.list.repos th:last-child { width: 100px; }
+.hint { display: flex; gap: 6px; margin-top: 4px; font-size: 12.5px; color: var(--warning); } .hint .icon { width: 13px; height: 13px; margin-top: 2px; }
 .pick { max-height: 380px; overflow-y: auto; border: 1px solid var(--line); border-radius: 7px; } .pick label { display: flex; gap: 10px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--line); cursor: pointer; } .pick label:last-child { border-bottom: 0; } .pick label:hover { background: var(--hover); }
 @media (max-width: 1240px) { .wide { display: none; } }
 @media (max-width: 1080px) { .treehead, .node { column-gap: 6px; } .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .agents { grid-template-columns: repeat(2, minmax(0, 1fr)); } .shell { grid-template-columns: 200px minmax(0, 1fr); } table.list th, table.list td { padding-left: 6px; padding-right: 6px; } .chats { grid-template-columns: minmax(200px, 270px) minmax(0, 1fr); } }
-@media (max-width: 1000px) { .mid { display: none; } }
+@media (max-width: 1000px) {
+  .mid, .unit { display: none; } .treehead .icon { display: block; } .treehead, .node { grid-template-columns: minmax(0, 1fr) 58px 58px 58px 88px 30px; }
+  .node .text .badge:has(.icon) { font-size: 0; gap: 0; padding: 1px 4px; min-width: 21px; }
+}
+@media (max-width: 860px) {
+  .shell { grid-template-columns: 160px minmax(0, 1fr); } .head { padding: 12px 16px 10px; } .body { padding-left: 16px; padding-right: 16px; }
+  .mid2, .last { display: none; } .treehead, .node { grid-template-columns: minmax(0, 1fr) 58px 58px 58px; }
+  .chats { grid-template-columns: minmax(170px, 210px) minmax(0, 1fr); } .facts2 { grid-template-columns: 100px minmax(0, 1fr); }
+  table.list th:first-child, table.list td:first-child { padding-left: 10px; } table.list th:last-child, table.list td:last-child { padding-right: 10px; } table.list.repos th:first-child { width: 90px; } table.list.repos th:last-child { width: 86px; }
+}
 @media (forced-colors: active) { .badge, .agent { border: 1px solid; } .meter .fill { background: Highlight; } }

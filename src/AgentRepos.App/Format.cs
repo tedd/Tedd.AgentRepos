@@ -44,6 +44,31 @@ static class Format
         return at.ToLocalTime().ToString(d.TotalDays < 6.5 ? "ddd HH:mm" : "ddd d MMM HH:mm", En);
     }
 
+    // ---------- worktrees ----------
+
+    /// <summary>A short name and the reason for a worktree whose folder cannot be read.</summary>
+    public static (string Badge, string Text) Missing(WorktreeInfo w) => w.Missing switch
+    {
+        WorktreeMissing.NoGitFile => ("no .git file", "The folder has no .git file. Git tools do not show the files in it."),
+        WorktreeMissing.NotReachable => ("drive not there", "The drive is not there now. The state of the files is not known."),
+        WorktreeMissing.NetworkPath => ("other computer", "The folder is on another computer. AgentRepos does not contact it, so the state of the files is not known."),
+        _ => ("folder missing", "The folder was deleted or moved. Git still lists the worktree.")
+    };
+
+    /// <summary>The state of the files. What was not read is never told as clean.</summary>
+    public static string Files(WorktreeInfo w) => !w.Exists ? Missing(w).Text
+        : w.StatusError is { } e ? "The files cannot be read: " + e.Trim().TrimEnd('.') + "." + (w.Work is { } old ? $" Last known state, {Ago(old.ReadAt)}: {ItemText.WorkState(old)}." : "")
+        : ItemText.WorkState(w.Work);
+
+    /// <summary>The number can be unknown (zero). There is at least one commit.</summary>
+    public static string DroppedTitle(int commits, string how = "removed by a reset") => ItemText.Count(Math.Max(1, commits), "commit") + " " + how;
+    public static string Dropped(int commits) => commits < 2 ? "No branch, remote or tag has it. Git can delete it after some weeks." : "No branch, remote or tag has them. Git can delete them after some weeks.";
+
+    public static string Guessed(string branch) => $"AgentRepos took {branch} as your local branch. Select yours.";
+
+    /// <summary>What is known about the copy on the server. The app never asks the server.</summary>
+    public static string RemoteCopy(BranchInfo b) => (b.RemoteCopyAt is { } at ? $"A fetch or push last wrote the remote copy on {Date(at)}." : "The commits were pushed or fetched.") + " AgentRepos does not know if the server still has them.";
+
     public static string DateSourceText(DateSource s) => s switch
     {
         DateSource.Reflog => "recorded by git", DateSource.WorktreeFolder => "time of the worktree folder", DateSource.AgentRecord => "from the record of the agent",

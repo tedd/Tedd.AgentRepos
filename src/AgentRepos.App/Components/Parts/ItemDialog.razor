@@ -23,7 +23,7 @@
         <div class="dbody" style="flex:1">
             @if (_d is null) { <div class="empty">@if (_gone) { <h3>This item does not exist any more.</h3><p>It was removed or renamed since then.</p> } else { <span class="spin" style="display:inline-block"></span> } </div> }
             else if (_tab == "commits") { @Commits }
-            else if (_tab == "files") { @Files }
+            else if (_tab == "files" && _d.Worktree?.Work is not null) { @Files }
             else if (_tab == "chats") { @Chats }
             else if (_tab == "evidence") { @Evidence }
             else { @Summary }
@@ -35,7 +35,7 @@
     DotNetObjectReference<ItemDialog>? _self;
     UiState.ItemRef? _ref;
     ItemDetails? _d;
-    bool _gone, _sync;
+    bool _gone, _sync, _focusTab;
     string _tab = "overview";
     CancellationTokenSource _load = new();
     RepoSnapshot? _shown;
@@ -45,7 +45,7 @@
 
     async Task OpenAsync()
     {
-        _ref = Ui.Item; _tab = _ref?.Tab ?? "overview"; _d = null; _gone = false; _sync = true;
+        _ref = Ui.Item; _tab = _ref?.Tab ?? "overview"; _d = null; _gone = false; _sync = true; _openProblem = null;
         StateHasChanged();
         if (_ref is not null) await LoadAsync();
     }
@@ -61,6 +61,8 @@
             var d = await Engine.GetDetailsAsync(item.RepoId, item.ItemKey, token);
             if (token.IsCancellationRequested) return;
             _d = d; _gone = d is null;
+            // The content of the open tab can be gone, for example when an agent removes the worktree.
+            if (d is not null && _tab switch { "files" => d.Worktree is not { Dirty: true, Work: not null }, "commits" => d.Commits.Count == 0, "chats" => d.Conversations.Count == 0, "evidence" => d.Attribution.Evidence.Count == 0, _ => false }) { _tab = "overview"; _focusTab = true; }
         }
         catch (OperationCanceledException) { return; }
         catch (Exception e) { AppLog.Error("details", e); _gone = true; }
@@ -73,6 +75,7 @@
     {
         if (first) { _self = DotNetObjectReference.Create(this); await RunJsAsync("ui.watchDialog", _dialog, _self); }
         if (_sync) { _sync = false; await RunJsAsync(_ref is null ? "ui.closeDialog" : "ui.openDialog", _dialog); }
+        if (_focusTab) { _focusTab = false; await RunJsAsync("ui.focus", "#item-overview"); }
     }
 
     [JSInvokable] public void OnDialogClosed() => Ui.CloseItem();
@@ -88,7 +91,7 @@
 
     RenderFragment Summary => @<div style="display:grid;gap:14px">
         @{ var a = _d!.Attribution; var b = _d.Branch; var w = _d.Worktree; }
-        @if (Risk is { } risk) { <div class="note @risk.Kind"><Icon Name="alert" /><div><b>@risk.Title</b><p>@risk.Text</p></div></div> }
+        @foreach (var risk in Risks()) { <div class="note @risk.Kind"><Icon Name="alert" /><div><b>@risk.Title</b><p>@risk.Text</p></div></div> }
         @if (_d.DeletionRisk is { } del && w is { Exists: true }) { <div class="note warning"><Icon Name="clock" /><div><b>The agent application can delete this folder by itself after @Format.Date(del).</b><p>The chat is archived. Commit or copy what you need before that date.</p></div></div> }
         @if (_d.Problem is not null) { <div class="note"><Icon Name="info" /><span>The commits were not read: @_d.Problem</span></div> }
         <dl class="facts2" style="margin:0">
@@ -105,15 +108,17 @@
                 @if (!b.IsLocalBranch) { <dt>Branch created</dt><dd>@Format.Date(b.CreatedAt) <span class="dim">(@Format.DateSourceText(b.CreatedSource))@(b.CreatedFrom is null ? "" : ", from " + b.CreatedFrom)</span></dd> }
                 @if (b.FormerNames.Count > 0) { <dt>Earlier names</dt><dd>@string.Join(", ", b.FormerNames)</dd> }
                 <dt>Last commit</dt><dd>@Format.Date(b.TipDate) <span class="dim">by @b.TipAuthor</span><div>@b.TipSubject</div></dd>
-                <dt>Remote</dt><dd>@(b.Upstream is null ? "No remote branch is set" : b.UpstreamGone ? b.Upstream + " was deleted on the server" : b.Upstream)</dd>
-                @if (b.HasOpenWork) { <dt>Compared</dt><dd>@ItemText.Count(b.Ahead, "commit") ahead of @Local, @b.Behind behind</dd> }
+                <dt>Remote</dt><dd>@(b.Upstream is null ? "No remote branch is set" : b.UpstreamGone ? b.Upstream + " was deleted on the server" : b.Upstream)@if (b is { UpstreamGone: false, RemoteCopyAt: not null }) { <div class="dim">@Format.RemoteCopy(b)</div> }</dd>
+                @if (b.HasOpenWork) { <dt>Compared</dt><dd>@ItemText.Count(b.Ahead, "commit") ahead of @(Local ?? "the local branch"), @b.Behind behind</dd> }
             }
             @if (w is not null)
             {
                 <dt>Folder</dt><dd><div class="row wrap"><span class="mono" style="overflow-wrap:anywhere">@w.Path</span>
-                    @if (w.Exists) { <button class="btn small" @onclick="() => Desktop.OpenInExplorer(w.Path)"><Icon Name="folder" />Open</button> } <button class="btn small" @onclick="() => Copy(w.Path)"><Icon Name="copy" />Copy path</button></div></dd>
+                    @if (w is { Exists: true } or { Missing: WorktreeMissing.NoGitFile }) { <button class="btn small" @onclick="() => _openProblem = UiState.OpenProblem(w.Path)"><Icon Name="folder" />Open</button> } <button class="btn small" @onclick="() => Copy(w.Path)"><Icon Name="copy" />Copy path</button></div>@if (_openProblem is not null) { <div role="status">@_openProblem.</div> }</dd>
                 @if (!w.IsMain) { <dt>Folder created</dt><dd>@Format.Date(w.CreatedAt) <span class="dim">(@Format.DateSourceText(w.CreatedSource))</span></dd> }
-                <dt>Files</dt><dd>@(!w.Exists ? "The folder is gone. Git still lists the worktree." : ItemText.WorkState(w.Work))@if (w.Work is { IsDirty: true, NewestChange: { } nc }) { <span class="dim">, last change @Format.Ago(nc)</span> }@if (w.Operation != GitOperation.None) { <div>@ItemText.Operation(w.Operation)</div> }</dd>
+                <dt>Files</dt><dd>@Format.Files(w)@if (w is { StatusError: null, Work: { IsDirty: true, NewestChange: { } nc } }) { <span class="dim">, last change @Format.Ago(nc)</span> }
+                    @if (w is { IsMain: false, Work: { IgnoredTotal: > 0 } ig }) { <div data-tip="@("Ignored files\n" + string.Join("\n", ig.Ignored) + (ig.IgnoredTotal > ig.Ignored.Count ? $"\nand {ig.IgnoredTotal - ig.Ignored.Count} more" : ""))">The folder also has @ItemText.Count(ig.IgnoredTotal, "ignored file")@(ig.Ignored.Count > 0 ? ", for example " + ig.Ignored[0] : "")@(ig.Ignored.FirstOrDefault()?.EndsWith('.') == true ? "" : ".") "git worktree remove" deletes @(ig.IgnoredTotal == 1 ? "it" : "them") without a question.</div> }
+                    @if (w is { Exists: true, HasSubmodules: true }) { <div>The folder has submodules. AgentRepos does not look for uncommitted files in them.</div> }@if (w.Operation != GitOperation.None) { <div>@ItemText.Operation(w.Operation)</div> }</dd>
             }
             @if (_d.Stash is { } st) { <dt>Stashed</dt><dd>@Format.Date(st.At)@(st.Branch is null ? "" : " on " + st.Branch)</dd> }
             @if (_d.Hidden is { } hi) { <dt>Saved</dt><dd>@Format.Date(hi.At)</dd><dt>Reference</dt><dd class="mono">@hi.Ref</dd> }
@@ -122,30 +127,40 @@
         @if (GitCommands.For(_d) is { Count: > 0 } commands)
         {
             <div><h3 style="margin-bottom:6px">Commands to copy</h3><p class="dim" style="margin-bottom:8px">AgentRepos never changes a repository. Run these in a terminal if you want to.</p>
-                @foreach (var (text, cmd) in commands.Where(c => c.Text is not null).Select(c => (c.Label, c.Text!))) { <div class="cmd"><div class="grow"><div>@text</div><code>@cmd</code></div><button class="btn small" @onclick="() => Copy(cmd)"><Icon Name="@(_copied == cmd ? "check" : "copy")" />@(_copied == cmd ? "Copied" : "Copy")</button></div> }
+                @foreach (var (text, cmd) in commands)
+                {
+                    <div class="cmd"><div class="grow"><div>@text</div>@if (cmd is null) { <div class="dim">The name has special characters, so there is no safe command to copy.</div> } else { <code>@cmd</code> }</div>
+                        @if (cmd is not null) { <button class="btn small" @onclick="() => Copy(cmd)"><Icon Name="@(_copied == cmd ? "check" : "copy")" />@(_copied == cmd ? "Copied" : "Copy")</button> }</div>
+                }
             </div>
         }
     </div>;
 
-    (string Kind, string Title, string Text)? Risk
+    IEnumerable<(string Kind, string Title, string Text)> Risks()
     {
-        get
+        var b = _d!.Branch; var w = _d.Worktree;
+        if (Main() is { } main) yield return main;
+        if (b?.DroppedTip is not null) yield return ("critical", Format.DroppedTitle(b.DroppedCommits), Format.Dropped(b.DroppedCommits));
+        else if (w?.DroppedTip is not null) yield return ("critical", Format.DroppedTitle(w.DroppedCommits, "left behind"), Format.Dropped(w.DroppedCommits));
+        if (w is { Exists: true, StatusError: not null }) yield return ("warning", "The state of the files is not known", Format.Files(w));
+        if (w is { Exists: false, Missing: not (WorktreeMissing.None or WorktreeMissing.Deleted) }) yield return ("warning", "AgentRepos cannot read this folder", Format.Missing(w).Text);
+
+        (string, string, string)? Main()
         {
-            var b = _d!.Branch; var w = _d.Worktree;
             int local = b is { HasOpenWork: true } ? ItemText.OwnUnpushed(b) : 0;
             if (w is { Dirty: true, IsMain: false, Work: { } work })
                 return ("critical", ItemText.Count(work.Total, "file") + (work.Total == 1 ? " is" : " are") + " not committed", (b?.IsMerged == true ? "The branch is merged, but these changes are not part of it. " : "") + "Only this folder has them. When the folder is deleted, git cannot restore them." + (local > 0 ? $" The branch also has {ItemText.Count(local, "commit")} that {(local == 1 ? "is" : "are")} only on this computer." : ""));
             if (w is { UniqueCommits: > 0, Branch: null }) return ("critical", ItemText.Count(w.UniqueCommits, "commit") + " on no branch", "Git deletes them some time after this worktree is removed or another commit is checked out.");
             if (_d.Hidden is not null) return ("critical", "This work is on no branch", "Codex saved it before it changed the repository. Normal git tools do not show it.");
             if (local > 0) return ("critical", ItemText.Count(local, "commit") + " only on this computer", "The branch is not merged into " + (Local ?? "a local branch") + " and " + (local == b!.Ahead ? "is not pushed." : "is pushed only in part."));
-            if (b is { HasOpenWork: true, Merge: not MergeState.Checking }) return ("warning", "Not merged into " + (Local ?? "a local branch"), "All commits are pushed, thus a copy is on the server.");
+            if (b is { HasOpenWork: true, Merge: not MergeState.Checking }) return ("warning", "Not merged into " + (Local ?? "a local branch"), "All commits are pushed. " + Format.RemoteCopy(b));
             return null;
         }
     }
 
     void MakeLocal(string branch) { var now = _d!.Repo.Snapshot.LocalBranches; Engine.UpdateRepo(_ref!.RepoId, r => r with { LocalBranches = [branch, .. now.Where(n => n != branch)] }); }
 
-    string? _copied;
+    string? _copied, _openProblem;
     async Task Copy(string text) { await Clipboard.Default.SetTextAsync(text); _copied = text; }
     static string ChatLink(long id) => "chats?chat=" + id;
 

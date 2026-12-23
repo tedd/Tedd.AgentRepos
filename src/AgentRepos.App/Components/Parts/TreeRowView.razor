@@ -13,18 +13,25 @@ else if (Row.Node is null)
 else
 {
     var n = Row.Node;
-    <div class="node @(Ui.Item?.ItemKey == n.Key ? "sel" : null)" role="button" tabindex="0" data-key="@n.Key" @onclick="Open" @onkeydown="OnKey">
+    <div class="node @(Ui.Item?.ItemKey == n.Key ? "sel" : null)" role="button" tabindex="0" data-key="@n.Key" @onclick="Open" @onkeydown="OnArrow" @onkeypress="OnKey" @onkeypress:preventDefault="true">
         <div class="name">@Guides()
-            @if (Row.Open is { } open) { <button class="twisty @(open ? "open" : null)" aria-label="@(open ? "Close" : "Open")" aria-expanded="@(open ? "true" : "false")" @onclick="() => OnToggle.InvokeAsync(n.Key)" @onclick:stopPropagation="true"><Icon Name="chevron" /></button> } else { <span class="guide"></span> }
+            @if (Row.Open is { } open) { <button class="twisty @(open ? "open" : null)" aria-label="@(open ? "Close" : "Open")" aria-expanded="@(open ? "true" : "false")" @onclick="() => OnToggle.InvokeAsync(n.Key)" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true" @onkeypress:stopPropagation="true"><Icon Name="chevron" /></button> } else { <span class="guide"></span> }
             @if (Kind is { } icon) { <span class="kind" data-tip="@KindTip"><Icon Name="@icon" /></span> }
             @if (Own) { <span class="kind" data-tip="@(n.Branch is null ? "The main folder of the repository" : "Your local branch\nAll other work is compared with it.")"><Icon Name="@(n.Branch is null ? "repo" : "branch")" /></span> } else { <AgentIcon Agent="@Agent" Level="@(n.Attribution.Creator?.Level ?? ClaimLevel.Certain)" Tip="@AgentTip" /> }
             <div class="text" data-tip="@Tip"><div class="row" style="gap:7px"><span class="title cut">@Title</span>@State</div><div class="second cut">@Second</div></div>
         </div>
-        <span>@if (Tree is { Dirty: true, Work: { } w }) { <Badge Kind="warning" Icon="file">@ItemText.Count(w.Total, "file")</Badge> } else if (Tree is { Exists: true, Work: not null }) { <span class="faint">clean</span> }</span>
-        <span>@if (n.Branch is { HasOpenWork: true } b) { @if (b.Merge == MergeState.Checking) { <span class="faint row" data-tip="AgentRepos looks for squash and rebase merges."><span class="spin"></span>checking</span> } else { <span>@ItemText.Count(b.Ahead, "commit")</span> } } else if (n.Worktree is { UniqueCommits: > 0 } d) { <Badge Kind="critical" Icon="commit" Tip="These commits are on no branch. Git deletes them some time after the worktree is removed.">@ItemText.Count(d.UniqueCommits, "commit")</Badge> }</span>
-        <span>@if (n.Branch is { HasOpenWork: true, Unpushed: > 0 } u) { <Badge Kind="critical" Icon="push" Tip="@($"{ItemText.Count(ItemText.OwnUnpushed(u), "commit")} only on this computer")">@ItemText.Count(ItemText.OwnUnpushed(u), "commit")</Badge> } else if (n.Branch is { HasOpenWork: true }) { <span class="faint">pushed</span> }</span>
-        <span class="dim" data-tip="@(n.LastActivity is null ? null : Format.Date(n.LastActivity))">@(n.LastActivity is null ? "" : Format.Ago(n.LastActivity))</span>
-        <span>@if (Folder is not null) { <button class="btn quiet square" aria-label="Open folder" data-tip="@("Open folder\n" + Folder)" @onclick="() => Desktop.OpenInExplorer(Folder)" @onclick:stopPropagation="true"><Icon Name="folder" /></button> }</span>
+        <span>@if (Tree is { } t)
+            {
+                @if (!t.Exists) { @if (n.Worktree is null) { <Badge Kind="warning" Icon="warning" Tip="@Format.Files(t)"><span class="unit">folder</span></Badge> } }
+                else if (t is { Dirty: true, Work: { } w }) { <Badge Kind="warning" Icon="@(t.StatusError is null ? "file" : "warning")" Tip="@(t.StatusError is null ? null : Format.Files(t))">@Num(w.Total, "file")</Badge> }
+                else if (t.StatusError is not null) { <Badge Kind="warning" Icon="warning" Tip="@Format.Files(t)"><span class="unit">unknown</span></Badge> }
+                else if (t.KnownClean) { <span class="faint">clean</span> }
+                else { <span class="faint" data-tip="The files were not read yet.">not read</span> }
+            }</span>
+        <span>@if (n.Branch is { HasOpenWork: true } b) { @if (b.Merge == MergeState.Checking) { <span class="faint row" data-tip="Checking\nAgentRepos looks for squash and rebase merges."><span class="spin"></span><span class="unit">checking</span></span> } else { <span>@Num(b.Ahead, "commit")</span> } } else if (n.Worktree is { UniqueCommits: > 0 } d) { <Badge Kind="critical" Icon="commit" Tip="These commits are on no branch. Git deletes them some time after the worktree is removed.">@Num(d.UniqueCommits, "commit")</Badge> }</span>
+        <span>@if (n.Branch is { HasOpenWork: true, Unpushed: > 0 } u) { <Badge Kind="critical" Icon="push" Tip="@($"{ItemText.Count(ItemText.OwnUnpushed(u), "commit")} only on this computer")">@Num(ItemText.OwnUnpushed(u), "commit")</Badge> } else if (n.Branch is { HasOpenWork: true } p) { <span class="faint" data-tip="@("Pushed\n" + Format.RemoteCopy(p))">pushed</span> }</span>
+        <span class="dim last" data-tip="@(n.LastActivity is null ? null : Format.Date(n.LastActivity))">@(n.LastActivity is null ? "" : Format.Ago(n.LastActivity))</span>
+        <span class="last">@if (Folder is not null) { <button class="btn quiet square" aria-label="Open folder" data-tip="@("Open folder\n" + Folder)" @onclick="() => Ui.OpenPath(Folder)" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true" @onkeypress:stopPropagation="true"><Icon Name="folder" /></button> }</span>
     </div>
 }
 @code {
@@ -37,7 +44,7 @@ else
     TreeNode N => Row.Node!;
     /// <summary>The worktree itself, or for a branch the one that has it checked out, so that uncommitted work is visible when the branch is closed.</summary>
     WorktreeInfo? Tree => N.Worktree ?? (Row.Open == false ? N.Children.FirstOrDefault(c => c.Worktree is not null)?.Worktree : null);
-    string? Folder => N.Worktree is { Exists: true } w ? w.Path : null;
+    string? Folder => N.Worktree is { Exists: true } or { Missing: WorktreeMissing.NoGitFile } ? N.Worktree.Path : null;
     string? Agent => N.Attribution.Creator?.Agent ?? (N.Worktree is null ? null : N.Attribution.Contributors.FirstOrDefault()?.Agent);
     /// <summary>The branches and the folder of the user. No agent is searched for them.</summary>
     bool Own => N.Branch is { IsLocalBranch: true } || N.Branch is null && N.Worktree is { IsMain: true };
@@ -60,16 +67,22 @@ else
         {
             @if (b.IsMerged) { <Badge Kind="good" Icon="merge" Tip="@ItemText.BranchState(b, View.Snapshot.LocalBranches.FirstOrDefault())">@(b.Merge switch { MergeState.MergedBySquash => "merged by squash", MergeState.MergedByRebase => "merged by rebase", MergeState.MergedEarlier => "merged earlier", _ => "merged" })</Badge> }
             else if (b.Merge == MergeState.NoCommits) { <Badge Tip="No commits of its own">empty</Badge> }
+            @if (b.DroppedTip is not null) { @Dropped(b.DroppedCommits) }
             @if (b is { HasOpenWork: true, Conflicts: true }) { <Badge Kind="warning" Icon="warning" Tip="A merge into the local branch gives conflicts now.">conflicts</Badge> }
         }
         else if (N.Worktree is { } w)
         {
-            @if (!w.Exists) { <Badge Kind="warning" Icon="warning" Tip="Git still lists this worktree, but the folder is gone. 'git worktree prune' removes the entry.">folder missing</Badge> }
-            @if (w.Detached) { <Badge Tip="No branch is checked out here">no branch</Badge> }
+            @if (!w.Exists) { <Badge Kind="warning" Icon="warning" Tip="@Format.Missing(w).Text">@Format.Missing(w).Badge</Badge> }
+            @if (w.Detached) { <Badge Tip="No branch is checked out here">no branch</Badge> } else if (w.Exists && View.Snapshot.Branches.All(x => x.Name != w.Branch)) { <Badge Tip="@($"The branch {w.Branch} has no commit yet.")">no commit yet</Badge> }
+            @if (w.DroppedTip is not null) { @Dropped(w.DroppedCommits, "left behind") }
             @if (w.Operation != GitOperation.None) { <Badge Kind="warning" Icon="warning">@ItemText.Operation(w.Operation).ToLowerInvariant()</Badge> }
             @if (w.Locked) { <Badge Tip="@w.LockReason">locked</Badge> }
         }
     </text>;
+
+    static RenderFragment Dropped(int n, string how = "removed by a reset") => @<Badge Kind="critical" Icon="commit" Tip="@(Format.DroppedTitle(n, how) + "\n" + Format.Dropped(n) + " Open the details for the command that brings " + (n < 2 ? "it" : "them") + " back.")">@Format.DroppedTitle(n, how)</Badge>;
+    /// <summary>Narrow windows show only the number.</summary>
+    static RenderFragment Num(int n, string unit) => @<text>@Format.Number(n)<span class="unit"> @(n == 1 ? unit : unit + "s")</span></text>;
 
     string AgentTip
     {
@@ -100,7 +113,7 @@ else
             else if (N.Worktree is { } w)
             {
                 l.Add(w.Path);
-                l.Add(!w.Exists ? "The folder is gone" : w.Work is null ? "Not read yet" : ItemText.WorkState(w.Work));
+                l.Add(Format.Files(w));
                 if (w.Work?.NewestChange is { } t && w.Dirty) l.Add("Newest changed file: " + Format.Date(t));
                 if (!w.IsMain && w.CreatedAt is not null) l.Add($"Created {Format.Date(w.CreatedAt)} ({Format.DateSourceText(w.CreatedSource)})");
             }
@@ -111,19 +124,22 @@ else
 
     string GroupName => Row.Group switch
     {
-        TreeGroup.LocalBranches => "Local branches", TreeGroup.OpenBranches => "Not merged", TreeGroup.DetachedWorktrees => "Worktrees without a branch", TreeGroup.MissingFolders => "Worktrees without a folder",
+        TreeGroup.LocalBranches => "Local branches", TreeGroup.OpenBranches => "Not merged", TreeGroup.MergedWithWork => "Merged or empty, with open work", TreeGroup.DetachedWorktrees => "Worktrees without a branch", TreeGroup.MissingFolders => "Worktree folders that cannot be read",
         TreeGroup.Stashes => "Stashes", TreeGroup.HiddenSnapshots => "Hidden snapshots", _ => "Merged"
     };
     string GroupTip => Row.Group switch
     {
         TreeGroup.LocalBranches => "Your own branches from Settings. All other work is compared with them.", TreeGroup.OpenBranches => "Branches with commits that are not in your local branches",
-        TreeGroup.DetachedWorktrees => "Folders of the repository in which no branch is checked out", TreeGroup.MissingFolders => "Git lists these worktrees, but their folders are gone",
-        TreeGroup.Stashes => "Changes that were put aside with 'git stash'", TreeGroup.HiddenSnapshots => "Commits that Codex saved outside of all branches. Normal git tools do not show them.", _ => "Nothing is lost when these branches are deleted"
+        TreeGroup.MergedWithWork => "The commits of these branches are in your local branches, or there are none. But the folder has uncommitted files or cannot be read, or a reset removed commits.",
+        TreeGroup.DetachedWorktrees => "Folders of the repository in which no branch is checked out", TreeGroup.MissingFolders => "Git lists these worktrees, but AgentRepos cannot read their folders",
+        TreeGroup.Stashes => "Changes that were put aside with 'git stash'", TreeGroup.HiddenSnapshots => "Commits that Codex saved outside of all branches. Normal git tools do not show them.", _ => "The work of these branches is in your local branches, or they have no commits. No uncommitted files are known."
     };
 
     static string StatusName(char c) => c switch { 'M' => "Changed", 'A' => "Added", 'D' => "Deleted", 'R' => "Renamed", 'U' => "Conflict", '?' => "New, not in git yet", _ => "Changed" };
     void Open() => Ui.Open(View.Config.Id, N.Key);
-    void OnKey(KeyboardEventArgs e) { if (e.Key is "Enter" or " ") Open(); else if (e.Key == "ArrowRight" && Row.Open == false || e.Key == "ArrowLeft" && Row.Open == true) _ = OnToggle.InvokeAsync(N.Key); }
+    // Enter and Space come as "keypress", because only there the browser can be told not to scroll without the loss of Tab.
+    void OnKey(KeyboardEventArgs e) { if (e.Key is "Enter" or " ") Open(); }
+    void OnArrow(KeyboardEventArgs e) { if (e.Key == "ArrowRight" && Row.Open == false || e.Key == "ArrowLeft" && Row.Open == true) _ = OnToggle.InvokeAsync(N.Key); }
 
     RenderFragment Guides() => @<text>@foreach (var g in Row.Guides) { <span class="guide @g.ToString().ToLowerInvariant()"></span> }</text>;
 }

@@ -16,7 +16,7 @@
     else
     {
         <div class="tiles">
-            <a class="card tile" href="todo" id="tile-risk"><span class="label"><Icon Name="alert" Class="critical" />At risk</span><div class="value">@_risk</div><div class="more">@(_risk == 0 ? Ui.Coverage.Text ?? "Nothing needs your attention now" + (_riskClosed == 0 ? "" : ". " + ItemText.Count(_riskClosed, "item") + (_riskClosed == 1 ? " is" : " are") + " done or snoozed") : "Only on this computer, in " + ItemText.Count(_riskRepos, "repository", "repositories") + (Ui.Gap is { } gap ? ". " + gap : ""))</div></a>
+            <a class="card tile" href="todo" id="tile-risk"><span class="label"><Icon Name="alert" Class="critical" />At risk</span><div class="value">@_risk</div><div class="more">@(_risk == 0 ? Ui.Coverage.Text ?? "Nothing needs your attention now" + (_riskClosed == 0 ? "" : ". " + ItemText.Count(_riskClosed, "item") + (_riskClosed == 1 ? " is" : " are") + " done or snoozed") : (_riskUnsure ? "Only on this computer or cannot be checked, in " : "Only on this computer, in ") + ItemText.Count(_riskRepos, "repository", "repositories") + (Ui.Gap is { } gap ? ". " + gap : ""))</div></a>
             <a class="card tile" href="todo?show=notmerged"><span class="label"><Icon Name="branch" />Not merged</span><div class="value">@_notMerged</div><div class="more">branches with work outside your local branches</div></a>
             <a class="card tile" href="todo?show=uncommitted"><span class="label"><Icon Name="file" />Uncommitted work</span><div class="value">@_dirty</div><div class="more">@(_dirty == 1 ? "folder" : "folders") with @ItemText.Count(_dirtyFiles, "changed file")@(_unknown > 0 ? $", {_unknown} cannot be read" : "")</div></a>
             <a class="card tile" href="settings"><span class="label"><Icon Name="repo" />Repositories</span><div class="value">@_repos</div><div class="more">@ItemText.Count(_branches, "branch", "branches"), @ItemText.Count(_worktrees, "worktree")</div></a>
@@ -75,6 +75,7 @@
     sealed record Row(RepoView View, int Branches, int Worktrees, int Files, int Unknown, string DirtyTip, int Open, int Unpushed, int Risk, DateTimeOffset? Last, List<(string, string)> Agents);
     List<Row> _rows = [];
     int _repos, _branches, _worktrees, _risk, _riskClosed, _riskRepos, _notMerged, _dirty, _dirtyFiles, _unknown;
+    bool _riskUnsure;
 
     protected override void OnInitialized() { base.OnInitialized(); Read(); }
     protected override void OnData() => Read();
@@ -83,7 +84,7 @@
     {
         var todo = Engine.Todo.Where(t => t.State == TodoState.Open && t.Urgency == Urgency.AtRisk).ToList();
         _riskClosed = Engine.Todo.Count(t => t.State != TodoState.Open && t.Urgency == Urgency.AtRisk);
-        _risk = todo.Count; _riskRepos = todo.Select(t => t.RepoId).Distinct().Count();
+        _risk = todo.Count; _riskUnsure = todo.Exists(t => t.Kind is TodoKind.StatusUnknown or TodoKind.WorktreeUnreachable); _riskRepos = todo.Select(t => t.RepoId).Distinct().Count();
         var perRepo = todo.CountBy(t => t.RepoId).ToDictionary();
         var tracked = Engine.TrackedAgents;
         var rows = Engine.Repos.Select(v =>

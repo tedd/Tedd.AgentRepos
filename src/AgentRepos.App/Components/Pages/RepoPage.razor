@@ -17,7 +17,7 @@ else
             </div>
         </div>
         @if (Engine.IsScanning(Id)) { <span class="spin" style="margin-top:9px" data-tip="Reading the repository"></span> }
-        <button class="btn" @onclick="() => Ui.OpenPath(s.Path)"><Icon Name="folder" />Open folder</button>
+        <button class="btn" @onclick="() => Ui.OpenPathAsync(s.Path)"><Icon Name="folder" />Open folder</button>
         <button class="btn square" aria-label="Read again" data-tip="Read again" @onclick="() => Engine.Refresh(Id)"><Icon Name="refresh" /></button>
     </div>
     <div class="body fixed">

@@ -43,7 +43,7 @@
             <div class="chathead">
                 <div class="row"><AgentIcon Agent="@_chat.Agent" /><h2 class="grow cut" id="chat-title">@(_chat.Title ?? "Chat without a title")</h2>
                     <label class="check dim" style="font-size:12.5px"><input type="checkbox" checked="@Ui.ShowTools" @onchange="ToggleToolsAsync" />Show tool calls</label>
-                    @if (_chat.SourcePath is { } src) { <button class="btn quiet square" aria-label="Show the file of the agent" data-tip="@("Show the file of the agent\n" + src)" @onclick="() => Ui.OpenPath(src)"><Icon Name="external" /></button> }</div>
+                    @if (_chat.SourcePath is { } src) { <button class="btn quiet square" aria-label="Show the file of the agent" data-tip="@("Show the file of the agent\n" + src)" @onclick="() => Ui.OpenPathAsync(src)"><Icon Name="external" /></button> }</div>
                 <div class="row wrap dim" style="font-size:12.5px;gap:3px 14px">
                     <span data-tip="@($"First message {Format.Date(_chat.StartedAt)}\nLast message {Format.Date(_chat.LastActiveAt)}")">@Format.Date(_chat.StartedAt)</span>
                     @if (_chat.Model is not null) { <span>@_chat.Model</span> }

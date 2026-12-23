@@ -130,7 +130,7 @@
         }
     }
 
-    RenderFragment Row(TodoItem t, bool inside) => @<div class="todo @(t.State == TodoState.Open ? null : "closed") @(inside ? "inside" : null)" @key="t.Key" role="button" tabindex="0" @onclick="() => Open(t)" @onkeypress='e => { if (e.Key is "Enter" or " ") Open(t); }' @onkeypress:preventDefault="true">
+    RenderFragment Row(TodoItem t, bool inside) => @<div class="todo @(t.State == TodoState.Open ? null : "closed") @(inside ? "inside" : null)" @key="t.Key" role="button" tabindex="0" @onclick="() => Open(t)" @onkeypress='e => { if (e.Key is "Enter" or " ") _ = Open(t); }' @onkeypress:preventDefault="true">
             <AgentIcon Agent="@(t.Attribution.Creator?.Agent ?? t.Attribution.Contributors.FirstOrDefault()?.Agent)" Level="@(t.Attribution.Creator?.Level ?? ClaimLevel.Certain)" Tip="@ItemText.CreatorTooltip(t.Attribution)" />
             <div style="min-width:0">
                 <div class="row wrap" style="gap:3px 8px"><b style="overflow-wrap:anywhere">@t.Title</b><Badge>@t.RepoName</Badge>
@@ -142,7 +142,7 @@
             </div>
             <div class="acts" @onclick:stopPropagation="true" @onkeypress:stopPropagation="true">
                 <span class="dim when" style="margin-right:8px;white-space:nowrap" data-tip="@("Last change\n" + Format.Date(t.LastActivity))">@(t.LastActivity is null ? "" : Format.Ago(t.LastActivity))</span>
-                @if (t.Path is { } path && t.Kind != TodoKind.CleanupMissingFolder) { <button class="btn quiet square" aria-label="Open folder" data-tip="@("Open folder\n" + path)" @onclick="() => Ui.OpenPath(path)"><Icon Name="folder" /></button> }
+                @if (t.Path is { } path && t.Kind != TodoKind.CleanupMissingFolder) { <button class="btn quiet square" aria-label="Open folder" data-tip="@("Open folder\n" + path)" @onclick="() => Ui.OpenPathAsync(path)"><Icon Name="folder" /></button> }
                 @if (t.State == TodoState.Open)
                 {
                     <button class="btn quiet square" aria-label="Remind me in a week" data-tip="Remind me in a week\nThe item comes back earlier if it changes." disabled="@_marking.Contains(t.Key)" @onclick="() => MarkAsync([t], TodoState.Snoozed)"><Icon Name="clock" /></button>
@@ -182,10 +182,11 @@
         await RunJsAsync("ui.focus", f);
     }
 
-    void Open(TodoItem t)
+    Task Open(TodoItem t)
     {
         // A folder that no repository lists has no details. Its content is all that there is.
-        if (t.Kind == TodoKind.OrphanFolder) { if (t.Path is not null) Ui.OpenPath(t.Path); }
-        else Ui.Open(t.RepoId, t.ItemKey);
+        if (t.Kind == TodoKind.OrphanFolder) return t.Path is null ? Task.CompletedTask : Ui.OpenPathAsync(t.Path);
+        Ui.Open(t.RepoId, t.ItemKey);
+        return Task.CompletedTask;
     }
 }

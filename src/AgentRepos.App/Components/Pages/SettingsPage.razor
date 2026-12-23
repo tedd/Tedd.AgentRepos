@@ -99,7 +99,7 @@
         <h2>Status</h2>
         <div class="card"><dl class="facts2" style="margin:0">
             <dt>Change detection</dt><dd>@if (Engine.MonitorStatus.Count == 0) { <text>Not started. It starts with the first monitored repository.</text> } @foreach (var v in Engine.MonitorStatus) { <div>@v.Volume @v.Method@(v.Problem is null ? "" : ": " + v.Problem)</div> }</dd>
-            <dt>Data folder</dt><dd><span class="mono">@AppFolders.Data</span> <button class="btn small" @onclick="() => Ui.OpenPath(AppFolders.Data)">Open</button></dd>
+            <dt>Data folder</dt><dd><span class="mono">@AppFolders.Data</span> <button class="btn small" @onclick="() => Ui.OpenPathAsync(AppFolders.Data)">Open</button></dd>
             <dt>Version</dt><dd>@typeof(MauiProgram).Assembly.GetName().Version?.ToString(3)</dd>
         </dl></div>
     </section>

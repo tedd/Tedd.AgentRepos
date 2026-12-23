@@ -88,16 +88,17 @@ public sealed class UiState
     }
 
     /// <summary>Opens a folder, or shows a file, in Explorer. The path can be gone since the last scan. Then a message in the window says so.</summary>
-    public void OpenPath(string path)
+    public async Task OpenPathAsync(string path)
     {
-        if (OpenProblem(path) is not { } problem) return;
+        if (await OpenProblemAsync(path) is not { } problem) return;
         lock (_lock) _messages.RemoveAll(m => m.Notice is { Route: "" } n && n.Text == path);
         Say(new("", problem, path, null, "", DateTimeOffset.Now, []));
     }
 
+    /// <summary>Not on the thread of the page: a drive that is not there can need many seconds for an answer.</summary>
     /// <returns>Null when Explorer opens the path, else the reason.</returns>
-    public static string? OpenProblem(string path) =>
-        Desktop.OpenInExplorer(path) ? null : Path.Exists(path) ? "Explorer cannot open this" : "This does not exist now";
+    public static Task<string?> OpenProblemAsync(string path) => Task.Run(() =>
+        Desktop.OpenInExplorer(path) ? null : Path.Exists(path) ? "Explorer cannot open this" : "This does not exist now");
 
     public void Dismiss(int id)
     {

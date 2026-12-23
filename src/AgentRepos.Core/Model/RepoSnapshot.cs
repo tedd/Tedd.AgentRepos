@@ -78,7 +78,6 @@ public sealed record BranchInfo
     public DateTimeOffset? TipDate { get; init; }
     public string TipSubject { get; init; } = "";
     public string TipAuthor { get; init; } = "";
-    public string TipAuthorEmail { get; init; } = "";
     public string? Upstream { get; init; }
     /// <summary>The upstream was deleted. Typical after a merged pull request.</summary>
     public bool UpstreamGone { get; init; }

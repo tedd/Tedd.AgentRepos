@@ -29,7 +29,7 @@ public sealed partial class RepoReader
     /// <summary>One process for all refs. Never --all or all refs: Codex keeps thousands of its own below refs/codex.</summary>
     async Task<RefList> ReadRefsAsync(GitLayout at, CancellationToken ct)
     {
-        const string format = "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(symref)%00%(committerdate:unix)%00%(upstream)%00%(authorname)%00%(authoremail:trim)%00%(contents:subject)";
+        const string format = "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(symref)%00%(committerdate:unix)%00%(upstream)%00%(authorname)%00%(*objectname)%00%(contents:subject)";
         var text = await _git.ReadAsync(WorkDir(at), ["for-each-ref", format, "refs/heads", "refs/remotes", "refs/tags", "refs/codex/snapshots"], ct: ct).ConfigureAwait(false);
         var oids = new Dictionary<string, string>(StringComparer.Ordinal);
         var branches = new List<BranchInfo>(); var snapshots = new List<HiddenWork>(); string? originHead = null;
@@ -44,9 +44,9 @@ public sealed partial class RepoReader
                 continue;
             }
             if (f[3].Length > 0 && name.StartsWith("refs/remotes/", StringComparison.Ordinal)) { if (name == Origin + "HEAD") originHead = f[3]; continue; }
-            oids[name] = oid;
+            oids[name] = f[7].Length > 0 ? f[7] : oid; // an annotated tag is an object of its own: take its commit
             if (name.StartsWith(Heads, StringComparison.Ordinal))
-                branches.Add(new() { Name = name[Heads.Length..], Tip = oid, TipDate = GitFiles.Unix(f[4]), Upstream = f[5].Length == 0 ? null : f[5], TipAuthor = f[6], TipAuthorEmail = f[7], TipSubject = f[8] });
+                branches.Add(new() { Name = name[Heads.Length..], Tip = oid, TipDate = GitFiles.Unix(f[4]), Upstream = f[5].Length == 0 ? null : f[5], TipAuthor = f[6], TipSubject = f[8] });
         }
         // git prints the upstream also when it is gone. %(upstream:track) would tell, but it counts commits for each branch.
         for (int i = 0; i < branches.Count; i++)

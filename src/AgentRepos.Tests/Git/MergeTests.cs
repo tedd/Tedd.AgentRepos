@@ -354,6 +354,80 @@ public sealed class MergeRefreshTests : IDisposable
         Assert.Null(_cache.GetOpenBefore(_cache.Keys.Single(), s.Branches.Single(b => b.Name == "open").Tip)); // unknown is not stored: a later fetch can bring the rest
     }
 
+    [Theory]
+    [InlineData("tree:0", false)] [InlineData("blob:none", true)]
+    public async Task A_clone_without_the_old_folders(string filter, bool complete)
+    {
+        for (int i = 0; i < 3; i++) _repo.Commit("next", ("c.txt", $"n{i}\n"));
+        _repo.Run("config", "uploadpack.allowFilter", "true");
+        _repo.RunIn(_dir.Path, "clone", "-q", "--filter=" + filter, "file:///" + _repo.Path.Replace('\\', '/'), "partial");
+        var folder = _dir["partial"];
+        foreach (var name in (string[])["mine", "own"])
+        {
+            _repo.RunIn(folder, "switch", "-q", "-c", name, "main"); _repo.CommitIn(folder, name + " 1", (name + ".txt", "1")); _repo.CommitIn(folder, name + " 2", (name + "2.txt", "1"));
+            _repo.RunIn(folder, "switch", "-q", "main");
+        }
+        _repo.RunIn(folder, "merge", "-q", "--squash", "own"); var squash = _repo.CommitIn(folder, "squash");
+        _repo.RunIn(folder, "branch", "--no-track", "old", "origin/open");
+        var c = new RepoConfig { Id = "r2", Path = folder };
+        var s = await _reader.ResolveMergesAsync(c, await _reader.ReadAsync(c, null, RefreshScope.Everything, _cache, Ct), _cache, Ct);
+        Assert.Equal([("main", MergeState.Integration), ("mine", MergeState.NotMerged), ("old", MergeState.NotMerged), ("own", MergeState.MergedBySquash)], s.Branches.Select(b => (b.Name, b.Merge)));
+        Assert.Equal((squash, complete), (s.Branches[3].MergedCommit, s.Error is null));
+    }
+
+    /// <summary>The newest branch needs only the commits after the damage, the old one needs all of them.</summary>
+    [Fact]
+    public async Task One_damaged_old_commit_does_not_stop_the_test()
+    {
+        var damaged = _repo.Commit("damaged", ("c.txt", "2\n"));
+        _repo.Commit("next", ("c.txt", "3\n"));
+        _repo.Run("switch", "-q", "-c", "late"); _repo.Commit("l1", ("late.txt", "1")); _repo.Commit("l2", ("late.txt", "2"));
+        _repo.Run("switch", "-q", "-c", "later", "main"); _repo.Commit("k1", ("k.txt", "1")); _repo.Commit("k2", ("k.txt", "2"));
+        _repo.Run("switch", "-q", "main"); _repo.Run("merge", "-q", "--squash", "later"); var squash = _repo.Commit("squash later"); _repo.Commit("again", ("k.txt", "3"));
+        var tip = _repo.Run("rev-parse", "main"); var tree = _repo.Run("rev-parse", damaged + "^{tree}");
+        string file = Path.Combine(_repo.Git, "objects", tree[..2], tree[2..]), away = _dir["away"];
+        File.Move(file, away);
+        await Refresh();
+        BranchInfo Get(string name) => _last!.Branches.Single(b => b.Name == name);
+        Assert.Equal([MergeState.NotMerged, MergeState.MergedEarlier, MergeState.NotMerged, MergeState.MergedBySquash], new[] { "late", "later", "open", "squashed" }.Select(n => Get(n).Merge));
+        Assert.Equal((squash, RepoState.Ok), (Get("later").MergedCommit, _last!.State));
+        Assert.StartsWith("The merge test is not complete: ", _last.Error);
+        var key = _cache.Keys.Single();
+        Assert.NotNull(_cache.Get(key, Get("late").Tip, tip)); Assert.Null(_cache.Get(key, Get("open").Tip, tip)); // the merge can be in a commit that git did not reach
+
+        await Refresh();
+        Assert.StartsWith("The merge test is not complete: ", _last.Error);
+        Assert.DoesNotContain(_calls, c => c is "cherry" or "merge-tree"); // not in each refresh
+        File.Move(away, file);
+        _reader = Reader();
+        Assert.Equal((MergeState.NotMerged, null), ((await Refresh()).Open.Merge, _last.Error));
+        Assert.NotNull(_cache.Get(key, Get("open").Tip, tip));
+    }
+
+    [Fact]
+    public async Task A_step_that_takes_too_long_does_not_stop_the_others()
+    {
+        _repo.Run("switch", "-q", "-c", "away", "main"); _repo.Commit("a long title for this work", ("away.txt", "1")); _repo.Run("reset", "-q", "--hard", "main"); _repo.Run("switch", "-q", "main");
+        _reader = GitRepo.Reader(_dir, out var git);
+        // The log of the whole branch main, and the search for copies of the commits that the reset took away
+        git.Started = a => { if (a.Contains("--first-parent") || a.Contains("20000")) throw new TimeoutException("too long"); };
+        var (open, squashed) = await Refresh();
+        Assert.Equal((MergeState.NotMerged, null, MergeState.MergedBySquash), (open.Merge, open.Conflicts, squashed.Merge)); // the trial merge into the last commit needs no log
+        Assert.Equal((MergeState.Checking, "The merge test is not complete: too long"), (_last!.Branches.Single(b => b.Name == "away").Merge, _last.Error));
+        _reader = Reader(); (open, _) = await Refresh();
+        Assert.Equal((MergeState.NotMerged, false, 1, null), (open.Merge, open.Conflicts, _last.Branches.Single(b => b.Name == "away").DroppedCommits, _last.Error));
+    }
+
+    [Fact]
+    public async Task Without_a_place_for_temporary_objects_the_answer_is_not_merged()
+    {
+        _dir.Write("scratch", "a file in place of the folder");
+        var (open, squashed) = await Refresh();
+        Assert.Equal((MergeState.NotMerged, MergeState.NotMerged, RepoState.Ok), (open.Merge, squashed.Merge, _last!.State));
+        Assert.StartsWith("The merge test is not complete: ", _last.Error);
+        Assert.Equal(0, _cache.Count);
+    }
+
     [Fact]
     public async Task Cancel_leaves_no_temporary_objects()
     {

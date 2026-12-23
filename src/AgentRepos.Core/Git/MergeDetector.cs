@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using AgentRepos.Core.Model;
 
@@ -41,7 +43,7 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
         _open.AddOrUpdate(key, _ => [result], (_, old) => [result, .. old.Where(o => o.Base != result.Base).Take(3)]);
 
     /// <summary>Tests that failed or took too long, with the time. On a busy computer that can happen to each branch, so the cache must not have the result.</summary>
-    readonly ConcurrentDictionary<string, DateTime> _failed = new(StringComparer.Ordinal);
+    readonly ConcurrentDictionary<string, (DateTime At, string? Reason)> _failed = new(StringComparer.Ordinal);
     static readonly TimeSpan RetryAfter = TimeSpan.FromHours(1);
     static readonly MergeVerdict Unknown = new(MergeState.NotMerged, null, null);
 
@@ -50,7 +52,7 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
     {
         var keep = tips.Select(t => commonDir + "|" + t).ToHashSet(StringComparer.Ordinal);
         foreach (var k in _open.Keys) if (k.StartsWith(commonDir + "|", StringComparison.Ordinal) && !keep.Contains(k)) _open.TryRemove(k, out _);
-        foreach (var (k, time) in _failed) if (DateTime.UtcNow - time > RetryAfter) _failed.TryRemove(k, out _);
+        foreach (var (k, failed) in _failed) if (DateTime.UtcNow - failed.At > RetryAfter) _failed.TryRemove(k, out _);
     }
 
     /// <summary>Files are compared by the hash of their path (FNV-1a). It is stored, so it must be the same in each run. A false match only leads to a test that was not necessary.</summary>
@@ -73,22 +75,23 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
     /// <param name="tips">Commits that are not in the base, with the number of commits that the base lacks.</param>
     /// <param name="before">The stored verdict of a tip that was not merged into an earlier base, see <see cref="IMergeCache.GetOpenBefore"/>.</param>
     /// <param name="report">Called for each tip as soon as its result is known, from any thread. False = the test failed, do not store the verdict.</param>
-    public async Task DetectAsync(string workDir, string commonDir, string baseOid, IReadOnlyList<(string Tip, int Ahead)> tips, Func<string, (string BaseTip, MergeVerdict Verdict)?> before, Action<string, MergeVerdict, bool> report, CancellationToken ct)
+    /// <returns>Why the test was not possible for some of the tips. Null: it was possible, or the drive does not permit it.</returns>
+    public async Task<string?> DetectAsync(string workDir, string commonDir, string baseOid, IReadOnlyList<(string Tip, int Ahead)> tips, Func<string, (string BaseTip, MergeVerdict Verdict)?> before, Action<string, MergeVerdict, bool> report, CancellationToken ct)
     {
-        if (tips.Count == 0) return;
+        if (tips.Count == 0) return null;
         string Key(string tip) => commonDir + "|" + tip;
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = GitRunner.MaxBackground, CancellationToken = ct };
-        List<BaseCommit>? baseLog = null;
-        void Fail(string tip) { _failed[Key(tip) + "|" + baseOid] = DateTime.UtcNow; report(tip, Unknown, false); }
-        var again = tips.ToLookup(t => _failed.TryGetValue(Key(t.Tip) + "|" + baseOid, out var time) && DateTime.UtcNow - time < RetryAfter);
-        foreach (var t in again[true]) report(t.Tip, Unknown, false);
+        List<BaseCommit>? baseLog = null; string? gap = null, problem = null;
+        void Fail(string tip, string? reason = "Git cannot read all commits and files of a branch.") { problem ??= reason; _failed[Key(tip) + "|" + baseOid] = (DateTime.UtcNow, reason); report(tip, Unknown, false); }
+        var again = tips.ToLookup(t => _failed.TryGetValue(Key(t.Tip) + "|" + baseOid, out var failed) && DateTime.UtcNow - failed.At < RetryAfter);
+        foreach (var t in again[true]) { problem ??= _failed.GetValueOrDefault(Key(t.Tip) + "|" + baseOid).Reason; report(t.Tip, Unknown, false); }
         tips = again[false].ToList();
 
         // 0. Branches that are not touched by what is new in the base.
         foreach (var t in tips) if (!_open.ContainsKey(Key(t.Tip)) && before(t.Tip) is { } b && FilesOf(b.Verdict) is { } files) Remember(Key(t.Tip), new(b.BaseTip, files, b.Verdict));
         if (tips.Any(t => _open.ContainsKey(Key(t.Tip))))
         {
-            baseLog = await ReadBaseLogAsync(workDir, baseOid, ct).ConfigureAwait(false);
+            (baseLog, gap) = await ReadBaseLogAsync(workDir, baseOid, ct).ConfigureAwait(false);
             var position = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int i = 0; i < baseLog.Count; i++) position[baseLog[i].Commit] = i;
             var rest = new List<(string, int)>();
@@ -105,15 +108,17 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
         // 1. Per branch: patch-equivalence of its commits, then the files that it changed since the merge base.
         // Test = the commit for the trial merges, usually the tip.
         bool shallow = File.Exists(Path.Combine(commonDir, "shallow"));
-        var open = new ConcurrentBag<(string Tip, string Test, HashSet<int> Files)>();
+        // Sure = git compared the commits. If not, "not merged" is no answer, but the trial merges can still find the work.
+        var open = new ConcurrentBag<(string Tip, string Test, HashSet<int> Files, bool Sure)>();
         await Parallel.ForEachAsync(tips, parallel, async (t, c) =>
         {
             try
             {
+                bool sure = true;
                 if (t.Ahead <= MaxCherryCommits)
                 {
                     var all = await HasAllPatchesAsync(workDir, baseOid, t.Tip, c).ConfigureAwait(false);
-                    if (all is null) { Fail(t.Tip); return; } // the branch or its objects are gone
+                    sure = all is not null; // else an object is gone, of the branch or of an old commit in the base
                     if (all == true) { report(t.Tip, new(MergeState.MergedByRebase, Tip(baseOid), null), true); return; }
                 }
                 var (files, unrelated) = await ChangedFilesAsync(workDir, baseOid, t.Tip, c).ConfigureAwait(false);
@@ -125,7 +130,7 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
                     return;
                 }
                 if (files is null) { Fail(t.Tip); return; }
-                if (files.Count > 0) { open.Add((t.Tip, t.Tip, files)); return; }
+                if (files.Count > 0) { open.Add((t.Tip, t.Tip, files, sure)); return; }
 
                 // The branch equals the base at the last common commit. Either it undid its own changes, and then the commits are still only here,
                 // or the base was merged into the branch after it had got the work: then test the last own commit in place of the merge.
@@ -137,36 +142,36 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
                 if (own != t.Tip && await ChangedFilesAsync(workDir, baseOid, own, c).ConfigureAwait(false) is { Files: { Count: > 0 } changed })
                 {
                     var others = await StepAsync(workDir, [.. ownCommits, "^" + own, "--", ":/"], c).ConfigureAwait(false);
-                    if (others is { Ok: true, Out.Length: 0 }) { open.Add((t.Tip, own, changed)); return; }
+                    if (others is { Ok: true, Out.Length: 0 }) { open.Add((t.Tip, own, changed, sure)); return; }
                 }
-                report(t.Tip, NotMerged(Key(t.Tip), baseOid, [], false), true);
+                if (sure) report(t.Tip, NotMerged(Key(t.Tip), baseOid, [], false), true); else Fail(t.Tip);
             }
             catch (Exception x) when (x is GitMissingException or DirectoryNotFoundException) { report(t.Tip, Unknown, false); }
         }).ConfigureAwait(false);
-        if (open.IsEmpty) return;
+        if (open.IsEmpty) return problem;
         // Without the protection of step 3 only the comparison of commits is possible
-        if (!git.CanProtect(commonDir)) { foreach (var o in open) Fail(o.Tip); return; }
+        if (!git.CanProtect(commonDir)) { foreach (var o in open) Fail(o.Tip, null); return problem; }
 
         // 2. Base commits that touched ALL files of a branch: only those can be its squash merge. One log for all branches.
-        baseLog ??= await ReadBaseLogAsync(workDir, baseOid, ct).ConfigureAwait(false);
+        if (baseLog is null) (baseLog, gap) = await ReadBaseLogAsync(workDir, baseOid, ct).ConfigureAwait(false);
+        if (baseLog.Count == 0) { foreach (var o in open) Fail(o.Tip, gap); return problem; }
         var byFile = new Dictionary<int, List<int>>();
         var wanted = open.SelectMany(o => o.Files).ToHashSet();
         for (int i = 0; i < baseLog.Count; i++) foreach (var f in baseLog[i].Files) if (wanted.Contains(f)) (byFile.TryGetValue(f, out var l) ? l : byFile[f] = []).Add(i);
-        var plan = open.Select(o => (o.Tip, o.Test, o.Files, Candidates: Candidates(o.Files, baseLog, byFile))).ToList();
+        var plan = open.Select(o => (o.Tip, o.Test, o.Files, o.Sure, Candidates: Candidates(o.Files, baseLog, byFile))).ToList();
 
         // 3. All merges in a few processes. merge-tree writes trees and blobs: they go to a folder of the app. It also updates the
         // write time of objects that exist already in the repository, so it must run without the right to write there.
         var scratch = Path.Combine(scratchFolder, "merge-" + Guid.NewGuid().ToString("N")[..12]);
-        CleanUp();
-        Directory.CreateDirectory(scratchFolder);
-        LowIntegrityProcess.CreateWritableFolder(scratch);
+        try { CreateScratch(scratch, commonDir, baseOid); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or Win32Exception) // no space or no right to write
+        {
+            Delete(scratch);
+            foreach (var o in open) Fail(o.Tip, x.Message);
+            return problem;
+        }
         try
         {
-            // An empty repository with the objects of the real one, without its configuration and attributes: a merge driver must not start, and without it the merge would fail
-            foreach (var folder in (string[])["objects", "refs"]) Directory.CreateDirectory(Path.Combine(scratch, folder));
-            File.WriteAllText(Path.Combine(scratch, "HEAD"), "ref: refs/heads/none\n");
-            File.WriteAllText(Path.Combine(scratch, "config"), baseOid.Length == 40 ? "[core]\n\trepositoryformatversion = 0\n\tbare = true\n" : "[core]\n\trepositoryformatversion = 1\n\tbare = true\n[extensions]\n\tobjectformat = sha256\n");
-            if (shallow) File.Copy(Path.Combine(commonDir, "shallow"), Path.Combine(scratch, "shallow"));
             var env = new Dictionary<string, string>
             {
                 ["GIT_DIR"] = scratch, ["GIT_ATTR_NOSYSTEM"] = "1", ["GIT_CONFIG_COUNT"] = "2",
@@ -193,11 +198,14 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
                     }
                     if (tip is { Ok: true, Clean: true } && tip.Tree == baseLog[0].Tree) { report(b.Tip, new(MergeState.MergedBySquash, commit ?? Tip(baseOid), null), true); continue; }
                     if (commit is not null) { report(b.Tip, new(MergeState.MergedEarlier, commit, null), true); continue; }
-                    if (tip.Ok) report(b.Tip, NotMerged(Key(b.Tip), baseOid, b.Files, !tip.Clean), true); else Fail(b.Tip);
+                    if (!tip.Ok || !b.Sure) Fail(b.Tip);
+                    else if (gap is not null && !await HasAllSinceForkAsync(workDir, baseOid, b.Test, baseLog, c).ConfigureAwait(false)) Fail(b.Tip, gap);
+                    else report(b.Tip, NotMerged(Key(b.Tip), baseOid, b.Files, !tip.Clean), true);
                 }
             }).ConfigureAwait(false);
         }
         finally { Delete(scratch); }
+        return problem;
     }
 
     static List<int> Candidates(HashSet<int> files, List<BaseCommit> baseLog, Dictionary<int, List<int>> byFile)
@@ -266,12 +274,36 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
     async Task<bool?> IsAncestorAsync(string workDir, string commit, string of, CancellationToken ct) =>
         (await StepAsync(workDir, ["merge-base", "--is-ancestor", commit, of], ct).ConfigureAwait(false))?.ExitCode switch { 0 => true, 1 => false, _ => null };
 
-    async Task<List<BaseCommit>> ReadBaseLogAsync(string workDir, string baseOid, CancellationToken ct)
+    /// <summary>The log has all commits of the base that the branch does not have, although git did not reach its end.</summary>
+    async Task<bool> HasAllSinceForkAsync(string workDir, string baseOid, string tip, List<BaseCommit> baseLog, CancellationToken ct) =>
+        await StepAsync(workDir, ["rev-list", "--count", "--first-parent", baseOid, "^" + tip], ct).ConfigureAwait(false) is { Ok: true } n && int.TryParse(n.Out, CultureInfo.InvariantCulture, out int count) && count <= baseLog.Count;
+
+    /// <returns>
+    /// Gap: why the log ends too early. A partial clone does not have the old folders, an old object can be damaged, and a very large repository can need too much time.
+    /// git prints a commit only when it knows all of its files. So the newest commits are there also then, and they are enough for most branches.
+    /// </returns>
+    async Task<(List<BaseCommit> Log, string? Gap)> ReadBaseLogAsync(string workDir, string baseOid, CancellationToken ct)
     {
         // First-parent: a squash merge is one commit on the base's own line; -m also lists what a true merge brought in.
-        var o = await git.ReadAsync(workDir, ["log", "--first-parent", "-m", "--max-count=" + MaxBaseCommits, "--no-renames", "--name-only", "-z", "--format=%x01%H %T", baseOid, "--"], background: true, ct: ct).ConfigureAwait(false);
+        string[] args = ["log", "--first-parent", "-m", "--max-count=" + MaxBaseCommits, "--no-renames", "--name-only", "-z", "--format=%x01%H %T", baseOid, "--"];
+        string gap; List<BaseCommit> list = [];
+        try
+        {
+            var r = await git.RunAsync(workDir, args, background: true, ct: ct).ConfigureAwait(false);
+            list = ParseBaseLog(r.Out);
+            if (r.Ok) return (list, null);
+            gap = GitFailedException.Of(args, r).Message;
+        }
+        catch (TimeoutException x) { gap = x.Message; }
+        // The tip alone, without its files: enough for the trial merge into it
+        if (list.Count == 0 && await StepAsync(workDir, ["log", "--max-count=1", "--format=%x01%H %T", baseOid, "--"], ct).ConfigureAwait(false) is { Ok: true } tip) list = ParseBaseLog(tip.Out);
+        return (list, gap);
+    }
+
+    static List<BaseCommit> ParseBaseLog(string log)
+    {
         var list = new List<BaseCommit>();
-        var all = o.AsSpan();
+        var all = log.AsSpan();
         foreach (var record in all.Split(Rec))
         {
             // "<commit> <tree>\0[\n]file\0file\0..."
@@ -326,6 +358,21 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
     }
 
     // ---------- scratch folder ----------
+
+    /// <summary>
+    /// An empty repository with the objects of the real one, without its configuration and attributes: a merge driver must not start, and without it the
+    /// merge would fail.
+    /// </summary>
+    void CreateScratch(string scratch, string commonDir, string baseOid)
+    {
+        CleanUp();
+        Directory.CreateDirectory(scratchFolder);
+        LowIntegrityProcess.CreateWritableFolder(scratch);
+        foreach (var folder in (string[])["objects", "refs"]) Directory.CreateDirectory(Path.Combine(scratch, folder));
+        File.WriteAllText(Path.Combine(scratch, "HEAD"), "ref: refs/heads/none\n");
+        File.WriteAllText(Path.Combine(scratch, "config"), baseOid.Length == 40 ? "[core]\n\trepositoryformatversion = 0\n\tbare = true\n" : "[core]\n\trepositoryformatversion = 1\n\tbare = true\n[extensions]\n\tobjectformat = sha256\n");
+        if (File.Exists(Path.Combine(commonDir, "shallow"))) File.Copy(Path.Combine(commonDir, "shallow"), Path.Combine(scratch, "shallow"));
+    }
 
     int _cleaned;
     /// <summary>Removes what a crash left behind.</summary>

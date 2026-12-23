@@ -86,10 +86,11 @@ public sealed partial class RepoReader
             foreach (var b in branches.Where(b => b.Merge == MergeState.Checking && results.Get(key, b.Tip, target.Tip) is null).DistinctBy(b => b.Tip))
                 if (ahead(b, target.Tip) is not 0 and var n) { if (n > 0) todo.Add((b.Tip, n)); }
                 else results.SetForThisRun(key, b.Tip, target.Tip, new(MergeState.Merged, null, null)); // merged since the snapshot
-            await _detector.DetectAsync(WorkDir(at), at.CommonDir, target.Tip, todo, tip => results.GetOpenBefore(key, tip), (tip, verdict, store) =>
+            var problem = await _detector.DetectAsync(WorkDir(at), at.CommonDir, target.Tip, todo, tip => results.GetOpenBefore(key, tip), (tip, verdict, store) =>
             {
                 if (store) results.Set(key, tip, target.Tip, verdict); else results.SetForThisRun(key, tip, target.Tip, verdict);
             }, ct).ConfigureAwait(false);
+            results.Problem ??= problem;
             // A branch that is in one local branch needs no test against the others
             branches = await ApplyVerdictsAsync(at, branches, targets, results, ct).ConfigureAwait(false);
         }
@@ -114,18 +115,33 @@ public sealed partial class RepoReader
             var branches = await TestMergesAsync(at, snapshot.Branches, targets, Ahead, results, ct).ConfigureAwait(false);
             // A log belongs to the present place of the branch
             foreach (var b in branches) if (refs.Oids.GetValueOrDefault(Heads + b.Name) != b.Tip) drops.Remove(b.Name);
-            (branches, var worktrees) = await SettleDropsAsync(at, branches, snapshot.Worktrees, snapshot.Branches, drops, left, facts, targets, results, test: true, ct).ConfigureAwait(false);
+            var worktrees = snapshot.Worktrees;
+            try { (branches, worktrees) = await SettleDropsAsync(at, branches, worktrees, snapshot.Branches, drops, left, facts, targets, results, test: true, ct).ConfigureAwait(false); }
+            catch (TimeoutException x)
+            {
+                // The branches after a reset must wait. Without the answer an empty one looks like a merged one.
+                results.Problem ??= x.Message;
+                branches = [.. branches.Zip(snapshot.Branches, (now, before) => drops.ContainsKey(now.Name) ? before : now)];
+            }
 
             var tips = branches.Concat(refs.Branches).Select(b => b.Tip).Concat(facts.Dropped.Keys).ToHashSet(StringComparer.Ordinal);
             _detector.KeepOnly(at.CommonDir, tips);
             var common = PathNorm.Key(GitFiles.FinalPath(at.CommonDir));
             foreach (var group in targets.GroupBy(t => t.Name)) cache.Prune(CacheKey(common, group.Key), tips, [.. group.Select(t => t.Tip)]);
-            return snapshot with { Branches = branches, Worktrees = worktrees };
+            return snapshot with { Branches = branches, Worktrees = worktrees, Error = results.Problem is { } p ? WithMergeProblem("is not complete: " + p) : WithMergeProblem(null) };
         }
         catch (Exception x) when (x is not OperationCanceledException)
         {
             // The branches stay in state Checking. The next run goes on with what is in the cache.
-            return snapshot with { Error = "The merge test failed: " + Explain(x).Error };
+            return snapshot with { Error = WithMergeProblem("failed: " + Explain(x).Error) };
+        }
+
+        // What the scan could not read is still true
+        string? WithMergeProblem(string? text)
+        {
+            const string start = "The merge test ";
+            var lines = (snapshot.Error?.Split('\n') ?? []).Where(l => !l.StartsWith(start, StringComparison.Ordinal)).Concat(text is null ? [] : [start + text.ReplaceLineEndings(" ")]).ToList();
+            return lines.Count == 0 ? null : string.Join("\n", lines);
         }
     }, ct);
 
@@ -134,6 +150,9 @@ public sealed partial class RepoReader
     {
         readonly Dictionary<(string, string, string), MergeVerdict> _run = [];
         readonly Lock _lock = new();
+
+        /// <summary>Why the test of some branches was not possible in this run.</summary>
+        public string? Problem { get; set; }
 
         public MergeVerdict? Get(string key, string tip, string baseTip) { lock (_lock) return _run.TryGetValue((key, tip, baseTip), out var v) ? v : store.Get(key, tip, baseTip); }
         public void Set(string key, string tip, string baseTip, MergeVerdict verdict) { lock (_lock) store.Set(key, tip, baseTip, verdict); }

@@ -96,6 +96,39 @@ public sealed class EngineNoticeTests : IDisposable
     }
 
     [Fact]
+    public async Task Removed_commits_are_told_also_soon_after_an_earlier_pop_up_of_the_branch()
+    {
+        _h.Add("r1", _h.Tree("one"));
+        await _h.RunOnceAsync();
+        await using var e = await _h.StartAsync();
+        await WatchingAsync(e);
+        async Task MoveAsync(int tip, string? lost)
+        {
+            _h.Change("r1", s => s with { Branches = [.. s.Branches.Select(b => b.Name == "agent/one" ? b with { Tip = Oid(tip), TipDate = DateTimeOffset.UtcNow, DroppedTip = lost, DroppedCommits = lost is null ? 0 : 2 } : b)] });
+            _h.Monitor.Tell("r1", new(RefreshParts.Refs));
+            await Until(() => e.GetRepo("r1")!.Snapshot.Branches.Any(b => b.Tip == Oid(tip)), "scan");
+            await QuietAsync(600);
+        }
+        await MoveAsync(101, null);
+        await MoveAsync(102, null);
+        Assert.Single(_h.Notices);
+        await MoveAsync(1, Oid(102));
+        Assert.Equal(2, _h.Notices.Count);
+        await MoveAsync(103, Oid(102));
+        Assert.Equal(2, _h.Notices.Count);
+    }
+
+    [Fact]
+    public void Uncommitted_changes_do_not_hide_the_commits_that_follow()
+    {
+        var s = new RepoSnapshot { RepoId = "r1", Path = "r1", Worktrees = [_h.Tree("one") with { Branch = null }] };
+        string Key(ActivityKind k, RepoSnapshot snap) => TrackerEngine.RepeatKey(new() { RepoId = "r1", Kind = k, ItemKey = ItemKeys.Worktree("one"), Name = "one", At = DateTimeOffset.UtcNow }, snap);
+        var left = s with { Worktrees = [s.Worktrees[0] with { DroppedTip = Oid(5) }] };
+        Assert.Equal(3, new[] { Key(ActivityKind.WorktreeDirty, s), Key(ActivityKind.WorktreeUpdated, s), Key(ActivityKind.WorktreeUpdated, left) }.Distinct().Count());
+        Assert.Equal(Key(ActivityKind.WorktreeDirty, s), Key(ActivityKind.WorktreeDirty, s));
+    }
+
+    [Fact]
     public async Task A_change_is_not_told_again_after_the_app_stops_without_saving()
     {
         _h.Add("r1");

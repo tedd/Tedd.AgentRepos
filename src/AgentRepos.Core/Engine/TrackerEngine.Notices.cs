@@ -82,7 +82,7 @@ public sealed partial class TrackerEngine
         foreach (var g in wanted.Where(x => !x.Missed).GroupBy(x => x.Repo))
         {
             if (g.Any(x => x.Event.Agent is null)) Reattribute(g.Key); // the agent's own record can be some seconds younger than the change
-            var fresh = g.Select(x => WithAgent(g.Key, x.Event)).Where(x => !IsRepeat(x, now)).ToList();
+            var fresh = g.Select(x => WithAgent(g.Key, x.Event)).Where(x => !IsRepeat(x, g.Key.View.Snapshot, now)).ToList();
             if (fresh.Count > 0) NoticeRaised?.Invoke(EventText.ToNotice(g.Key.Config, fresh, now));
         }
         return Task.CompletedTask;
@@ -104,13 +104,20 @@ public sealed partial class TrackerEngine
     static ActivityEvent WithAgent(RepoEntry e, ActivityEvent x) =>
         x.Agent is null && e.View.For(x.ItemKey).Creator is { Level: >= ClaimLevel.Probable } c ? x with { Agent = c.Agent, AgentLevel = c.Level } : x;
 
-    bool IsRepeat(ActivityEvent x, DateTimeOffset now)
+    bool IsRepeat(ActivityEvent x, RepoSnapshot s, DateTimeOffset now)
     {
         if (x.Kind is not (ActivityKind.BranchUpdated or ActivityKind.WorktreeDirty or ActivityKind.WorktreeUpdated or ActivityKind.BranchPushed)) return false;
-        var key = x.RepoId + "|" + x.ItemKey;
+        var key = RepeatKey(x, s);
         if (_lastNotice.TryGetValue(key, out var last) && now - last < RepeatAfter) return true;
         _lastNotice[key] = now;
         return false;
+    }
+
+    /// <summary>Commits on no branch and removed commits are easy to lose, so an earlier pop-up about other work of the item does not hide them.</summary>
+    internal static string RepeatKey(ActivityEvent x, RepoSnapshot s)
+    {
+        var lost = s.Worktrees.FirstOrDefault(w => w.Key == x.ItemKey)?.DroppedTip ?? s.Branches.FirstOrDefault(b => b.Key == x.ItemKey)?.DroppedTip;
+        return x.RepoId + "|" + x.ItemKey + (x.Kind == ActivityKind.WorktreeUpdated ? "|commits" : "") + "|" + lost;
     }
 }
 

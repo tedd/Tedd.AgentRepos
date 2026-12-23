@@ -46,9 +46,9 @@ public sealed class ChangeMonitor : IChangeMonitor
     {
         (_state, _options) = (state, options);
         _repos = new(TimeProvider.System, options.RepoQuiet, options.RepoLongest, (a, b) => a.Merge(b),
-            (id, scope) => { if (_repoIds.Contains(id)) Raise(RepoChanged, new(id, scope)); });
+            (id, scope) => { if (!_disposed && _repoIds.Contains(id)) Raise(RepoChanged, new(id, scope)); });
         _agents = new(TimeProvider.System, options.AgentQuiet, options.AgentLongest, (a, b) => a.Merge(b),
-            (id, d) => { if (_agentIds.Contains(id)) Raise(AgentChanged, new(id, d.Full, d.Folders, d.Files)); });
+            (id, d) => { if (!_disposed && _agentIds.Contains(id)) Raise(AgentChanged, new(id, d.Full, d.Folders, d.Files)); });
         _poller = new(options.PollInterval, (agent, path) => _agents.Post(agent, AgentDelta.File(path), null, 0));
     }
 

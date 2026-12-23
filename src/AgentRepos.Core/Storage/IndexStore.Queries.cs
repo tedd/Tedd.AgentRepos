@@ -5,6 +5,7 @@ using AgentRepos.Core.Model;
 using AgentRepos.Core.Monitoring;
 using AgentRepos.Core.Tracking;
 using Microsoft.Data.Sqlite;
+using SQLitePCL;
 
 namespace AgentRepos.Core.Storage;
 
@@ -139,18 +140,65 @@ public sealed partial class IndexStore : IMergeCache, IMonitorState
     /// Text in double quotes is searched as a phrase.
     /// </summary>
     /// <exception cref="OperationCanceledException">The user typed on, so nobody waits for this result.</exception>
-    public IReadOnlyList<SearchHit> Search(string text, ConversationFilter filter, int limit, bool newestFirst = true, CancellationToken ct = default)
+    public IReadOnlyList<SearchHit> Search(string text, ConversationFilter filter, int limit, bool newestFirst = true, CancellationToken ct = default) =>
+        Search(text, filter, limit, newestFirst, SearchPlan.Auto, ct);
+
+    /// <summary>All plans give the same rows. They differ only in the time that they need.</summary>
+    internal enum SearchPlan
     {
+        Auto,
+        /// <summary>Reads each hit and sorts. For words with few hits.</summary>
+        EachHit,
+        /// <summary>Goes back in time until there are enough hits. For words that are in very many messages.</summary>
+        NewestFirst,
+        /// <summary>Goes through the conversations of the filter. For a repository or an agent with few messages.</summary>
+        EachConversation
+    }
+
+    /// <summary>
+    /// With 900,000 messages, a word like "the" has 300,000 hits. To read and sort them takes more than a second, but only the newest ones are shown.
+    /// "CROSS JOIN", "INDEXED BY" and "+" fix the order of the work: a MATCH inside a loop would run again for each row.
+    /// </summary>
+    internal IReadOnlyList<SearchHit> Search(string text, ConversationFilter filter, int limit, bool newestFirst, SearchPlan plan, CancellationToken ct)
+    {
+        const int FewHits = 5000, FewMessages = 40_000;
+        const string Hits = "+m.id IN (SELECT rowid FROM message_fts WHERE message_fts MATCH $q)", Order = " ORDER BY t DESC, id DESC LIMIT $n";
         ct.ThrowIfCancellationRequested();
-        var q = ToFtsQuery(text);
-        if (q is null) return [];
-        return Read(c =>
+        if (ToFtsQuery(text) is not { } q) return [];
+        try
         {
-            var args = new List<(string, object?)> { ("$q", q), ("$n", limit) };
-            var sql = "SELECT m.id, c.id, c.agent, c.title, m.role, m.at_ms, snippet(message_fts, 0, char(2), char(3), '…', 24) FROM message_fts JOIN message m ON m.id=message_fts.rowid JOIN conversation c ON c.id=m.conversation_id WHERE message_fts MATCH $q AND "
-                + FilterSql(filter, args) + (newestFirst ? " ORDER BY coalesce(m.at_ms, c.last_ms) DESC" : " ORDER BY rank") + " LIMIT $n";
-            return Query(c, sql, r => new SearchHit(r.GetInt64(0), r.GetInt64(1), r.GetString(2), Str(r, 3), (MessageRole)r.GetInt32(4), Time(r, 5), r.GetString(6)), [.. args]);
-        });
+            return Read(c =>
+            {
+                using var tx = c.BeginTransaction(deferred: true); // all steps see the same messages
+                using var stop = ct.Register(() => raw.sqlite3_interrupt(c.Handle));
+                var list = new List<(string, object?)> { ("$q", q), ("$n", limit) };
+                var where = FilterSql(filter, list);
+                (string, object?)[] args = [.. list];
+                if (plan == SearchPlan.Auto)
+                    plan = !newestFirst || Convert.ToInt32(Scalar(c, $"SELECT count(*) FROM (SELECT 1 FROM message_fts WHERE message_fts MATCH $q LIMIT {FewHits + 1})", args)) <= FewHits ? SearchPlan.EachHit
+                        : Convert.ToInt64(Scalar(c, "SELECT coalesce(sum(c.user_count+c.assistant_count),0) FROM conversation c WHERE " + where, args)) <= FewMessages ? SearchPlan.EachConversation : SearchPlan.NewestFirst;
+                var only = "";
+                if (plan != SearchPlan.EachHit)
+                {
+                    var ids = Query(c, plan == SearchPlan.EachConversation
+                        ? $"SELECT m.id AS id, coalesce(m.at_ms, c.last_ms) AS t FROM conversation c CROSS JOIN message m ON m.conversation_id=c.id WHERE {where} AND m.role<2 AND {Hits}{Order}"
+                        : $"""
+                            SELECT * FROM (SELECT m.id AS id, m.at_ms AS t FROM message m INDEXED BY ix_message_at CROSS JOIN conversation c ON c.id=m.conversation_id
+                              WHERE m.role<2 AND m.at_ms IS NOT NULL AND {Hits} AND {where}{Order})
+                            UNION ALL SELECT * FROM (SELECT m.id AS id, c.last_ms AS t FROM conversation c INDEXED BY ix_conversation_last CROSS JOIN message m INDEXED BY ix_message_undated ON m.conversation_id=c.id
+                              WHERE m.role<2 AND m.at_ms IS NULL AND {Hits} AND {where}{Order}){Order}
+                            """, r => r.GetInt64(0), args);
+                    ct.ThrowIfCancellationRequested();
+                    only = $" AND +message_fts.rowid IN ({string.Join(',', ids)})";
+                }
+                return Query(c, $"""
+                    SELECT m.id, c.id, c.agent, c.title, m.role, m.at_ms, snippet(message_fts, 0, char(2), char(3), '…', 24)
+                    FROM message_fts CROSS JOIN message m ON m.id=message_fts.rowid CROSS JOIN conversation c ON c.id=m.conversation_id
+                    WHERE message_fts MATCH $q{only} AND {where} ORDER BY {(newestFirst ? "coalesce(m.at_ms, c.last_ms) DESC, m.id DESC" : "rank")} LIMIT $n
+                    """, r => new SearchHit(r.GetInt64(0), r.GetInt64(1), r.GetString(2), Str(r, 3), (MessageRole)r.GetInt32(4), Time(r, 5), r.GetString(6)), args);
+            });
+        }
+        catch (SqliteException e) when (e.SqliteErrorCode == raw.SQLITE_INTERRUPT && ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
     }
 
     /// <summary>User text to an FTS5 expression. Every word is quoted, so FTS operators in the text have no effect.</summary>

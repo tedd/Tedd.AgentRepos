@@ -54,6 +54,9 @@ public sealed class GitRunner
     /// <summary>For tests: called with the arguments of each process.</summary>
     internal Action<IReadOnlyList<string>>? Started { get; set; }
 
+    /// <summary>For tests: factor for all time limits, because a computer that runs many tests can be very slow.</summary>
+    internal int Patience { get; set; } = 1;
+
     /// <summary>Does low integrity stop writes in this folder? Tests replace it, because they have no such drive.</summary>
     internal Func<string, bool> CanProtect { get; set; } = LowIntegrityProcess.Protects;
 
@@ -97,7 +100,7 @@ public sealed class GitRunner
         try
         {
             await Slots.WaitAsync(ct).ConfigureAwait(false);
-            try { return await RunOneAsync(exe, workDir, args, stdin, env, background, timeout ?? DefaultTimeout, lowIntegrity, ct).ConfigureAwait(false); }
+            try { return await RunOneAsync(exe, workDir, args, stdin, env, background, (timeout ?? DefaultTimeout) * Patience, lowIntegrity, ct).ConfigureAwait(false); }
             finally { Slots.Release(); }
         }
         finally { if (background) BackgroundSlots.Release(); }

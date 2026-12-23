@@ -10,6 +10,7 @@ public sealed partial class RepoReader
     const int MaxDatedFiles = 2000;
     /// <summary>So many ignored folders are searched for something that is not build output. The others count without a look.</summary>
     const int MaxSearchedFolders = 100;
+    const int MaxComparedFiles = 200;
 
     /// <summary>One git process per worktree in <paramref name="ids"/>. The other worktrees keep what is known.</summary>
     async Task<IReadOnlyList<WorktreeInfo>> ReadStatusAsync(GitLayout repo, IReadOnlyList<WorktreeInfo> trees, IReadOnlySet<string>? ids, ConcurrentQueue<string> problems, CancellationToken ct) =>
@@ -138,7 +139,7 @@ public sealed partial class RepoReader
     internal static WorkingState ParseStatus(string text, string root, IReadOnlyList<string>? nested = null, string? main = null)
     {
         int staged = 0, modified = 0, deleted = 0, untracked = 0, conflicted = 0, total = 0;
-        var files = new List<ChangedFile>(); DateTimeOffset? newest = null; var ignored = new List<string>(); int hidden = 0;
+        var files = new List<ChangedFile>(); DateTimeOffset? newest = null; var ignored = new List<string>(); int hidden = 0, compared = 0;
         var skip = nested?.Select(n => Path.Combine(root, n.Replace('/', '\\'))).ToList();
         var f = text.Split('\0');
         for (int i = 0; i < f.Length; i++)
@@ -159,7 +160,7 @@ public sealed partial class RepoReader
                 case 'u': conflicted++; status = 'U'; fields = 10; break;
                 case '?': untracked++; status = '?'; fields = 1; break;
                 case '!':
-                    if (BuildOutput.Contains(e[2..]) || main is not null && !e.EndsWith('/') && GitFiles.AreEqual(Path.Combine(root, e[2..]), Path.Combine(main, e[2..]))) continue;
+                    if (BuildOutput.Contains(e[2..]) || main is not null && !e.EndsWith('/') && compared++ < MaxComparedFiles && GitFiles.AreEqual(Path.Combine(root, e[2..]), Path.Combine(main, e[2..]))) continue;
                     if (e.EndsWith('/') && hidden < MaxSearchedFolders && !GitFiles.HasWork(Path.Combine(root, e[2..]), skip)) continue;
                     if (hidden++ < WorkingState.MaxIgnored) ignored.Add(e[2..]);
                     continue;

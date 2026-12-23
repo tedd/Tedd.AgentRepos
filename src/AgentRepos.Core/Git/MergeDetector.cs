@@ -170,6 +170,7 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
             var env = new Dictionary<string, string>
             {
                 ["GIT_DIR"] = scratch, ["GIT_ATTR_NOSYSTEM"] = "1", ["GIT_CONFIG_COUNT"] = "2",
+                ["GIT_ATTR_SOURCE"] = baseOid.Length == 40 ? "4b825dc642cb6eb9a060e54bf8d69288fbee4904" : "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321", // an empty tree
                 ["GIT_CONFIG_KEY_0"] = "core.attributesFile", ["GIT_CONFIG_VALUE_0"] = "", ["GIT_CONFIG_KEY_1"] = "merge.default", ["GIT_CONFIG_VALUE_1"] = "text",
                 ["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = '"' + Path.Combine(commonDir, "objects").Replace('\\', '/') + '"', // quoted: ';' is the separator on Windows
             };

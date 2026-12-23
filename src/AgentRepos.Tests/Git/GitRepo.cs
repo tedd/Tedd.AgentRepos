@@ -36,7 +36,7 @@ public sealed class GitRepo
     {
         var e = Environment(dir);
         foreach (var (k, v) in env) e[k] = v;
-        git = new GitRunner(GitRunner.Locate(), e);
+        git = new GitRunner(GitRunner.Locate(), e) { Patience = 10 };
         return new(dir["scratch"], git);
     }
 

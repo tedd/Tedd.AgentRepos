@@ -302,9 +302,11 @@ public sealed class MergeRefreshTests : IDisposable
     public async Task A_merge_program_of_the_user_does_not_change_the_answer(string place)
     {
         var marker = _dir["ran.txt"].Replace('\\', '/'); const string rule = "*.txt merge=mine\n";
-        _repo.Run("config", "merge.mine.driver", $"touch '{marker}'; exit 1");
-        if (place == "merge.default") _repo.Run("config", "merge.default", "mine");
-        else if (place == "core.attributesFile") _repo.Run("config", "core.attributesFile", _dir.Write("attributes", rule));
+        // The configuration of the user, which counts in each repository
+        string all = _dir["empty.gitconfig"]; void User(string key, string value) => _repo.Run("config", "--file", all, key, value);
+        User("merge.mine.driver", $"touch '{marker}'; exit 1");
+        if (place == "merge.default") User("merge.default", "mine");
+        else if (place == "core.attributesFile") User("core.attributesFile", _dir.Write("attributes", rule));
         else if (place == "info/attributes") _dir.Write("repo/.git/info/attributes", rule);
         else _repo.Commit("attributes", (place, rule));
         _repo.Run("switch", "-q", "-c", "work", _start); _repo.Commit("w", ("a.txt", "1\n2\n3\n4\n5\n6\n7\nw\n")); _repo.Commit("w2", ("a.txt", "1\n2\n3\n4\n5\n6\nv\nw\n")); _repo.Run("switch", "-q", "main");
@@ -313,6 +315,18 @@ public sealed class MergeRefreshTests : IDisposable
         _repo.Run("branch", "-f", "squashed", _start); await Refresh();
         Assert.Equal((MergeState.MergedBySquash, squash), _last!.Branches.Single(b => b.Name == "work") is var w ? (w.Merge, w.MergedCommit) : default);
         Assert.False(File.Exists(marker));
+        Assert.Throws<InvalidOperationException>(() => _repo.Run("merge-tree", "--write-tree", "main", "work"));
+        Assert.True(File.Exists(marker));                                                             // proof that the test can fail
+    }
+
+    [Fact]
+    public async Task Trial_merges_with_long_object_names()
+    {
+        var r = new GitRepo(_dir, "sha256", create: false); r.Run("init", "-q", "-b", "main", "--object-format=sha256"); r.Commit("base", ("a.txt", "1\n2\n3\n"));
+        r.Run("switch", "-q", "-c", "work"); r.Commit("w1", ("a.txt", "x\n2\n3\n")); r.Commit("w2", ("a.txt", "x\n2\n3\ny\n"));
+        r.Run("switch", "-q", "main"); r.Run("merge", "-q", "--squash", "work"); var squash = r.Commit("squash"); r.Commit("next", ("a.txt", "z\n2\n3\ny\n"));
+        var s = await _reader.ResolveMergesAsync(r.Config(), await _reader.ReadAsync(r.Config(), null, RefreshScope.Everything, _cache, Ct), _cache, Ct);
+        Assert.Equal((64, MergeState.MergedEarlier, squash), s.Branches.Single(b => b.Name == "work") is var w ? (w.Tip.Length, w.Merge, w.MergedCommit) : default);
     }
 
     [Fact]
@@ -331,12 +345,12 @@ public sealed class MergeRefreshTests : IDisposable
     {
         for (int i = 0; i < 3; i++) _repo.Commit("next", ("c.txt", $"n{i}\n"));
         _repo.RunIn(_dir.Path, "clone", "-q", "--depth", "1", "--no-single-branch", "file:///" + _repo.Path.Replace('\\', '/'), "shallow");
-        var folder = _dir["shallow"]; _repo.RunIn(folder, "branch", "open", "origin/open"); _repo.RunIn(folder, "switch", "-q", "-c", "own", "main"); _repo.CommitIn(folder, "own", ("own.txt", "1"));
+        var folder = _dir["shallow"]; _repo.RunIn(folder, "branch", "open", "origin/open"); _repo.RunIn(folder, "switch", "-q", "-c", "own", "main"); _repo.CommitIn(folder, "own", ("own.txt", "1")); _repo.CommitIn(folder, "own 2", ("own2.txt", "1"));
         _repo.RunIn(folder, "switch", "-q", "main"); _repo.RunIn(folder, "merge", "-q", "--squash", "own"); _repo.CommitIn(folder, "squash"); _repo.CommitIn(folder, "own again", ("own.txt", "2"));
         var c = new RepoConfig { Id = "r2", Path = folder };
         var s = await _reader.ResolveMergesAsync(c, await _reader.ReadAsync(c, null, RefreshScope.Everything, _cache, Ct), _cache, Ct);
         Assert.Equal((MergeState.NotMerged, null), s.Branches.Single(b => b.Name == "open") is var o ? (o.Merge, o.Conflicts) : default);
-        Assert.Equal(MergeState.MergedByRebase, s.Branches.Single(b => b.Name == "own").Merge);
+        Assert.Equal(MergeState.MergedEarlier, s.Branches.Single(b => b.Name == "own").Merge);
         Assert.Null(_cache.GetOpenBefore(_cache.Keys.Single(), s.Branches.Single(b => b.Name == "open").Tip)); // unknown is not stored: a later fetch can bring the rest
     }
 

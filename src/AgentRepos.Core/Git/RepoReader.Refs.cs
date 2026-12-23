@@ -103,16 +103,20 @@ public sealed partial class RepoReader
 
     /// <summary>
     /// A clone of a single branch has no remote-tracking refs for the other ones, so that only the configuration tells where "git push -u" sent a branch.
-    /// Its commits are on the remote when nothing happened after that push: the push added the last section of the file, and the branch did not move later.
+    /// The time of the file alone proves nothing, because each change of a setting moves it. So its commits are on the remote only when the section is new
+    /// since the last scan and the branch did not move after it, and then for as long as the branch stays there.
     /// </summary>
-    static BranchInfo WithConfiguredUpstream(BranchInfo b, GitLayout at, List<(string Section, string? Sub, string Key, string Value)> config)
+    static BranchInfo WithConfiguredUpstream(BranchInfo b, GitLayout at, List<(string Section, string? Sub, string Key, string Value)> config, RepoSnapshot old)
     {
         var own = config.Where(c => c.Section == "branch" && c.Sub == b.Name).ToList();
         string? Value(string key) => own.LastOrDefault(c => c.Key == key).Value;
         if (Value("remote") is not { Length: > 0 } remote || remote == "." || Value("merge") is not { } merge || !merge.StartsWith(Heads, StringComparison.Ordinal)) return b;
-        bool isLast = own.Count == 2 && config[^1] is { Section: "branch" } last && last.Sub == b.Name;
-        bool pushed = isLast && GitFiles.LastEntry(GitFiles.LogOf(at.CommonDir, Heads + b.Name)) is { } moved && GitFiles.WriteTime(Path.Combine(at.CommonDir, "config")) >= moved;
-        return b with { Upstream = remote + "/" + merge[Heads.Length..], Unpushed = pushed ? 0 : b.Unpushed };
+        var upstream = remote + "/" + merge[Heads.Length..];
+        var before = old.Branches.FirstOrDefault(o => o.Name == b.Name);
+        bool pushed = before?.Upstream == upstream ? before.Tip == b.Tip && before.Unpushed == 0
+            : old.Branches.Count > 0 && own.Count == 2 && config[^1] is { Section: "branch" } last && last.Sub == b.Name
+                && GitFiles.LastEntry(GitFiles.LogOf(at.CommonDir, Heads + b.Name)) is { } moved && GitFiles.WriteTime(Path.Combine(at.CommonDir, "config")) >= moved.AddSeconds(1); // the log has whole seconds
+        return b with { Upstream = upstream, Unpushed = pushed ? 0 : b.Unpushed };
     }
 
     async Task<RepoSnapshot> ReadStructureAsync(RepoConfig repo, RepoSnapshot old, GitLayout at, bool readRefs, IMergeCache cache, CancellationToken ct)
@@ -134,7 +138,7 @@ public sealed partial class RepoReader
             var config = GitFiles.ReadConfig(at.CommonDir, out _);
             var before = old.Branches.ToDictionary(b => b.Name, StringComparer.Ordinal);
             branches = refs.Branches.Select(b => Describe(b, locals, facts, births.GetValueOrDefault(b.Name), before.GetValueOrDefault(b.Name)) with { RemoteCopyAt = RemoteCopyOf(b, refs, locals) is { } copy ? GitFiles.LastEntry(GitFiles.LogOf(at.CommonDir, copy)) : null })
-                .Select(b => b.Upstream is null ? WithConfiguredUpstream(b, at, config) : b).ToList();
+                .Select(b => b.Upstream is null ? WithConfiguredUpstream(b, at, config, old) : b).ToList();
             var targets = Targets(locals, facts); var results = new RunCache(cache);
             branches = await ApplyVerdictsAsync(at, branches, targets, results, ct).ConfigureAwait(false);
             worktrees = MakeWorktrees(trees, branches, old, facts);

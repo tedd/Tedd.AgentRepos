@@ -488,7 +488,7 @@ internal static partial class GitFiles
                 foreach (var e in d.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
                 {
                     if (--limit < 0) return true;
-                    if (BuildOutput.Contains(d.Name + "/" + e.Name) || skip?.Contains(e.FullName, StringComparer.OrdinalIgnoreCase) == true) continue;
+                    if (BuildOutput.Is(e.Name) || d.Name.Equals(".claude", StringComparison.OrdinalIgnoreCase) && BuildOutput.Contains(".claude/" + e.Name) || skip?.Contains(e.FullName, StringComparer.OrdinalIgnoreCase) == true) continue;
                     if (e is not DirectoryInfo sub) return true;
                     if (!e.Attributes.HasFlag(FileAttributes.ReparsePoint)) todo.Enqueue(sub);
                 }

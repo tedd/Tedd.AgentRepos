@@ -212,8 +212,9 @@ public sealed class WorktreeTests : IDisposable
     [Fact]
     public async Task Reasons_for_a_missing_folder()
     {
-        foreach (var n in (string[])["deleted", "no-file", "left-over", "usb", "server", "wsl", "home"]) _repo.Run("worktree", "add", "-q", "-b", n, "../" + n);
+        foreach (var n in (string[])["deleted", "no-file", "left-over", "usb", "server", "wsl", "home", "release"]) _repo.Run("worktree", "add", "-q", "-b", n, "../" + n);
         Directory.Delete(_dir["deleted"], true); File.Delete(_dir["no-file/.git"]);
+        File.Delete(_dir["release/.git"]);                                                            // a name of build output, but the user gave it to a worktree
         foreach (var f in Directory.EnumerateFiles(_dir["left-over"])) File.Delete(f);
         _dir.Write("left-over/bin/x.dll", "1");
         void Admin(string id, string path) => File.WriteAllText(Path.Combine(_repo.Git, "worktrees", id, "gitdir"), path + "\n");
@@ -224,6 +225,7 @@ public sealed class WorktreeTests : IDisposable
         Admin("wsl", Linux(_dir["wsl/.git"])); File.Delete(_dir["wsl/.git"]); File.WriteAllText(_dir["wsl/.git"], "gitdir: " + Linux(Path.Combine(_repo.Git, "worktrees/wsl")) + "\n"); _dir.Write("wsl/new.txt", "1");
         var s = await Scan(); var w = s.Worktrees.ToDictionary(x => x.Id);
         Assert.Equal((WorktreeMissing.Deleted, WorktreeMissing.NoGitFile, WorktreeMissing.Deleted), (w["deleted"].Missing, w["no-file"].Missing, w["left-over"].Missing));
+        Assert.Equal(WorktreeMissing.NoGitFile, w["release"].Missing);
         Assert.Equal((WorktreeMissing.NotReachable, WorktreeMissing.NetworkPath, WorktreeMissing.NotReachable), (w["usb"].Missing, w["server"].Missing, w["home"].Missing));
         Assert.All(w.Values, x => Assert.Equal(x.Exists, x.Missing == WorktreeMissing.None));
         Assert.Equal((true, null, 1, PathNorm.Native(_dir["wsl"])), (w["wsl"].Exists, w["wsl"].StatusError, w["wsl"].Work!.Total, w["wsl"].Path));

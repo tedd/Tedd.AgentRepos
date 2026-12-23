@@ -162,6 +162,7 @@ public sealed class ChangeMonitor : IChangeMonitor
             if (_disposed || !_volumes.TryGetValue(name, out var v) || v.Journal != reader) return;
             UseWatcher(name, v, Explain(error), v.Map);
             v.TryAgain = ++v.Lost < 3; // a journal that fails again and again must not cause a full scan each time
+            if (_disposed) v.Watcher?.Dispose(); // disposed meanwhile: nobody else knows this watcher
         }
         finally { _setup.Release(); }
     }

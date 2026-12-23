@@ -126,6 +126,17 @@ public sealed class TodoBuilderTests
     }
 
     [Fact]
+    public void Each_kind_has_an_urgency_and_a_place_in_the_order()
+    {
+        TodoKind[] all = Enum.GetValues<TodoKind>(), harmless = [TodoKind.CleanupMergedWorktree, TodoKind.CleanupMissingFolder, TodoKind.CleanupIdleWorktree, TodoKind.CleanupEmptyBranch];
+        Assert.Equal(all.Order(), TodoBuilder.Order.Order());
+        Assert.Equal(harmless, all.Where(k => TodoBuilder.UrgencyOf(k, false) == Urgency.Cleanup));
+        Assert.Equal([TodoKind.BranchNotMerged], all.Where(k => TodoBuilder.UrgencyOf(k, false) == Urgency.NotMerged));
+        // Work in progress is no warning, but it never becomes clutter.
+        Assert.Equal(harmless, all.Where(k => TodoBuilder.UrgencyOf(k, true) != Urgency.NotMerged));
+    }
+
+    [Fact]
     public void Items_of_the_same_size_start_with_the_oldest() =>
         Assert.Equal(["old", "new"], Build(Repo([B("new", MergeState.NotMerged, 2, 2, days: 5), B("old", MergeState.NotMerged, 2, 2, days: 90)], [Home()])).Select(i => i.Title));
 

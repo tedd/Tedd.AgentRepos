@@ -18,6 +18,22 @@ public static class TodoBuilder
         IReadOnlyList<AgentWorktreeRow> agentWorktrees, IReadOnlyDictionary<string, TodoMark> marks, TimeSpan idle, DateTimeOffset now) =>
         new Builder(repos, live, agentWorktrees, marks, idle, now).Build(orphans);
 
+    /// <summary>The order of the kinds in a group: what gets lost most easily goes first.</summary>
+    internal static readonly TodoKind[] Order =
+    [
+        TodoKind.WorktreeUncommitted, TodoKind.DetachedCommits, TodoKind.DroppedCommits, TodoKind.HiddenSnapshot, TodoKind.OrphanFolder, TodoKind.BranchUnpushed, TodoKind.MainUncommitted, TodoKind.Stash,
+        TodoKind.StatusUnknown, TodoKind.WorktreeUnreachable, TodoKind.BranchNotMerged, TodoKind.CleanupMergedWorktree, TodoKind.CleanupMissingFolder, TodoKind.CleanupIdleWorktree, TodoKind.CleanupEmptyBranch
+    ];
+
+    /// <param name="busy">Somebody works there now, so it is not forgotten.</param>
+    internal static Urgency UrgencyOf(TodoKind kind, bool busy) => kind switch
+    {
+        TodoKind.CleanupMergedWorktree or TodoKind.CleanupMissingFolder or TodoKind.CleanupIdleWorktree or TodoKind.CleanupEmptyBranch => Urgency.Cleanup,
+        TodoKind.BranchNotMerged => Urgency.NotMerged,
+        // Also for a kind that is not named here. Only the kinds above are harmless.
+        _ => busy ? Urgency.NotMerged : Urgency.AtRisk
+    };
+
     /// <param name="Rank">Order between items of the same kind.</param>
     sealed record Entry(TodoItem Item, int Rank);
 
@@ -48,7 +64,7 @@ public static class TodoBuilder
         {
             foreach (var r in _repos) if (r.Snapshot.State == RepoState.Ok) Repo(r);
             foreach (var o in orphans) Orphan(o);
-            return [.. _out.OrderBy(e => e.Item.Urgency).ThenBy(e => e.Item.Kind).ThenBy(e => e.Rank).ThenByDescending(e => Math.Max(e.Item.Files, e.Item.Commits))
+            return [.. _out.OrderBy(e => e.Item.Urgency).ThenBy(e => Array.IndexOf(Order, e.Item.Kind)).ThenBy(e => e.Rank).ThenByDescending(e => Math.Max(e.Item.Files, e.Item.Commits))
                 .ThenBy(e => e.Item.LastActivity ?? DateTimeOffset.MinValue).ThenBy(e => e.Item.RepoName, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Item.Title, StringComparer.OrdinalIgnoreCase).Select(e => e.Item)];
         }
 
@@ -224,7 +240,7 @@ public static class TodoBuilder
         void Add(string repoId, string repoName, string itemKey, TodoKind kind, string title, string why, string tip, int files, DateTimeOffset? newest, bool busy, DateTimeOffset? last, ItemAttribution a,
             int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null)
         {
-            var urgency = kind >= TodoKind.CleanupMergedWorktree ? Urgency.Cleanup : kind == TodoKind.BranchNotMerged || busy ? Urgency.NotMerged : Urgency.AtRisk;
+            var urgency = UrgencyOf(kind, busy);
             var item = new TodoItem
             {
                 RepoId = repoId, RepoName = repoName, ItemKey = itemKey, Kind = kind, Urgency = urgency, Title = title, Why = why, Branch = branch, Path = path, Files = files, Commits = commits,

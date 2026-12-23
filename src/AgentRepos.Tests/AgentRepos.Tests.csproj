@@ -11,10 +11,17 @@
 
   <ItemGroup>
     <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <!-- For MarkdownHtml.cs of the app. -->
+    <PackageReference Include="Markdig" Version="1.8.0" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\AgentRepos.Core\AgentRepos.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Parts of the app without types of MAUI or WinUI. The app itself has no test project. -->
+  <ItemGroup>
+    <Compile Include="..\AgentRepos.App\MarkdownHtml.cs" LinkBase="AppParts\Linked" />
   </ItemGroup>
 
   <ItemGroup>

@@ -54,6 +54,17 @@ public class GitTextTests
         Assert.Equal(b.GitActions.Count, b.GitActions.Select(a => a.SourceKey).Distinct().Count());
     }
 
+    /// <summary>The exit code belongs to the last command of a line, so a failed line does not say that git failed.</summary>
+    [Theory]
+    [InlineData("git worktree add ../wt && dotnet build", false, null)] [InlineData("git worktree add ../wt\ndotnet build", false, null)] [InlineData("git worktree add ../wt | tail", null, null)]
+    [InlineData("git worktree add ../wt\n", false, false)] [InlineData("git worktree add ../wt && dotnet build", true, true)]
+    public void Failed_line(string command, bool? result, bool? git)
+    {
+        var b = new ImportBatch();
+        GitFacts.Add(b, "conv", "call", command, "D:\\src\\app", null, null, result, null);
+        Assert.Equal(git, Assert.Single(b.GitActions).Succeeded);
+    }
+
     [Theory]
     [InlineData("codex/documentation-sync-1234567890123456789", "jules")] [InlineData("codex/fix", "codex")] [InlineData("claude/quiet-turing-1a2b3c", "claude")]
     [InlineData("worktree-agent-0123456789abcdef", "claude")] [InlineData("feature/x", null)] [InlineData("app-fork-20261211-2041-1a2b3c4d", "antigravity")]

@@ -18,7 +18,7 @@
         <div class="tiles">
             <a class="card tile" href="todo" id="tile-risk"><span class="label"><Icon Name="alert" Class="critical" />At risk</span><div class="value">@_risk</div><div class="more">@(_risk == 0 ? Ui.Coverage.Text ?? "Nothing needs your attention now" + (_riskClosed == 0 ? "" : ". " + ItemText.Count(_riskClosed, "item") + (_riskClosed == 1 ? " is" : " are") + " done or snoozed") : (_riskUnsure ? "Only on this computer or cannot be checked, in " : "Only on this computer, in ") + ItemText.Count(_riskRepos, "repository", "repositories") + (Ui.Gap is { } gap ? ". " + gap : ""))</div></a>
             <a class="card tile" href="todo?show=notmerged"><span class="label"><Icon Name="branch" />Not merged</span><div class="value">@_notMerged</div><div class="more">branches with work outside your local branches</div></a>
-            <a class="card tile" href="todo?show=uncommitted"><span class="label"><Icon Name="file" />Uncommitted work</span><div class="value">@_dirty</div><div class="more">@(_dirty == 1 ? "folder" : "folders") with @ItemText.Count(_dirtyFiles, "changed file")@(_unknown > 0 ? $", {_unknown} cannot be read" : "")</div></a>
+            <a class="card tile" href="todo?show=uncommitted"><span class="label"><Icon Name="file" />Uncommitted work</span><div class="value">@_dirty</div><div class="more">@(_dirty == 1 ? "folder" : "folders") with @ItemText.Count(_dirtyFiles, "changed file")@(_unknown > 0 ? ", " + ItemText.Count(_unknown, "folder") + " cannot be read" : "")</div></a>
             <a class="card tile" href="settings"><span class="label"><Icon Name="repo" />Repositories</span><div class="value">@_repos</div><div class="more">@ItemText.Count(_branches, "branch", "branches"), @ItemText.Count(_worktrees, "worktree")</div></a>
         </div>
     }
@@ -91,8 +91,8 @@
         {
             var s = v.Snapshot;
             var dirty = s.Worktrees.Where(w => w.Dirty).ToList();
-            // The same worktrees that Coverage counts, and the folders that are not there.
-            var unknown = s.Worktrees.Where(w => w.Exists ? w.StatusError is not null || w.Work is null : w.Missing is WorktreeMissing.NoGitFile or WorktreeMissing.NotReachable or WorktreeMissing.NetworkPath).ToList();
+            // The same worktrees that Coverage counts, and the folders that are not there. A repository that cannot be read is told as one.
+            var unknown = !Format.HasData(s) ? [] : s.Worktrees.Where(w => w.Exists ? w.StatusError is not null || w.Work is null : w.Missing is WorktreeMissing.NoGitFile or WorktreeMissing.NotReachable or WorktreeMissing.NetworkPath).ToList();
             var chats = Engine.GetConversationCounts(s.RepoId);
             var made = s.Branches.Select(b => v.For(b.Key).Creator).OfType<AgentClaim>().Where(c => c.Level >= ClaimLevel.Probable).CountBy(c => c.Agent).ToDictionary();
             var agents = AgentIds.Trackable.Where(tracked.Contains).Concat(made.Keys.Except(AgentIds.Trackable)).Where(a => chats.ContainsKey(a) || made.ContainsKey(a))

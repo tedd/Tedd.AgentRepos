@@ -91,7 +91,7 @@
             <label class="row">Work counts as left behind when nothing changed for <select @onchange="e => Engine.Settings.Update(s => s with { IdleHours = int.Parse((string)e.Value!) })">@foreach (var (h, t) in IdleTimes) { <option value="@h" selected="@(S.IdleHours == h)">@t</option> }</select></label>
             <label class="row">Colours <select id="theme" @onchange="e => Engine.Settings.Update(s => s with { Theme = (string)e.Value! })">@foreach (var (k, t) in Themes) { <option value="@k" selected="@(S.Theme == k)">@t</option> }</select></label>
             <label class="check"><input type="checkbox" checked="@S.CloseToTray" @onchange="e => Engine.Settings.Update(s => s with { CloseToTray = e.Value is true })" />Keep watching in the notification area when the window is closed</label>
-            <label class="check"><input type="checkbox" checked="@S.StartWithWindows" @onchange="e => Engine.Settings.Update(s => s with { StartWithWindows = e.Value is true })" />Start with Windows</label>
+            <label class="check"><input type="checkbox" checked="@S.StartWithWindows" disabled="@(!Desktop.CanStartWithWindows)" @onchange="e => Engine.Settings.Update(s => s with { StartWithWindows = e.Value is true })" />Start with Windows@if (!Desktop.CanStartWithWindows) { <span class="dim">Not possible for this copy of the app</span> }</label>
         </div>
     </section>
 

@@ -100,7 +100,7 @@
                 <dt>Created by</dt>
                 <dd>@(a.Creator is null ? a.Contributors.Count > 0 ? "Not known" : ItemText.NoRecord : a.Creator.Level == ClaimLevel.Certain && a.RunnerUp is null ? AgentIds.DisplayName(a.Creator.Agent) : ItemText.Creator(a))
                     @if (a.Creator is { ConversationId: { } cid }) { <text>, in the chat </text><a href="@ChatLink(cid)" @onclick="Close">@(a.Creator.ConversationTitle ?? "without a title")</a> }</dd>
-                @if (a.Contributors.Count > 0) { <dt>Worked on it</dt><dd>@foreach (var c in a.Contributors.Take(8)) { <div class="row wrap" style="gap:6px"><AgentIcon Agent="@c.Agent" />@ItemText.Contribution(c)@if (c.Last is not null) { <span class="dim">last @Format.Ago(c.Last)</span> }</div> }</dd> }
+                @if (a.Contributors.Count > 0) { <dt>Worked on it</dt><dd>@foreach (var c in a.Contributors.Take(8)) { <div class="row wrap" style="gap:6px"><AgentIcon Agent="@c.Agent" />@ItemText.Contribution(c)@if (c.ConversationId is { } chat) { <text>in</text> <a href="@ChatLink(chat)" @onclick="Close">@(c.ConversationTitle ?? "a chat without a title")</a> }@if (c.Last is not null) { <span class="dim">last @Format.Ago(c.Last)</span> }</div> }</dd> }
             }
             @if (b is not null)
             {

@@ -105,6 +105,8 @@ public static class GitFacts
     public static void Add(ImportBatch batch, string sourceId, string callId, string command, string? folder,
         DateTimeOffset? started, DateTimeOffset? ended, bool? succeeded, string? output)
     {
+        // The exit code belongs to the last command of a line: when a build after "git worktree add" fails, the worktree exists.
+        if (succeeded == false && command.AsSpan().Trim().IndexOfAny(";|&\n") >= 0) succeeded = null;
         int n = 0;
         HashSet<string>? named = null;
         if (output is { Length: > 0 })

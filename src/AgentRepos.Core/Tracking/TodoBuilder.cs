@@ -61,7 +61,7 @@ public static class TodoBuilder
         }
 
         /// <summary>After a failed scan the snapshot keeps the data of the last good one. The work is still there, also when git answered too late once.</summary>
-        static bool IsKnown(RepoSnapshot s) => s is { State: RepoState.Ok } or { State: RepoState.Error, CommonDir.Length: > 0 };
+        static bool IsKnown(RepoSnapshot s) => s is { State: RepoState.Ok } or { State: RepoState.Error, CommonDir.Length: > 0, Branches.Count: > 0 };
 
         public List<TodoItem> Build(IReadOnlyList<OrphanFolder> orphans)
         {

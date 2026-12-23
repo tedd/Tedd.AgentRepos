@@ -4,16 +4,27 @@ using AgentRepos.Core.Tracking;
 
 namespace AgentRepos.Core.Engine;
 
-public enum TreeGroup { LocalBranches, OpenBranches, DetachedWorktrees, MissingFolders, Stashes, HiddenSnapshots, MergedBranches }
+public enum TreeGroup
+{
+    LocalBranches, OpenBranches,
+    /// <summary>The commits are merged or there are none, but the folder has uncommitted files, or its state is not known, or a reset removed commits.</summary>
+    MergedWithWork,
+    DetachedWorktrees, MissingFolders, Stashes, HiddenSnapshots, MergedBranches
+}
 
 /// <summary>A branch, worktree, stash or snapshot in the tree of a repository. Exactly one of the four is set.</summary>
 public sealed record TreeNode(string Key, BranchInfo? Branch, WorktreeInfo? Worktree, StashInfo? Stash, HiddenWork? Hidden,
     ItemAttribution Attribution, DateTimeOffset? LastActivity, IReadOnlyList<TreeNode> Children)
 {
     /// <summary>Work that is only here: uncommitted files, commits that are not pushed, or commits that no branch has.</summary>
-    public bool AtRisk => Worktree is { Dirty: true } or { UniqueCommits: > 0 } || Branch is { HasOpenWork: true, Unpushed: > 0 } || Stash is not null || Hidden is not null;
-    /// <summary>Shown with the filter "Needs attention".</summary>
-    public bool NeedsAttention => AtRisk || Branch is { HasOpenWork: true } || Children.Any(c => c.NeedsAttention);
+    public bool AtRisk => Worktree is { Dirty: true } or { UniqueCommits: > 0 } or { DroppedTip: not null } or { Exists: false, Missing: WorktreeMissing.NoGitFile }
+        || Branch is { HasOpenWork: true, Unpushed: > 0 } or { DroppedTip: not null } || Stash is not null || Hidden is not null;
+    /// <summary>The files of the worktree cannot be read now, so uncommitted work can be there.</summary>
+    public bool Unknown => Worktree is { Exists: true, StatusError: not null } or { Exists: true, Work: null } or { Exists: false, Missing: WorktreeMissing.NotReachable or WorktreeMissing.NetworkPath };
+    /// <summary>The item itself is open work, without a look at the items below it.</summary>
+    public bool IsOpen => AtRisk || Unknown || Branch is { HasOpenWork: true };
+    /// <summary>Shown with the filter "Open work".</summary>
+    public bool NeedsAttention => IsOpen || Children.Any(c => c.NeedsAttention);
 }
 
 public sealed record TreeSection(TreeGroup Group, IReadOnlyList<TreeNode> Nodes);
@@ -41,17 +52,22 @@ public static class BranchTree
         }
         static IEnumerable<TreeNode> Sort(IEnumerable<TreeNode> l) => l.OrderByDescending(n => n.LastActivity ?? DateTimeOffset.MinValue).ThenBy(n => n.Key, StringComparer.OrdinalIgnoreCase);
 
+        var names = s.Branches.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
+        // A branch without a commit is not in the list of branches. Its folder can have files all the same.
+        bool Alone(WorktreeInfo w) => w.Branch is null || !names.Contains(w.Branch);
         var order = s.LocalBranches.Select((n, i) => (n, i)).ToDictionary(x => x.n, x => x.i);
         var sections = new List<TreeSection>();
         void Add(TreeGroup g, IEnumerable<TreeNode> nodes) { var l = nodes.ToList(); if (l.Count > 0) sections.Add(new(g, l)); }
 
         Add(TreeGroup.LocalBranches, s.Branches.Where(b => b.IsLocalBranch).OrderBy(b => order.GetValueOrDefault(b.Name, int.MaxValue)).Select(OfBranch));
         Add(TreeGroup.OpenBranches, Sort(s.Branches.Where(b => b.HasOpenWork && !parents.ContainsKey(b.Name)).Select(OfBranch)));
-        Add(TreeGroup.DetachedWorktrees, Sort(s.Worktrees.Where(w => w.Branch is null && w.Exists).Select(OfWorktree)));
+        var merged = Sort(s.Branches.Where(b => !b.IsLocalBranch && !b.HasOpenWork).Select(OfBranch)).ToLookup(n => n.NeedsAttention);
+        Add(TreeGroup.MergedWithWork, merged[true]);
+        Add(TreeGroup.DetachedWorktrees, Sort(s.Worktrees.Where(w => w.Exists && Alone(w)).Select(OfWorktree)));
         Add(TreeGroup.Stashes, s.Stashes.Select(x => new TreeNode(ItemKeys.Stash(x.Oid), null, null, x, null, ItemAttribution.None, x.At, [])));
         Add(TreeGroup.HiddenSnapshots, Sort(s.Hidden.Select(h => new TreeNode(ItemKeys.Hidden(h.Ref), null, null, null, h, ItemAttribution.None, h.At, []))));
-        Add(TreeGroup.MissingFolders, Sort(s.Worktrees.Where(w => !w.Exists && (w.Branch is null || !s.Branches.Any(b => b.Name == w.Branch))).Select(OfWorktree)));
-        Add(TreeGroup.MergedBranches, Sort(s.Branches.Where(b => !b.IsLocalBranch && !b.HasOpenWork).Select(OfBranch)));
+        Add(TreeGroup.MissingFolders, Sort(s.Worktrees.Where(w => !w.Exists && Alone(w)).Select(OfWorktree)));
+        Add(TreeGroup.MergedBranches, merged[false]);
         return sections;
     }
 

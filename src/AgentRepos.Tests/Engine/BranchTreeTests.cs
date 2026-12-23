@@ -42,11 +42,59 @@ public class BranchTreeTests
             Branches = [Main, merged],
             Worktrees = [new() { Id = "w", Path = "D:/w", Branch = "done", Work = new() { Total = 2, Modified = 2, NewestChange = T.AddDays(5) } }]
         }), []);
-        var node = Assert.Single(Of(t, TreeGroup.MergedBranches));
+        Assert.Empty(Of(t, TreeGroup.MergedBranches));
+        var node = Assert.Single(Of(t, TreeGroup.MergedWithWork));
         Assert.False(node.AtRisk);
         Assert.True(node.NeedsAttention);
         Assert.True(Assert.Single(node.Children).AtRisk);
         Assert.Equal(T.AddDays(5), node.LastActivity);
+    }
+
+    static WorktreeInfo Tree(string id, string? branch) => new() { Id = id, Path = "D:/" + id, Branch = branch, Work = new() };
+
+    public static TheoryData<string> NotHarmless => ["dirty", "status error", "not read", "no .git file", "drive away", "other computer", "dropped commits"];
+
+    /// <summary>The group "Merged" is closed at the start, so it must have only branches without other work.</summary>
+    [Theory, MemberData(nameof(NotHarmless))]
+    public void A_merged_or_empty_branch_with_other_work_is_not_in_the_group_of_merged_branches(string what)
+    {
+        foreach (var state in new[] { MergeState.Merged, MergeState.MergedBySquash, MergeState.NoCommits })
+        {
+            var b = Branch("x", "x1", 0) with { Merge = state };
+            var w = Tree("x", "x");
+            (b, w) = what switch
+            {
+                "dirty" => (b, w with { Work = new() { Total = 1, Untracked = 1 } }),
+                "status error" => (b, w with { StatusError = "index file corrupt" }),
+                "not read" => (b, w with { Work = null }),
+                "no .git file" => (b, w with { Exists = false, Work = null, Missing = WorktreeMissing.NoGitFile }),
+                "drive away" => (b, w with { Exists = false, Work = null, Missing = WorktreeMissing.NotReachable }),
+                "other computer" => (b, w with { Exists = false, Work = null, Missing = WorktreeMissing.NetworkPath }),
+                _ => (b with { DroppedTip = "d", DroppedCommits = 2 }, w)
+            };
+            var t = BranchTree.Build(View(new() { RepoId = "r", Path = "D:/r", Branches = [Main, b, Branch("done", "d1", 0)], Worktrees = [w, Tree("done", "done")] }), []);
+            Assert.True(Assert.Single(Of(t, TreeGroup.MergedWithWork)).NeedsAttention);
+            Assert.Equal("done", Assert.Single(Of(t, TreeGroup.MergedBranches)).Branch!.Name);
+        }
+    }
+
+    [Fact]
+    public void A_merged_branch_with_a_clean_or_deleted_folder_is_harmless()
+    {
+        var t = BranchTree.Build(View(new()
+        {
+            RepoId = "r", Path = "D:/r", Branches = [Main, Branch("a", "a1", 0), Branch("b", "b1", 0)],
+            Worktrees = [Tree("a", "a"), Tree("b", "b") with { Exists = false, Work = null, Missing = WorktreeMissing.Deleted }]
+        }), []);
+        Assert.Equal(2, Of(t, TreeGroup.MergedBranches).Count);
+        Assert.DoesNotContain(Of(t, TreeGroup.MergedBranches), n => n.NeedsAttention);
+    }
+
+    [Fact]
+    public void A_folder_on_a_branch_without_a_commit_is_in_the_tree()
+    {
+        var t = BranchTree.Build(View(new() { RepoId = "r", Path = "D:/r", Worktrees = [new() { Id = "", IsMain = true, Path = "D:/r", Branch = "main", Work = new() { Total = 3, Untracked = 3 } }] }), []);
+        Assert.True(Assert.Single(Of(t, TreeGroup.DetachedWorktrees)).AtRisk);
     }
 
     [Fact]

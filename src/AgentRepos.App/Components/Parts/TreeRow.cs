@@ -51,7 +51,7 @@ public static class TreeRows
                 foreach (var n in l)
                 {
                     total++;
-                    if (n.AtRisk || n.Branch is { HasOpenWork: true } || n.Children.Any(c => c.Worktree is not null && c.AtRisk)) attention++;
+                    if (n.IsOpen || n.Children.Any(c => c.Worktree is not null && c.IsOpen)) attention++;
                     Count([.. n.Children.Where(c => c.Worktree is null)]);
                 }
             }
@@ -59,7 +59,7 @@ public static class TreeRows
             var visible = nodes.Where(Shown).ToList();
             if (visible.Count == 0) continue;
             var key = "group:" + group;
-            // The merged branches are the long and harmless part. They start closed.
+            // The merged branches without other work are the long and harmless part. They start closed.
             bool open = group == TreeGroup.MergedBranches && !filtered ? toggled(key) : !toggled(key);
             rows.Add(new(key, group, visible.Count, null, null, null, [], open));
             if (open) for (int i = 0; i < visible.Count; i++) Add(visible[i], group, [], i == visible.Count - 1, true);

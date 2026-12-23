@@ -1,0 +1,109 @@
+using AgentRepos.Core.Engine;
+using AgentRepos.Core.Git;
+using AgentRepos.Core.Model;
+using static AgentRepos.Tests.Engine.EngineHarness;
+
+namespace AgentRepos.Tests.Engine;
+
+/// <summary>One summary for the time when the app was closed, and a pop-up for each later change.</summary>
+public sealed class EngineNoticeTests : IDisposable
+{
+    readonly EngineHarness _h = new();
+    public void Dispose() => _h.Dispose();
+    static RefreshScope StatusOf(string id) => new(RefreshParts.Status, new HashSet<string> { id });
+
+    [Fact]
+    public async Task Everything_from_the_closed_time_is_one_summary_also_when_the_scans_come_one_by_one()
+    {
+        foreach (var r in (string[])["r1", "r2", "r3"]) _h.Add(r, _h.Tree(r + "-a"));
+        await _h.RunOnceAsync();
+        // Each repository gets a branch, and later a changed file that only a status scan sees. One branch is merged, which needs a slow test.
+        var closed = DateTimeOffset.UtcNow.AddSeconds(-1);
+        foreach (var r in (string[])["r1", "r2", "r3"])
+        {
+            _h.Change(r, s => s with { Branches = [.. s.Branches, Branch("feature/" + r)] });
+            _h.ChangeTree(r, r + "-a", w => w with { Work = Dirty(closed) });
+        }
+        _h.Change("r1", s => s with { Branches = [.. s.Branches.Select(b => b.Name == "agent/r1-a" ? b with { Tip = Oid(99), Merge = MergeState.Checking } : b)] });
+        _h.Git.Resolve = async s => { await Task.Delay(1000, TestContext.Current.CancellationToken); return s with { Branches = [.. s.Branches.Select(b => b.Merge == MergeState.Checking ? b with { Merge = MergeState.MergedBySquash } : b)] }; };
+
+        _h.Monitor.Targets = null;
+        await using var e = _h.Create();
+        e.Start();
+        await Until(() => _h.Monitor.Targets is not null, "monitor");
+        foreach (var r in (string[])["r1", "r2", "r3"]) { _h.Monitor.Tell(r, StatusOf(r + "-a")); await QuietAsync(50); }
+        await Until(() => !_h.Notices.IsEmpty, "summary");
+        await WatchingAsync(e);
+        await QuietAsync();
+        var n = Assert.Single(_h.Notices);
+        // 3 new branches, 3 folders, and in r1 the new commit and the merge
+        Assert.Equal(("Changes while AgentRepos was closed", "8 changes in 3 repositories."), (n.Title, n.Text));
+
+        _h.Change("r2", s => s with { Branches = [.. s.Branches, Branch("feature/live")] });
+        _h.Monitor.Tell("r2", new(RefreshParts.Refs));
+        await Until(() => _h.Notices.Count == 2, "pop-up");
+        Assert.Equal("New branch in r2", _h.Notices.Last().Title);
+    }
+
+    [Fact]
+    public async Task A_change_after_the_start_is_never_told_as_a_change_of_the_closed_time()
+    {
+        _h.Add("r1", _h.Tree("early"), _h.Tree("late"));
+        await _h.RunOnceAsync();
+        var start = DateTimeOffset.UtcNow;
+        await using var e = await _h.StartAsync(Quick with { CatchUp = TimeSpan.FromSeconds(2), CatchUpLimit = TimeSpan.FromSeconds(4) });
+        // Written now, while the changes of the closed time are still collected.
+        _h.ChangeTree("r1", "early", w => w with { Work = Dirty(DateTimeOffset.UtcNow) });
+        _h.Monitor.Tell("r1", StatusOf("early"));
+        await Until(() => _h.Notices.Count == 1, "first pop-up");
+        await WatchingAsync(e);
+        await Until(() => DateTimeOffset.UtcNow - start > TimeSpan.FromSeconds(5), "some time");
+        // A copied file keeps its old time. This folder was not read since the start, but the change is new.
+        _h.ChangeTree("r1", "late", w => w with { Work = Dirty(DateTimeOffset.UtcNow.AddYears(-1)) });
+        _h.Monitor.Tell("r1", StatusOf("late"));
+        await Until(() => _h.Notices.Count == 2, "second pop-up");
+        Assert.All(_h.Notices, n => Assert.Equal("Uncommitted changes in r1", n.Title));
+    }
+
+    [Fact]
+    public async Task A_late_report_of_the_journal_is_not_told_as_a_new_change()
+    {
+        _h.Add("r1", _h.Tree("one"));
+        await _h.RunOnceAsync();
+        await using var e = await _h.StartAsync();
+        await WatchingAsync(e);
+        _h.ChangeTree("r1", "one", w => w with { Work = Dirty(DateTimeOffset.UtcNow.AddHours(-1)) });
+        _h.Monitor.Tell("r1", StatusOf("one"));
+        await Until(() => _h.Notices.Count == 1, "summary");
+        Assert.Equal("Changes while AgentRepos was closed", _h.Notices.Single().Title);
+    }
+
+    [Fact]
+    public async Task A_repository_that_cannot_be_read_does_not_hold_back_the_summary()
+    {
+        _h.Add("r1");
+        _h.Add("r2");
+        await _h.RunOnceAsync();
+        _h.Change("r1", s => s with { Branches = [.. s.Branches, Branch("feature/x")] });
+        _h.Change("r2", s => s with { Branches = [.. s.Branches, Branch("feature/y")] });
+        _h.Git.Broken["r2"] = RepoState.Missing;
+        await using var e = await _h.StartAsync(Quick with { Retry = [TimeSpan.FromSeconds(3)] });
+        await Until(() => _h.Notices.Count == 1, "summary");
+        Assert.Equal("1 change in 1 repository.", _h.Notices.Single().Text);
+        _h.Git.Broken.Clear();
+        await Until(() => _h.Notices.Count == 2, "the rest");
+        Assert.Equal("Changes while AgentRepos was closed", _h.Notices.Last().Title);
+    }
+
+    [Fact]
+    public async Task A_change_is_not_told_again_after_the_app_stops_without_saving()
+    {
+        _h.Add("r1");
+        await using var e = await _h.StartAsync(Quick with { Save = TimeSpan.FromHours(1) });
+        await QuietAsync(300);
+        _h.Change("r1", s => s with { Branches = [.. s.Branches, Branch("feature/x")] });
+        _h.Monitor.Tell("r1", new(RefreshParts.Refs));
+        await Until(() => e.Index.GetActivity("r1", 10).Count == 1, "activity");
+        await Until(() => e.Index.LoadSnapshots()["r1"].Contains("feature/x"), "saved without the timer of 30 seconds");
+    }
+}

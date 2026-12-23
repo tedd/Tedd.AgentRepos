@@ -27,6 +27,22 @@ public class EventTextTests
         Assert.Equal("repo/r1", n.Route);
     }
 
+    [Fact]
+    public void New_commits_in_a_worktree_without_a_branch_have_their_own_words()
+    {
+        var e = E(ActivityKind.WorktreeUpdated, "checkout", "2 new commits: Fix the total", AgentIds.Codex) with { ItemKey = "worktree:checkout" };
+        Assert.Equal("New commits in checkout", EventText.Describe(e));
+        var n = EventText.ToNotice(Repo, [e], T);
+        Assert.Equal(("New commits in shop", "Codex: checkout: 2 new commits: Fix the total", "repo/r1?item=worktree%3Acheckout"), (n.Title, n.Text, n.Route));
+        Assert.Equal("Codex: New commits in checkout; New branch b", EventText.ToNotice(Repo, [e, E(ActivityKind.BranchCreated, "b")], T).Text);
+    }
+
+    [Fact]
+    public void Each_kind_of_change_has_words()
+    {
+        foreach (var k in Enum.GetValues<ActivityKind>()) Assert.NotEqual("name", EventText.Describe(E(k, "name")));
+    }
+
     [Theory]
     [InlineData("feature/a-1", "feature/a-1")]
     [InlineData("-d", "'-d'")]

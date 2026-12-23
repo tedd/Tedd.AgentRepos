@@ -311,6 +311,77 @@ public sealed class ClaudeSourceTests : IDisposable
         Assert.Equal((1, 1), (_f.Source.LastSync.Files, _f.Conversation(S1).Subagents));
     }
 
+    /// <summary>One session writes a line every few seconds, and the journal names only the folder.</summary>
+    [Fact]
+    public async Task A_new_line_does_not_load_the_records_of_other_transcripts()
+    {
+        var path = _f.Main(S1, Prompt(0, "one"));
+        for (int i = 0; i < 60; i++) _f.Main($"{i:x8}-1111-4111-8111-111111111111", Prompt(i, "other " + i));
+        _f.AppSession("a", new { sessionId = "local_a", cliSessionId = S1, title = "Title of the app", cwd = Repo, originCwd = Repo, createdAt = Ms(T), lastActivityAt = Ms(T) });
+        var index = new Counter(_f.Index);
+        Task Sync(SyncRequest r) { index.Read.Clear(); return _f.Source.SyncAsync(index, r, null, TestContext.Current.CancellationToken); }
+        SyncRequest folder = new(false, [_f.Dir[$"home/.claude/projects/{Slug}"]], []);
+        await Sync(SyncRequest.Everything);
+        Append(path, Prompt(5, "two"));
+        await Sync(folder);
+        Assert.Equal((1, 1), (_f.Source.LastSync.Files, _f.Source.LastSync.Lines));
+        Assert.Equal([path], index.Read);
+        await Sync(folder);
+        Assert.Equal((0, 0), (_f.Source.LastSync.Files, index.Read.Count));
+        // A new transcript has no record. That is not a reason to look for it everywhere.
+        _f.Main(S2, Prompt(6, "new"));
+        await Sync(folder);
+        Assert.Equal((1, 0), (_f.Source.LastSync.Files, index.Read.Count));
+        // Moved to the folder of a worktree
+        var moved = _f.Dir[$"home/.claude/projects/D--Src-App-wt/{S1}.jsonl"];
+        Directory.CreateDirectory(Path.GetDirectoryName(moved)!);
+        File.Move(path, moved);
+        Append(moved, Prompt(7, "three"));
+        await Sync(new(false, [Path.GetDirectoryName(moved)!], []));
+        Assert.Equal([path], index.Read);
+        Append(moved, Prompt(8, "four"));
+        await Sync(new(false, [Path.GetDirectoryName(moved)!], []));
+        Assert.Equal([moved], index.Read);
+        Assert.Equal(("Title of the app", 4, moved), (_f.Conversation(S1).Title, _f.Conversation(S1).UserMessages, _f.Conversation(S1).SourcePath));
+        // The app writes its store: the title is read again.
+        _f.AppSession("a", new { sessionId = "local_a", cliSessionId = S1, title = "Renamed", cwd = Repo, originCwd = Repo, createdAt = Ms(T), lastActivityAt = Ms(T) });
+        Append(moved, Prompt(9, "five"));
+        await Sync(new(false, [_f.Dir["roaming/Claude/claude-code-sessions/a/o"], Path.GetDirectoryName(moved)!], []));
+        Assert.Equal(("Renamed", 5), (_f.Conversation(S1).Title, _f.Conversation(S1).UserMessages));
+        Append(moved, Prompt(10, "six"));
+        await Sync(new(false, [Path.GetDirectoryName(moved)!], []));
+        Assert.Equal(("Renamed", 6), (_f.Conversation(S1).Title, _f.Conversation(S1).UserMessages));
+    }
+
+    [Fact]
+    public async Task A_failed_write_is_done_again_by_the_next_sync()
+    {
+        var path = _f.Main(S1, Prompt(0, "one"));
+        bool fail = false;
+        var index = new Counter(_f.Index) { BeforeCommit = b => { if (fail && b.Count > 0) throw new IOException("full"); } };
+        Task Sync(string folder) => _f.Source.SyncAsync(index, new(false, [_f.Dir[folder]], []), null, TestContext.Current.CancellationToken);
+        const string Transcripts = $"home/.claude/projects/{Slug}", Store = "roaming/Claude/claude-code-sessions";
+        await Sync(Transcripts);
+        Append(path, Prompt(5, "two"));
+        _f.AppSession("a", new { sessionId = "local_a", cliSessionId = S1, title = "Title of the app", cwd = Repo, originCwd = Repo, createdAt = Ms(T), lastActivityAt = Ms(T) });
+        fail = true;
+        await Assert.ThrowsAsync<IOException>(() => Sync(Transcripts));
+        await Assert.ThrowsAsync<IOException>(() => Sync(Store));
+        fail = false;
+        await Sync(Transcripts);
+        Assert.Equal(("Title of the app", 2), (_f.Conversation(S1).Title, _f.Conversation(S1).UserMessages));
+    }
+
+    sealed class Counter(IAgentIndex inner) : IAgentIndex
+    {
+        public List<string> Read { get; } = [];
+        public Action<ImportBatch>? BeforeCommit { get; init; }
+        public FileCursor? GetCursor(string path) { lock (Read) Read.Add(path); return inner.GetCursor(path); }
+        public IReadOnlyDictionary<string, FileCursor> GetCursors(string prefix) { lock (Read) Read.Add(prefix + "*"); return inner.GetCursors(prefix); }
+        public string? GetState(string key) => inner.GetState(key);
+        public void Commit(ImportBatch batch) { BeforeCommit?.Invoke(batch); inner.Commit(batch); }
+    }
+
     [Fact]
     public async Task Failed_edits_do_not_count_and_a_background_call_has_no_end()
     {

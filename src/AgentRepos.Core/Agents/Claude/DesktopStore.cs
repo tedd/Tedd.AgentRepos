@@ -62,33 +62,30 @@ sealed class DesktopStore(string? folder, IAgentIndex index)
         return key == root || PathNorm.IsUnder(key, root + "/" + SessionFolder) || key == root + "/" + RegistryFile || key == root + "/" + UsageFile;
     }
 
-    /// <summary>Loads what is known and, when <paramref name="compare"/> is set, reads the files that changed.</summary>
-    public DesktopIndex Sync(bool compare, CancellationToken ct)
+    /// <summary>Loads what is known and reads the files that changed.</summary>
+    public DesktopIndex Sync(CancellationToken ct)
     {
         if (folder is null) return new([], index.GetState(DesktopIndex.MissingState));
         var root = Path.Combine(folder, SessionFolder);
         var cursors = index.GetCursors(root + Path.DirectorySeparatorChar);
         var sessions = new Dictionary<string, DesktopSession>(StringComparer.OrdinalIgnoreCase);
         foreach (var (path, c) in cursors) if (ClaudeJson.Parse(c.State, ClaudeJson.Default.DesktopSession) is { } s) sessions[path] = s;
-        if (compare)
+        var batch = new ImportBatch();
+        foreach (var (path, e) in Files(root).OrderByDescending(f => f.Entry.WriteTicks))
         {
-            var batch = new ImportBatch();
-            foreach (var (path, e) in Files(root).OrderByDescending(f => f.Entry.WriteTicks))
-            {
-                ct.ThrowIfCancellationRequested();
-                cursors.TryGetValue(path, out var c);
-                if (c is not null && c.Size == e.Length && c.LastWriteUtcTicks == e.WriteTicks) continue;
-                if (ReadSession(path) is not { } s) continue;
-                var state = JsonSerializer.Serialize(s, ClaudeJson.Default.DesktopSession);
-                sessions[path] = s;
-                batch.Cursors.Add(new(path, e.Length, e.Length, "", 0, "", e.WriteTicks, state));
-                // Most writes change only fields that are not used here.
-                if (state != c?.State) Emit(batch, s);
-                if (batch.Count >= 2000) { index.Commit(batch); batch = new(); }
-            }
-            Worktrees(batch, sessions.Values);
-            index.Commit(batch);
+            ct.ThrowIfCancellationRequested();
+            cursors.TryGetValue(path, out var c);
+            if (c is not null && c.Size == e.Length && c.LastWriteUtcTicks == e.WriteTicks) continue;
+            if (ReadSession(path) is not { } s) continue;
+            var state = JsonSerializer.Serialize(s, ClaudeJson.Default.DesktopSession);
+            sessions[path] = s;
+            batch.Cursors.Add(new(path, e.Length, e.Length, "", 0, "", e.WriteTicks, state));
+            // Most writes change only fields that are not used here.
+            if (state != c?.State) Emit(batch, s);
+            if (batch.Count >= 2000) { index.Commit(batch); batch = new(); }
         }
+        Worktrees(batch, sessions.Values);
+        index.Commit(batch);
         return new([.. sessions.Values], index.GetState(DesktopIndex.MissingState));
     }
 

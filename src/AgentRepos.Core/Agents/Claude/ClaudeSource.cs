@@ -14,6 +14,9 @@ public sealed class ClaudeSource : IAgentSource
     readonly string _config, _projects, _live;
     readonly SemaphoreSlim _gate = new(1, 1);
     readonly Dictionary<string, (long Ticks, LiveFile? File)> _liveFiles = new(StringComparer.OrdinalIgnoreCase);
+    // Kept between two syncs, because one session writes a line every few seconds. Both belong to one index.
+    KnownTranscripts? _known;
+    (string? Store, DesktopIndex Index)? _desktop;
 
     public ClaudeSource(AgentPaths paths)
     {
@@ -54,19 +57,25 @@ public sealed class ClaudeSource : IAgentSource
         finally { _gate.Release(); }
     }
 
-    void Sync(IAgentIndex index, SyncRequest request, IProgress<SyncProgress>? progress, CancellationToken ct)
+    void Sync(IAgentIndex target, SyncRequest request, IProgress<SyncProgress>? progress, CancellationToken ct)
     {
         LastSync = default;
+        if (request.Full || !ReferenceEquals(_known?.Index, target)) { _known = null; _desktop = null; }
+        var index = _known ??= new(target, _projects);
         var store = DesktopStore.FindFolder(_paths);
-        bool desktopChanged = request.Full || store is not null && request.ChangedFolders.Concat(request.ChangedFiles).Any(p => DesktopStore.IsRelevant(store, p));
         if (request.Full) progress?.Report(new(AgentId, "Reading sessions of the Claude app", 0, 0));
-        var desktop = new DesktopStore(store, index).Sync(desktopChanged, ct);
+        if (_desktop is not { } kept || kept.Store != store || store is not null && request.ChangedFolders.Concat(request.ChangedFiles).Any(p => DesktopStore.IsRelevant(store, p)))
+        {
+            _desktop = null; // after an error the next sync tries it again
+            _desktop = kept = (store, new DesktopStore(store, index).Sync(ct));
+        }
+        var desktop = kept.Index;
         var quota = new QuotaTracker(index);
 
         var files = request.Full ? TranscriptFiles.Walk(_projects, _projects) : Changed(request);
         var work = Plan(index, files, request.Full);
         if (work.Count > 0) Read(index, desktop, quota, work, progress, ct);
-        if (request.Full && Directory.Exists(_projects)) NoteMissing(index, desktop, files);
+        if (request.Full && Directory.Exists(_projects) && NoteMissing(index, desktop, files) is { } missing) _desktop = (store, new(desktop.Sessions, missing));
         quota.Finish(index, store is null ? null : Path.Combine(store, DesktopStore.UsageFile), DateTimeOffset.UtcNow);
     }
 
@@ -82,35 +91,25 @@ public sealed class ClaudeSource : IAgentSource
     /// Finds the files with new data. A conversation has one valid cursor. Its file can move to another folder, and an old copy can
     /// stay in the first one: then the file that was written last counts.
     /// </summary>
-    List<TranscriptWork> Plan(IAgentIndex index, List<TranscriptFile> files, bool full)
+    static List<TranscriptWork> Plan(KnownTranscripts index, List<TranscriptFile> files, bool full)
     {
         var work = new List<TranscriptWork>();
-        if (files.Count == 0) return work;
-        Dictionary<string, FileCursor>? byId = null;
-        // One query for all cursors costs more than some single ones.
-        if (full || files.Count > 50) byId = Load();
         foreach (var g in files.GroupBy(f => f.SourceId))
         {
-            FileCursor? cursor = null;
-            if (byId is null && g.Count() == 1) cursor = Valid(index.GetCursor(g.First().Path));
-            cursor ??= (byId ??= Load()).GetValueOrDefault(g.Key);
+            var known = index.Find(g.Key);
             var f = g.Count() == 1 ? g.First()
-                : g.OrderByDescending(x => x.WriteTicks).ThenByDescending(x => cursor is not null && Same(x.Path, cursor.Path)).ThenByDescending(x => x.Length).ThenBy(x => x.Path, StringComparer.OrdinalIgnoreCase).First();
-            if (cursor is not null && Same(f.Path, cursor.Path)) { if (f.Length == cursor.Size && f.WriteTicks == cursor.LastWriteUtcTicks) continue; }
-            else if (cursor is not null && !full && File.Exists(cursor.Path) && File.GetLastWriteTimeUtc(cursor.Path).Ticks > f.WriteTicks) continue;
-            // The cursor's spelling of the path is the key in the index.
-            work.Add(new(cursor is not null && Same(f.Path, cursor.Path) ? f with { Path = cursor.Path } : f, cursor));
+                : g.OrderByDescending(x => x.WriteTicks).ThenByDescending(IsKnown).ThenByDescending(x => x.Length).ThenBy(x => x.Path, StringComparer.OrdinalIgnoreCase).First();
+            if (known is { } k)
+            {
+                if (!IsKnown(f)) { if (!full && File.Exists(k.Path) && File.GetLastWriteTimeUtc(k.Path).Ticks > f.WriteTicks) continue; }
+                else if (f.Length == k.Size && f.WriteTicks == k.WriteTicks) continue;
+                else f = f with { Path = k.Path }; // this spelling of the path is the key in the index
+            }
+            work.Add(new(f, known is null ? null : index.GetCursor(known.Value.Path)));
+
+            bool IsKnown(TranscriptFile x) => known is { } e && x.Path.Equals(e.Path, StringComparison.OrdinalIgnoreCase);
         }
         return [.. work.OrderByDescending(w => w.File.IsMain).ThenByDescending(w => w.File.WriteTicks)];
-
-        Dictionary<string, FileCursor> Load()
-        {
-            var d = new Dictionary<string, FileCursor>(StringComparer.OrdinalIgnoreCase);
-            foreach (var c in index.GetCursors(_projects + Path.DirectorySeparatorChar).Values) if (Valid(c) is not null) d[Path.GetFileNameWithoutExtension(c.Path)] = c;
-            return d;
-        }
-        static FileCursor? Valid(FileCursor? c) => c is { FileId.Length: > 0 } ? c : null;
-        static bool Same(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>A few threads with low priority share the list. Each one commits its own batches.</summary>
@@ -153,10 +152,9 @@ public sealed class ClaudeSource : IAgentSource
         if (work.Count > 20) progress?.Report(new(AgentId, "Reading subagents", work.Count, work.Count));
     }
 
-    /// <summary>Sessions that the app still lists while their transcript is gone. They keep title, folder and branch.</summary>
-    void NoteMissing(IAgentIndex index, DesktopIndex desktop, List<TranscriptFile> files)
+    /// <summary>Sessions that the app still lists while their transcript is gone. They keep title, folder and branch. Gives the new state when it changed.</summary>
+    static string? NoteMissing(KnownTranscripts index, DesktopIndex desktop, List<TranscriptFile> files)
     {
-        HashSet<string>? read = null;
         var present = files.Where(f => f.IsMain).Select(f => f.SourceId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         long yesterday = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeMilliseconds();
         var b = new ImportBatch();
@@ -166,8 +164,7 @@ public sealed class ClaudeSource : IAgentSource
             if (present.Contains(s.SourceId) || s.Active > yesterday || !(s.Unavailable || s.Turns > 0 || s.Branch is not null)) continue;
             if (desktop.WasMissing(s.SourceId)) { ids.Add(s.SourceId); continue; }
             // A transcript that was read before it was deleted is still complete in the index.
-            read ??= index.GetCursors(_projects + Path.DirectorySeparatorChar).Values.Where(c => c.FileId.Length > 0).Select(c => Path.GetFileNameWithoutExtension(c.Path)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (read.Contains(s.SourceId)) continue;
+            if (index.Find(s.SourceId) is not null) continue;
             ids.Add(s.SourceId);
             b.Conversations.Add(new()
             {
@@ -176,8 +173,10 @@ public sealed class ClaudeSource : IAgentSource
             });
         }
         var state = string.Join(' ', ids.Order(StringComparer.Ordinal));
-        if (state != (index.GetState(DesktopIndex.MissingState) ?? "")) b.State[DesktopIndex.MissingState] = state;
+        bool changed = state != (index.GetState(DesktopIndex.MissingState) ?? "");
+        if (changed) b.State[DesktopIndex.MissingState] = state;
         index.Commit(b);
+        return changed ? state : null;
     }
 
     static DateTimeOffset? Time(long ms) => ms > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;

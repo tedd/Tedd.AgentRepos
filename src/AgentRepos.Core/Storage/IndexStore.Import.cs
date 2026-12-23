@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using AgentRepos.Core.Agents;
 using AgentRepos.Core.Model;
 using Microsoft.Data.Sqlite;
@@ -6,8 +7,9 @@ namespace AgentRepos.Core.Storage;
 
 public sealed partial class IndexStore
 {
-    /// <summary>The part of the index that one agent reader can use.</summary>
-    public IAgentIndex ForAgent(string agent) => new AgentIndex(this, agent);
+    /// <summary>The part of the index that one agent reader can use. Always the same object for an agent, so that a reader can keep what it knows about it.</summary>
+    public IAgentIndex ForAgent(string agent) => _agentIndexes.GetOrAdd(agent, a => new AgentIndex(this, a));
+    readonly ConcurrentDictionary<string, AgentIndex> _agentIndexes = new();
 
     sealed class AgentIndex(IndexStore store, string agent) : IAgentIndex
     {

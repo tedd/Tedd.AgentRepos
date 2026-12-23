@@ -34,7 +34,7 @@ public sealed partial class RepoReader
             }
         })).ConfigureAwait(false);
 
-    /// <returns>Gap: why the answer is not complete or not exact. For example, git only warns about folders that it could not open.</returns>
+    /// <returns>Gap: why the answer is not complete. For example, git only warns about folders that it could not open.</returns>
     async Task<(WorkingState Work, string? Gap)> ReadWorkingStateAsync(WorktreeInfo w, IReadOnlyList<WorktreeInfo> all, bool background, CancellationToken ct)
     {
         var at = GitFiles.Find(w.Path, up: false) ?? throw new IOException("The .git file in the folder does not lead to a repository.");
@@ -61,9 +61,18 @@ public sealed partial class RepoReader
         {
             var r = await _git.RunAsync(w.Path, args, env: env, background: background, lowIntegrity: split, ct: ct).ConfigureAwait(false);
             if (!r.Ok) throw GitFailedException.Of(args, r);
-            var work = AddUnchecked(ParseStatus(r.Out, w.Path, nested, w.IsMain ? null : all.FirstOrDefault(m => m is { IsMain: true, Exists: true })?.Path), w, at.GitDir);
+            var edited = new List<string>();
+            var work = AddUnchecked(ParseStatus(r.Out, w.Path, nested, w.IsMain ? null : all.FirstOrDefault(m => m is { IsMain: true, Exists: true })?.Path, edited), w, at.GitDir);
             if (split) work = work with { IgnoredFolders = [] }; // tracked files can be in the other part of the index
-            return (work, GapIn(r.Err) ?? (filters.Count > 0 && work.Modified > 0 ? "The repository names its own filter programs. AgentRepos does not start them, so a file can be in the list that has no change." : null));
+            if (filters.Count > 0 && edited.Count > 0)
+            {
+                // Without the filter git compares the text of the file with the text that the filter made from it
+                var a = await _git.RunAsync(w.Path, ["check-attr", "-z", "--stdin", "filter"], string.Join('\0', edited) + '\0', env, background, lowIntegrity: split, ct: ct).ConfigureAwait(false);
+                if (!a.Ok) throw GitFailedException.Of(["check-attr"], a);
+                int unsure = a.Out.Split('\0').Chunk(3).Count(f => f.Length == 3 && filters.Contains(f[2])); // path NUL "filter" NUL name NUL
+                if (unsure > 0) work = work with { Remark = $"The repository names its own filter programs. AgentRepos does not start them, so {(unsure == 1 ? "1 file" : unsure.ToString("N0", CultureInfo.InvariantCulture) + " files")} can be in the list without a change." };
+            }
+            return (work, GapIn(r.Err));
         }
         finally { if (Directory.Exists(lfs)) MergeDetector.Delete(lfs); }
     }
@@ -144,7 +153,8 @@ public sealed partial class RepoReader
     /// </summary>
     /// <param name="nested">Other worktrees in this one, from <see cref="NestedIn"/>.</param>
     /// <param name="main">The main checkout. A tool can copy files such as .env from there into each new worktree, and an equal copy is no work.</param>
-    internal static WorkingState ParseStatus(string text, string root, IReadOnlyList<string>? nested = null, string? main = null)
+    /// <param name="edited">Gets the files whose content git compared with the index and found different.</param>
+    internal static WorkingState ParseStatus(string text, string root, IReadOnlyList<string>? nested = null, string? main = null, List<string>? edited = null)
     {
         int staged = 0, modified = 0, deleted = 0, untracked = 0, conflicted = 0, total = 0;
         var files = new List<ChangedFile>(); DateTimeOffset? newest = null; var ignored = new List<string>(); int hidden = 0, compared = 0;
@@ -155,13 +165,13 @@ public sealed partial class RepoReader
         {
             var e = f[i];
             if (e.Length < 3 || e[1] != ' ') continue;
-            char status; int fields;
+            char status; int fields; bool edit = false;
             switch (e[0])
             {
                 case '1' or '2' when e.Length > 4:
                     char x = e[2], y = e[3];
                     if (x != '.') staged++;
-                    if (x == 'D' || y == 'D') deleted++; else if (y != '.') modified++;
+                    if (x == 'D' || y == 'D') deleted++; else if (edit = y != '.') modified++;
                     status = y == 'D' || x == 'D' ? 'D' : x is 'A' or 'R' or 'C' ? x : y != '.' ? y : x;
                     fields = e[0] == '1' ? 8 : 9;
                     if (e[0] == '2') i++; // the old path is the next field. It can start with any character.
@@ -180,6 +190,7 @@ public sealed partial class RepoReader
             while (fields > 0 && (at = e.IndexOf(' ', at) + 1) > 0) fields--;
             if (fields > 0) continue;
             var path = e[at..];
+            if (edit) edited?.Add(path);
             var written = total++ < MaxDatedFiles && status != 'D' ? WriteTime(root, path) : null;
             if (written is not null && (newest is null || written > newest)) newest = written;
             if (files.Count < WorkingState.MaxFiles) files.Add(new(path, status, written));

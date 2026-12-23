@@ -145,6 +145,7 @@ public static class TodoBuilder
                 why.Append(work.NewestChange is { } n ? " The last change was " + ItemText.Age(n, _now) + "." : " The time of the last change is not known.");
                 why.Append(w.IsMain ? " Discarding the changes destroys " : " Deleting the folder destroys ").Append(one ? "it." : "them.");
                 if (w.StatusError is not null) why.Append(" This can be old or not complete, because the files cannot be read: ").Append(Reason(w)).Append('.');
+                if (work.Remark is { } remark) why.Append(' ').Append(remark);
                 why.Append(Unfinished(w));
                 int commits = 0;
                 if (b is null)

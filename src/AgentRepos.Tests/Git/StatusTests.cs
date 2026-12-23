@@ -153,11 +153,31 @@ public sealed class StatusTests : IDisposable
         }
         Assert.Equal(place == "include" ? 2 : 1, configs);
         _repo.Write("a.txt", "2\n");
-        Assert.Contains("filter programs", (await Scan()).Main!.StatusError);                          // with a real filter this could be no change
+        var s = await Scan();
+        Assert.Equal((null, null, 1), (s.Error, s.Main!.StatusError, s.Main.Work!.Total));
+        Assert.Contains("1 file can be in the list without a change", s.Main.Work.Remark);             // with a real filter this could be no change
         File.WriteAllText(Path.Combine(_repo.Path, "a.txt"), "1\n"); Touch();
         Assert.False(File.Exists(marker));
         _repo.Run("--no-optional-locks", "status");                                                   // proof that the test can fail
         Assert.True(File.Exists(marker));
+    }
+
+    [Fact]
+    public async Task Only_a_changed_file_with_such_a_filter_gets_the_remark()
+    {
+        _repo.Commit("two", (".gitattributes", "*.ipynb filter=strip\n*.txt filter=other\n"), ("b.ipynb", "1\n"), ("c c.ipynb", "1\n"), ("d.ipynb", "1\n"));
+        _repo.Run("config", "filter.strip.clean", "cat");
+        var reader = GitRepo.Reader(_dir, out var git); int asked = 0; git.Started = a => { if (a[0] == "check-attr") asked++; };
+        async Task<WorktreeInfo> Read() => (await reader.ReadAsync(_repo.Config(), null, new(RefreshParts.All), _cache, Ct)).Main!;
+        Assert.True((await Read()).KnownClean);
+        // A new, a deleted and a staged file: git does not need the filter to know these changes
+        _repo.Write("new.ipynb", "1"); File.Delete(Path.Combine(_repo.Path, "d.ipynb"));
+        Assert.Equal((null, null, 2, 0), await Read() is var m ? (m.StatusError, m.Work!.Remark, m.Work.Total, asked) : default);
+        _repo.Write("a.txt", "2\n");
+        Assert.Equal((null, null, 3, 1), await Read() is var n ? (n.StatusError, n.Work!.Remark, n.Work.Total, asked) : default);
+        _repo.Write("b.ipynb", "2\n"); _repo.Write("c c.ipynb", "2\n");
+        var both = await Read();
+        Assert.Equal((null, 5), (both.StatusError, both.Work!.Total)); Assert.Contains("so 2 files can be", both.Work.Remark);
     }
 
     [Fact]
@@ -168,7 +188,7 @@ public sealed class StatusTests : IDisposable
         var marker = _dir["ran.txt"].Replace('\\', '/');
         _repo.Run("config", "lfs.extension.x.clean", "sh " + _dir.Write("clean.sh", $"touch '{marker}'\ncat\n").Replace('\\', '/')); _repo.Run("config", "lfs.extension.x.smudge", "cat"); _repo.Run("config", "lfs.extension.x.priority", "0");
         File.SetLastWriteTimeUtc(Path.Combine(_repo.Path, "x.bin"), DateTime.UtcNow.AddDays(-1));
-        Assert.Contains("filter programs", (await Main()).StatusError);                                // the text is not what the index has
+        Assert.Contains("filter programs", (await Main()).Work!.Remark);                               // the text is not what the index has
         Assert.False(File.Exists(marker));
         _repo.Run("--no-optional-locks", "status");
         Assert.True(File.Exists(marker));                                                             // proof that the test can fail

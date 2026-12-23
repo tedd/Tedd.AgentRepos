@@ -146,6 +146,29 @@ public sealed class EngineRealTests : IDisposable
         await Until(() => Tree(e).Dirty, "uncommitted work");
     }
 
+    /// <summary>The list of the files can be too long there, but it is known: one pop-up, a complete coverage, and no more reads.</summary>
+    [Theory] [InlineData("b.txt")] [InlineData("b.ipynb")]
+    public async Task Work_in_a_repository_with_an_own_filter_program_is_told_once(string file)
+    {
+        var r = new GitRepo(_dir);
+        r.Commit("a", (".gitattributes", "*.ipynb filter=strip\n"), ("b.txt", "a"), ("b.ipynb", "a"));
+        r.Run("config", "filter.strip.clean", "cat");
+        r.Run("worktree", "add", "-q", "-b", "agent/x", _dir["wt"]);
+        await using var e = Create([r.Config()]);
+        e.Start();
+        await WatchingRealAsync(e);
+        Assert.True(e.Coverage.Complete);
+        r.Write(file, "work of an agent", _dir["wt"]);
+        await Until(() => !_notices.IsEmpty, "pop-up");
+        await WatchingRealAsync(e);
+        Assert.Equal(["Uncommitted changes in repo"], _notices.Select(n => n.Title));
+        Assert.Equal([ActivityKind.WorktreeDirty], e.Index.GetActivity("r1", 10).Select(a => a.Kind));
+        Assert.Equal((true, 1, file == "b.ipynb"), (e.Coverage.Complete, Tree(e).Work!.Total, e.Todo.Single(t => t.Files > 0).Why.Contains("without a change")));
+        int runs = _statusRuns;
+        await QuietAsync(3000);
+        Assert.Equal(runs, _statusRuns);
+    }
+
     /// <summary>The commands of the dialog run as the user pastes them. Commits that came after the last read must stay.</summary>
     [Theory] [InlineData("not monitored")] [InlineData("not readable")]
     public async Task The_commands_for_an_old_state_destroy_no_commit(string why)

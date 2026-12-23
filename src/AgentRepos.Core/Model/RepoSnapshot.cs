@@ -174,6 +174,8 @@ public sealed record WorkingState
     public int IgnoredTotal { get; init; }
     /// <summary>Folders that git ignores with all their content, at most <see cref="MaxIgnoredFolders"/>, relative with '/'. Only for the monitor: most of them hold build output.</summary>
     public IReadOnlyList<string> IgnoredFolders { get; init; } = [];
+    /// <summary>A sentence that belongs to the list of the files, for example that a file can be in it without a change. The list is complete.</summary>
+    public string? Remark { get; init; }
     /// <summary>Newest write time of a changed file. Null when only deletions exist.</summary>
     public DateTimeOffset? NewestChange { get; init; }
     public DateTimeOffset ReadAt { get; init; }

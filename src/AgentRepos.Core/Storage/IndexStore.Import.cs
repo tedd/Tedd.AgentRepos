@@ -44,11 +44,13 @@ public sealed partial class IndexStore
     {
         if (b.IsEmpty) return;
         HashSet<long> changedRoots = [];
+        bool records = false; // a row that the attribution keeps in memory is new or different
         lock (_writeLock)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             using var tx = _writer.BeginTransaction();
             var fresh = new Dictionary<string, long>();
+            var created = new HashSet<long>();
             try
             {
                 var c = _writer;
@@ -59,7 +61,7 @@ public sealed partial class IndexStore
                 {
                     if (fresh.TryGetValue(sourceId, out var id) || _ids.TryGetValue((agent, sourceId), out id)) { touched.Add(id); return id; }
                     id = find.Scalar(agent, sourceId) is long found ? found : 0;
-                    if (id == 0) { id = (long)stub.Scalar(agent, sourceId)!; Exec(c, "UPDATE conversation SET root_id=id WHERE id=$i", ("$i", id)); }
+                    if (id == 0) { id = (long)stub.Scalar(agent, sourceId)!; created.Add(id); Exec(c, "UPDATE conversation SET root_id=id WHERE id=$i", ("$i", id)); }
                     fresh[sourceId] = id; touched.Add(id);
                     return id;
                 }
@@ -67,7 +69,7 @@ public sealed partial class IndexStore
                 foreach (var s in b.ResetConversations)
                 {
                     long id = Id(s);
-                    foreach (var t in (string[])["message", "path_use", "git_action", "commit_claim"]) Exec(c, $"DELETE FROM {t} WHERE conversation_id=$i", ("$i", id));
+                    foreach (var t in (string[])["message", "path_use", "git_action", "commit_claim"]) records |= Exec(c, $"DELETE FROM {t} WHERE conversation_id=$i", ("$i", id)) > 0 && t == "git_action";
                 }
 
                 if (b.Conversations.Count > 0)
@@ -90,7 +92,8 @@ public sealed partial class IndexStore
                         long id = Id(v.SourceId), parent = Id(v.ParentSourceId);
                         long root = (long)Scalar(c, "SELECT root_id FROM conversation WHERE id=$i", ("$i", parent))!;
                         if (root == id) continue;
-                        Exec(c, "UPDATE conversation SET root_id=$r WHERE root_id=$i OR id=$i", ("$r", root), ("$i", id));
+                        // A conversation that is new in this batch has no older records
+                        records |= Exec(c, "UPDATE conversation SET root_id=$r WHERE (root_id=$i OR id=$i) AND root_id<>$r", ("$r", root), ("$i", id)) > (created.Contains(id) ? 1 : 0);
                         touched.Add(root);
                     }
                 }
@@ -144,10 +147,12 @@ public sealed partial class IndexStore
                         INSERT INTO git_action VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
                         ON CONFLICT(conversation_id,key_hash) DO UPDATE SET ended_ms=coalesce(excluded.ended_ms,ended_ms), succeeded=coalesce(excluded.succeeded,succeeded),
                           confirmed=max(excluded.confirmed,confirmed), started_ms=min(coalesce(excluded.started_ms,started_ms),coalesce(started_ms,excluded.started_ms))
+                        WHERE (ended_ms, succeeded, confirmed, started_ms) IS NOT
+                          (coalesce(excluded.ended_ms,ended_ms), coalesce(excluded.succeeded,succeeded), max(excluded.confirmed,confirmed), min(coalesce(excluded.started_ms,started_ms),coalesce(started_ms,excluded.started_ms)))
                         """, 12);
                     foreach (var g in b.GitActions)
-                        up.Run(Id(g.SourceId), Hash(g.SourceKey), (int)g.Verb, g.Branch, NullIfEmpty(PathNorm.Key(g.Path)), NullIfEmpty(PathNorm.Key(g.Folder)), Ms(g.StartedAt), Ms(g.EndedAt),
-                            g.Succeeded is { } ok ? (ok ? 1 : 0) : null, g.IsDynamic ? 1 : 0, g.Confirmed ? 1 : 0, Trim(g.Command, 200));
+                        records |= up.Run(Id(g.SourceId), Hash(g.SourceKey), (int)g.Verb, g.Branch, NullIfEmpty(PathNorm.Key(g.Path)), NullIfEmpty(PathNorm.Key(g.Folder)), Ms(g.StartedAt), Ms(g.EndedAt),
+                            g.Succeeded is { } ok ? (ok ? 1 : 0) : null, g.IsDynamic ? 1 : 0, g.Confirmed ? 1 : 0, Trim(g.Command, 200)) > 0;
                 }
 
                 foreach (var x in b.Commits)
@@ -157,15 +162,17 @@ public sealed partial class IndexStore
                 {
                     if (PathNorm.Key(x.Path) is not { Length: > 0 } key) continue;
                     if (x.SourceId is not null) Id(x.SourceId);
-                    Exec(c, """
+                    records |= Exec(c, """
                         INSERT INTO agent_worktree VALUES($a,$p,$t,$b,$s,$r,$i,$g,$k) ON CONFLICT DO UPDATE SET branch=coalesce(excluded.branch,branch),
                           source_branch=coalesce(excluded.source_branch,source_branch), repo_key=coalesce(excluded.repo_key,repo_key), source_id=coalesce(source_id,excluded.source_id), risk_ms=excluded.risk_ms
+                        WHERE (branch, source_branch, repo_key, source_id, risk_ms) IS NOT
+                          (coalesce(excluded.branch,branch), coalesce(excluded.source_branch,source_branch), coalesce(excluded.repo_key,repo_key), coalesce(source_id,excluded.source_id), excluded.risk_ms)
                         """, ("$a", agent), ("$p", key), ("$t", Ms(x.CreatedAt) ?? 0), ("$b", x.Branch), ("$s", x.SourceBranch),
-                        ("$r", NullIfEmpty(PathNorm.Key(x.RepoPath))), ("$i", x.SourceId), ("$g", x.Registry), ("$k", Ms(x.DeletionRisk)));
+                        ("$r", NullIfEmpty(PathNorm.Key(x.RepoPath))), ("$i", x.SourceId), ("$g", x.Registry), ("$k", Ms(x.DeletionRisk))) > 0;
                 }
                 foreach (var x in b.BranchLinks)
-                    Exec(c, "INSERT INTO branch_link VALUES($c,$b,$r,$l,$t) ON CONFLICT DO UPDATE SET at_ms=coalesce(excluded.at_ms,at_ms)",
-                        ("$c", Id(x.SourceId)), ("$b", x.Branch), ("$r", PathNorm.Key(x.RepoPath)), ("$l", (int)x.Relation), ("$t", Ms(x.At)));
+                    records |= Exec(c, "INSERT INTO branch_link VALUES($c,$b,$r,$l,$t) ON CONFLICT DO UPDATE SET at_ms=excluded.at_ms WHERE excluded.at_ms IS NOT NULL AND at_ms IS NOT excluded.at_ms",
+                        ("$c", Id(x.SourceId)), ("$b", x.Branch), ("$r", PathNorm.Key(x.RepoPath)), ("$l", (int)x.Relation), ("$t", Ms(x.At))) > 0;
                 foreach (var x in b.PullRequests)
                     Exec(c, """
                         INSERT INTO pull_request VALUES($u1,$u,$n,$r,$b,$s,$t) ON CONFLICT DO UPDATE SET branch=coalesce(excluded.branch,branch),
@@ -191,6 +198,7 @@ public sealed partial class IndexStore
             }
             catch { try { tx.Rollback(); } catch (SqliteException) { } throw; }
             foreach (var (s, id) in fresh) _ids[(agent, s)] = id;
+            if (records) Interlocked.Increment(ref _recordsVersion);
             Interlocked.Increment(ref _version);
         }
         if (changedRoots.Count > 0) ConversationsChanged?.Invoke(changedRoots);

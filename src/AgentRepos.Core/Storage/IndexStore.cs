@@ -17,7 +17,7 @@ public sealed partial class IndexStore : IDisposable
     readonly SqliteConnection _writer;
     readonly ConcurrentBag<SqliteConnection> _readers = [];
     readonly ConcurrentDictionary<(string Agent, string SourceId), long> _ids = new();
-    long _version = 1;
+    long _version = 1, _recordsVersion = 1;
     bool _disposed;
 
     public string FilePath { get; }
@@ -28,6 +28,9 @@ public sealed partial class IndexStore : IDisposable
     public IndexStore(string filePath)
     {
         FilePath = filePath;
+        _refActions = new(this, c => Query(c, RefActionSql, MapAction));
+        _worktrees = new(this, c => Query(c, WorktreeSql, MapWorktree));
+        _links = new(this, c => Query(c, LinkSql, MapLink));
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(filePath))!);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = filePath, Pooling = false, DefaultTimeout = 30 }.ToString();
         _writer = OpenConnection(cacheKb: 16384);

@@ -7,7 +7,26 @@ namespace AgentRepos.Core.Storage;
 public sealed partial class IndexStore : IEvidenceStore
 {
     public long Version => Interlocked.Read(ref _version);
-    public long RecordsVersion => Version;
+    public long RecordsVersion => Interlocked.Read(ref _recordsVersion);
+
+    /// <summary>A list that is read again only after <see cref="RecordsVersion"/> has changed. Each attribution, the to-do list and the map of the chats need these lists.</summary>
+    sealed class RecordList<T>(IndexStore store, Func<SqliteConnection, IReadOnlyList<T>> read)
+    {
+        Tuple<long, IReadOnlyList<T>>? _last;
+
+        public IReadOnlyList<T> Get()
+        {
+            long version = store.RecordsVersion; // first: a change during the read gives a new version, so these rows are not used again
+            if (Volatile.Read(ref _last) is { } l && l.Item1 == version) return l.Item2;
+            var rows = store.Read(read);
+            Volatile.Write(ref _last, new(version, rows));
+            return rows;
+        }
+    }
+
+    readonly RecordList<GitActionRow> _refActions;
+    readonly RecordList<AgentWorktreeRow> _worktrees;
+    readonly RecordList<BranchLinkRow> _links;
 
     const string ActionSelect = """
         SELECT c.root_id, c.agent, g.verb, g.branch, g.path_key, g.folder_key, g.started_ms, g.ended_ms, g.succeeded, g.is_dynamic, g.confirmed, g.command
@@ -16,8 +35,8 @@ public sealed partial class IndexStore : IEvidenceStore
     static GitActionRow MapAction(SqliteDataReader r) => new(r.GetInt64(0), r.GetString(1), (GitVerb)r.GetInt32(2), Str(r, 3), Str(r, 4), Str(r, 5), Time(r, 6), Time(r, 7),
         r.IsDBNull(8) ? null : r.GetInt32(8) != 0, r.GetInt32(9) != 0, r.GetInt32(10) != 0, r.GetString(11));
 
-    public IReadOnlyList<GitActionRow> GetRefActions() => Read(c =>
-        Query(c, ActionSelect + $" WHERE g.verb IN ({(int)GitVerb.BranchCreate},{(int)GitVerb.WorktreeAdd},{(int)GitVerb.BranchRename},{(int)GitVerb.BranchDelete},{(int)GitVerb.WorktreeRemove}) ORDER BY g.started_ms", MapAction));
+    static readonly string RefActionSql = ActionSelect + $" WHERE g.verb IN ({(int)GitVerb.BranchCreate},{(int)GitVerb.WorktreeAdd},{(int)GitVerb.BranchRename},{(int)GitVerb.BranchDelete},{(int)GitVerb.WorktreeRemove}) ORDER BY g.started_ms";
+    public IReadOnlyList<GitActionRow> GetRefActions() => _refActions.Get();
 
     public IReadOnlyList<GitActionRow> GetCommitActions(DateTimeOffset from, DateTimeOffset to) => Read(c =>
         Query(c, ActionSelect + $" WHERE g.verb IN ({(int)GitVerb.Commit},{(int)GitVerb.Push}) AND g.started_ms BETWEEN $f AND $t ORDER BY g.started_ms", MapAction, ("$f", Ms(from)), ("$t", Ms(to))));
@@ -75,14 +94,16 @@ public sealed partial class IndexStore : IEvidenceStore
         return l;
     });
 
-    public IReadOnlyList<AgentWorktreeRow> GetAgentWorktrees() => Read(c => Query(c, """
+    const string WorktreeSql = """
         SELECT c.root_id, w.agent, w.path_key, w.branch, w.source_branch, w.repo_key, w.created_ms, w.registry, w.risk_ms
         FROM agent_worktree w LEFT JOIN conversation c ON c.agent=w.agent AND c.source_id=w.source_id ORDER BY w.created_ms
-        """, r => new AgentWorktreeRow(Long(r, 0), r.GetString(1), r.GetString(2), Str(r, 3), Str(r, 4), Str(r, 5), r.GetInt64(6) == 0 ? null : Time(r, 6), r.GetString(7), Time(r, 8))));
+        """;
+    static AgentWorktreeRow MapWorktree(SqliteDataReader r) => new(Long(r, 0), r.GetString(1), r.GetString(2), Str(r, 3), Str(r, 4), Str(r, 5), r.GetInt64(6) == 0 ? null : Time(r, 6), r.GetString(7), Time(r, 8));
+    public IReadOnlyList<AgentWorktreeRow> GetAgentWorktrees() => _worktrees.Get();
 
-    public IReadOnlyList<BranchLinkRow> GetBranchLinks() => Read(c => Query(c,
-        "SELECT c.root_id, c.agent, l.branch, l.repo_key, l.relation, l.at_ms FROM branch_link l JOIN conversation c ON c.id=l.conversation_id",
-        r => new BranchLinkRow(r.GetInt64(0), r.GetString(1), r.GetString(2), NullIfEmpty(Str(r, 3)), (BranchRelation)r.GetInt32(4), Time(r, 5))));
+    const string LinkSql = "SELECT c.root_id, c.agent, l.branch, l.repo_key, l.relation, l.at_ms FROM branch_link l JOIN conversation c ON c.id=l.conversation_id";
+    static BranchLinkRow MapLink(SqliteDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetString(2), NullIfEmpty(Str(r, 3)), (BranchRelation)r.GetInt32(4), Time(r, 5));
+    public IReadOnlyList<BranchLinkRow> GetBranchLinks() => _links.Get();
 
     public IReadOnlyList<PullRequestRow> GetPullRequests() => Read(c => Query(c,
         "SELECT c.root_id, c.agent, p.url, p.number, p.repository, p.branch, p.state, p.at_ms FROM pull_request p JOIN conversation c ON c.id=p.conversation_id",

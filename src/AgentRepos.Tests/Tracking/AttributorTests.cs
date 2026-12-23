@@ -184,6 +184,8 @@ public sealed class AttributorTests : IDisposable
     {
         Run(AgentIds.Codex, "git checkout -b feat/x", T);
         Run(AgentIds.Claude, "git checkout -b feat/x", T.AddMinutes(1), ok: false);
+        // "not fully merged"
+        Run(AgentIds.Claude, "git branch -d feat/x", T.AddMinutes(30), ok: false);
         Same(AgentIds.Codex, ClaimLevel.Probable, "E5:80", One(B("feat/x")));
         Run(AgentIds.Codex, "git branch -D feat/x", T.AddHours(1));
         Run(AgentIds.Claude, "git switch -c feat/x", T.AddHours(2));

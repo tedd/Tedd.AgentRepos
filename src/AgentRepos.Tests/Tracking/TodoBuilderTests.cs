@@ -282,12 +282,13 @@ public sealed class TodoBuilderTests
     public void Cleanup_says_which_ignored_files_are_deleted_and_what_was_not_read()
     {
         static string Why(WorkingState work, bool modules = false) => Build(Repo([B("done", MergeState.Merged, worktree: "w")], [Home(), W("w", "done", work) with { HasSubmodules = modules }])).Single(i => i.Kind == TodoKind.CleanupMergedWorktree).Why;
-        Assert.EndsWith("You can remove the worktree. This also deletes 2 ignored files or folders: .env and data/.", Why(new() { Ignored = [".env", "data/"], IgnoredTotal = 2 }));
-        Assert.EndsWith("This also deletes 1 ignored file or folder: .env.", Why(new() { Ignored = [".env"], IgnoredTotal = 1 }));
-        Assert.EndsWith("This also deletes 1,200 ignored files or folders: a, b, c and 1,197 more.", Why(new() { Ignored = ["a", "b", "c", "d"], IgnoredTotal = 1200 }));
-        Assert.EndsWith("You can remove the worktree. It has submodules, and the app does not look for changes in them.", Why(new(), true));
+        Assert.EndsWith("You can remove the worktree. The removal also deletes 2 ignored files or folders: .env and data/.", Why(new() { Ignored = [".env", "data/"], IgnoredTotal = 2 }));
+        Assert.EndsWith("The removal also deletes 1 ignored file or folder: .env.", Why(new() { Ignored = [".env"], IgnoredTotal = 1 }));
+        Assert.EndsWith("The removal also deletes 1,200 ignored files or folders: a, b, c and 1,197 more.", Why(new() { Ignored = ["a", "b", "c", "d"], IgnoredTotal = 1200 }));
+        Assert.EndsWith("no uncommitted changes. It has submodules, and the app does not look for changes in them. Look there before you remove the worktree.", Why(new(), true).Replace(" The last change was 12 days ago.", ""));
+        Assert.DoesNotContain("You can remove", Why(new(), true));
         Assert.EndsWith("You can remove the worktree.", Why(new()));
-        Assert.EndsWith("This also deletes 1 ignored file or folder: .env.", Build(Repo([], [Home(), W("w", null, new() { Ignored = [".env"], IgnoredTotal = 1 })])).Single().Why);
+        Assert.EndsWith("The removal also deletes 1 ignored file or folder: .env.", Build(Repo([], [Home(), W("w", null, new() { Ignored = [".env"], IgnoredTotal = 1 })])).Single().Why);
     }
 
     [Fact]

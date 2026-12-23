@@ -320,14 +320,14 @@ public static class TodoBuilder
         /// <summary>git removes a worktree with ignored files without a question.</summary>
         static string Removal(WorktreeInfo w)
         {
-            var text = " You can remove the worktree.";
+            var text = w.HasSubmodules ? " It has submodules, and the app does not look for changes in them. Look there before you remove the worktree." : " You can remove the worktree.";
             if (w.Work is { IgnoredTotal: > 0 and var n } work)
             {
                 var names = work.Ignored.Take(3).Select(f => ItemText.Cut(f, 60)).ToList();
                 if (names.Count > 0 && n > names.Count) names.Add((n - names.Count).ToString("#,0", CultureInfo.InvariantCulture) + " more");
-                text += " This also deletes " + ItemText.Count(n, "ignored file or folder", "ignored files or folders") + (names.Count == 0 ? "." : ": " + ItemText.Join(names) + ".");
+                text += " The removal also deletes " + ItemText.Count(n, "ignored file or folder", "ignored files or folders") + (names.Count == 0 ? "." : ": " + ItemText.Join(names) + ".");
             }
-            return text + (w.HasSubmodules ? " It has submodules, and the app does not look for changes in them." : "");
+            return text;
         }
 
         static string Into(BranchInfo b, string? primary) => (b.MergedInto ?? primary) is { } m ? " into " + m : "";

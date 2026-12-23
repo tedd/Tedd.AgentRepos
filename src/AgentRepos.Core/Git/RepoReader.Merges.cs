@@ -103,6 +103,7 @@ public sealed partial class RepoReader
                 // A branch that is in one local branch needs no test against the others
                 branches = await ApplyVerdictsAsync(at, branches, targets, results, ct).ConfigureAwait(false);
             }
+            _detector.KeepOnly(at.CommonDir, branches.Select(b => b.Tip));
             return snapshot with { Branches = branches };
         }
         catch (Exception x) when (x is not OperationCanceledException)

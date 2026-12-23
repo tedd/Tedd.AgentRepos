@@ -33,11 +33,10 @@ internal static unsafe partial class LowIntegrityProcess
         finally { LocalFree(descriptor); }
     }
 
-    /// <param name="info">File, arguments without spaces and quotes, folder and environment. Everything else is fixed.</param>
+    /// <param name="info">File, arguments, folder and environment. Everything else is fixed.</param>
     public static Child Start(ProcessStartInfo info, bool background)
     {
-        if (info.ArgumentList.Any(a => a.Length == 0 || a.AsSpan().IndexOfAny(" \t\"") >= 0)) throw new ArgumentException("This argument needs quotes.", nameof(info));
-        var commandLine = ('"' + info.FileName + "\" " + string.Join(' ', info.ArgumentList) + '\0').ToCharArray();
+        var commandLine = ('"' + info.FileName + "\" " + string.Join(' ', info.ArgumentList.Select(Quote)) + '\0').ToCharArray();
         var environment = string.Concat(info.Environment.OrderBy(e => e.Key, StringComparer.OrdinalIgnoreCase).Select(e => e.Key + "=" + e.Value + "\0")) + "\0";
         using var token = CreateToken();
         var input = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable);
@@ -51,20 +50,21 @@ internal static unsafe partial class LowIntegrityProcess
             var attributes = stackalloc byte[(int)size];
             const nuint handleList = 0x20002;
             if (!InitializeProcThreadAttributeList((nint)attributes, 1, 0, ref size) || !UpdateProcThreadAttribute((nint)attributes, 0, handleList, inherited, (nuint)(3 * sizeof(nint)), 0, 0)) throw new Win32Exception();
-            const uint useStdHandles = 0x100, noWindow = 0x08000000, unicodeEnvironment = 0x400, extendedInfo = 0x80000, belowNormal = 0x4000;
+            const uint useStdHandles = 0x100, suspended = 4, noWindow = 0x08000000, unicodeEnvironment = 0x400, extendedInfo = 0x80000, belowNormal = 0x4000;
             var start = new StartupInfoEx { Size = (uint)sizeof(StartupInfoEx), Flags = useStdHandles, In = inherited[0], Out = inherited[1], Err = inherited[2], Attributes = (nint)attributes };
             ProcessInfo child;
             bool ok; int code;
             fixed (char* c = commandLine) fixed (char* e = environment)
             {
-                ok = CreateProcessAsUser(token, info.FileName, c, 0, 0, true, noWindow | unicodeEnvironment | extendedInfo | (background ? belowNormal : 0), e, info.WorkingDirectory, &start, &child);
+                ok = CreateProcessAsUser(token, info.FileName, c, 0, 0, true, suspended | noWindow | unicodeEnvironment | extendedInfo | (background ? belowNormal : 0), e, info.WorkingDirectory, &start, &child);
                 code = Marshal.GetLastPInvokeError();
             }
             DeleteProcThreadAttributeList((nint)attributes);
             if (!ok) throw new Win32Exception(code);
             Process process;
-            // The handle keeps the process id from being used again until Process has its own handle
-            try { process = Process.GetProcessById(child.ProcessId); _ = process.SafeHandle; }
+            // Process cannot open a process that has ended already, so the child waits until there is a handle for it
+            try { process = Process.GetProcessById(child.ProcessId); _ = process.SafeHandle; ResumeThread(child.Thread); }
+            catch { TerminateProcess(child.Process, 1); throw; }
             finally { CloseHandle(child.Thread); CloseHandle(child.Process); }
             var utf8 = new UTF8Encoding(false);
             return new(process, new(input, utf8), new(output, utf8), new(error, utf8));
@@ -75,6 +75,21 @@ internal static unsafe partial class LowIntegrityProcess
             // Only the child has the other ends now, so that a read ends when the child ends
             foreach (var p in (ReadOnlySpan<AnonymousPipeServerStream>)[input, output, error]) try { p.DisposeLocalCopyOfClientHandle(); } catch (ObjectDisposedException) { }
         }
+    }
+
+    /// <summary>Backslashes count double only in front of a quote.</summary>
+    internal static string Quote(string arg)
+    {
+        if (arg.Length > 0 && arg.AsSpan().IndexOfAny(" \t\"") < 0) return arg;
+        var sb = new StringBuilder("\"");
+        int slashes = 0;
+        foreach (var c in arg)
+        {
+            if (c == '\\') { slashes++; continue; }
+            sb.Append('\\', c == '"' ? 2 * slashes + 1 : slashes).Append(c);
+            slashes = 0;
+        }
+        return sb.Append('\\', 2 * slashes).Append('"').ToString();
     }
 
     /// <summary>A copy of the token of this process with low integrity.</summary>
@@ -105,6 +120,8 @@ internal static unsafe partial class LowIntegrityProcess
     [LibraryImport("kernel32.dll")] private static partial nint GetCurrentProcess();
     [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool CloseHandle(nint h);
     [LibraryImport("kernel32.dll")] private static partial nint LocalFree(nint p);
+    [LibraryImport("kernel32.dll")] private static partial uint ResumeThread(nint thread);
+    [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool TerminateProcess(nint process, uint code);
     [LibraryImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool InitializeProcThreadAttributeList(nint list, int count, uint flags, ref nuint size);
     [LibraryImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool UpdateProcThreadAttribute(nint list, uint flags, nuint attribute, void* value, nuint size, nint previous, nint returnSize);
     [LibraryImport("kernel32.dll")] private static partial void DeleteProcThreadAttributeList(nint list);

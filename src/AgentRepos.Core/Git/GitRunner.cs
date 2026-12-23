@@ -73,17 +73,16 @@ public sealed class GitRunner
     }
 
     /// <summary>As <see cref="RunAsync"/>, but an exit code other than 0 throws <see cref="GitFailedException"/>.</summary>
-    public async Task<string> ReadAsync(string workDir, IReadOnlyList<string> args, string? stdin = null, bool background = false, CancellationToken ct = default)
+    public async Task<string> ReadAsync(string workDir, IReadOnlyList<string> args, string? stdin = null, bool background = false, bool lowIntegrity = false, CancellationToken ct = default)
     {
-        var r = await RunAsync(workDir, args, stdin, null, background, ct: ct).ConfigureAwait(false);
+        var r = await RunAsync(workDir, args, stdin, null, background, lowIntegrity: lowIntegrity, ct: ct).ConfigureAwait(false);
         return r.Ok ? r.Out : throw new GitFailedException(r.ExitCode, r.Err.Trim() is { Length: > 0 } e ? e : $"git {args[0]} ended with code {r.ExitCode}.");
     }
 
     /// <param name="background">Lower priority and a smaller share of the processes.</param>
     /// <param name="timeout">Counts from the start of the process, not from the start of the wait for a free slot.</param>
     /// <param name="lowIntegrity">
-    /// For the one command that writes: Windows refuses each write outside of the folders from <see cref="LowIntegrityProcess.CreateWritableFolder"/>.
-    /// The arguments must not have spaces.
+    /// For commands that would write: Windows refuses each write outside of the folders from <see cref="LowIntegrityProcess.CreateWritableFolder"/>.
     /// </param>
     /// <exception cref="TimeoutException">The process was stopped.</exception>
     public async Task<GitResult> RunAsync(string workDir, IReadOnlyList<string> args, string? stdin = null, IReadOnlyDictionary<string, string>? env = null,

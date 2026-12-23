@@ -28,7 +28,9 @@ public sealed partial class RepoReader
         List<string> args = ["status", "--porcelain=v2", "-z", "--untracked-files=normal", "--ignore-submodules=dirty", "--find-renames"];
         var nested = NestedIn(w, all);
         if (nested.Count > 0) { args.Add("--"); args.Add("."); args.AddRange(nested.Select(n => ":(exclude,top,literal,icase)" + n)); }
-        var text = await _git.ReadAsync(w.Path, args, background: background, ct: ct).ConfigureAwait(false);
+        // With a split index each reader sets the write time of the shared part. Then git must run without the right to do that.
+        bool split = GitFiles.Find(w.Path, up: false) is { } at && Directory.EnumerateFiles(at.GitDir, "sharedindex.*").Any();
+        var text = await _git.ReadAsync(w.Path, args, background: background, lowIntegrity: split, ct: ct).ConfigureAwait(false);
         return ParseStatus(text, w.Path);
     }
 

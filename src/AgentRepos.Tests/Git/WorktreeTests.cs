@@ -141,6 +141,17 @@ public sealed class WorktreeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_status_does_not_touch_the_shared_part_of_a_split_index()
+    {
+        _repo.Run("worktree", "add", "-q", "-b", "in", "in side/w t");                                  // an argument with spaces
+        _repo.Run("update-index", "--split-index"); _repo.Write("new.txt", "1");
+        var shared = Directory.GetFiles(_repo.Git, "sharedindex.*").Single(); var time = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc); File.SetLastWriteTimeUtc(shared, time);
+        var w = await Read();
+        Assert.Equal(["new.txt"], w[""].Work!.Files.Select(f => f.Path));
+        Assert.Equal(time, File.GetLastWriteTimeUtc(shared));
+    }
+
+    [Fact]
     public async Task Submodules_are_not_searched()
     {
         var lib = new GitRepo(_dir, "lib"); lib.Commit("lib", ("l.txt", "1"));

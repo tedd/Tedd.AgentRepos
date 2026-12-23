@@ -39,6 +39,13 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
         // One entry per base is needed. More than four local branches are not usual.
         _open.AddOrUpdate(key, _ => [result], (_, old) => [result, .. old.Where(o => o.Base != result.Base).Take(3)]);
 
+    /// <summary>Drops the results of commits that are not the tip of a branch any more.</summary>
+    public void KeepOnly(string commonDir, IEnumerable<string> tips)
+    {
+        var keep = tips.Select(t => commonDir + "|" + t).ToHashSet(StringComparer.Ordinal);
+        foreach (var k in _open.Keys) if (k.StartsWith(commonDir + "|", StringComparison.Ordinal) && !keep.Contains(k)) _open.TryRemove(k, out _);
+    }
+
     // Files are compared by the hash of their path. A false match only leads to a test that was not necessary.
     static int Hash(ReadOnlySpan<char> path) => string.GetHashCode(path);
 

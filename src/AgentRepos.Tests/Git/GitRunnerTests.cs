@@ -82,6 +82,10 @@ public sealed class GitRunnerTests : IDisposable
         Assert.True(File.Exists(_dir["scratch/inner/repo/.git/HEAD"]));
     }
 
+    [Theory]
+    [InlineData("a", "a")] [InlineData("", "\"\"")] [InlineData("a b", "\"a b\"")] [InlineData("a b\\", "\"a b\\\\\"")] [InlineData("a\\b c", "\"a\\b c\"")] [InlineData("a\\\"b", "\"a\\\\\\\"b\"")]
+    public void Arguments_with_spaces_and_quotes(string arg, string expected) => Assert.Equal(expected, LowIntegrityProcess.Quote(arg));
+
     [Fact]
     public async Task A_missing_folder_is_not_reported_as_missing_git() =>
         await Assert.ThrowsAsync<DirectoryNotFoundException>(() => new GitRunner().RunAsync(_dir["nothing"], ["status"], ct: Ct));

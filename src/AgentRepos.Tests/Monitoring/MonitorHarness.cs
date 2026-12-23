@@ -13,13 +13,20 @@ public sealed class MemoryState : IMonitorState
     public void Save(string volume, string position) => Positions[volume] = position;
 }
 
-/// <summary>A monitor on real folders with a second repository as marker: when its change was reported, everything before it was read.</summary>
+internal sealed class AgentSeen
+{
+    public bool Full;
+    public HashSet<string> Folders { get; } = [];
+    public HashSet<string> Files { get; } = [];
+}
+
+/// <summary>A monitor on real folders, with one more agent as marker: when a change in its newest folder was reported, everything before it was read.</summary>
 internal sealed class MonitorHarness : IAsyncDisposable
 {
-    static readonly TimeSpan s_limit = TimeSpan.FromSeconds(120);
+    static readonly TimeSpan s_limit = TimeSpan.FromSeconds(60);
     readonly Lock _gate = new();
     readonly Dictionary<string, RefreshScope> _repoChanges = [];
-    readonly Dictionary<string, AgentDelta> _agentChanges = [];
+    readonly Dictionary<string, AgentSeen> _agentChanges = [];
     readonly MonitorOptions _options;
     int _marker;
 
@@ -37,13 +44,14 @@ internal sealed class MonitorHarness : IAsyncDisposable
         Monitor.RepoChanged += c => { lock (_gate) _repoChanges[c.RepoId] = _repoChanges.TryGetValue(c.RepoId, out var s) ? s.Merge(c.Scope) : c.Scope; };
         Monitor.AgentChanged += c =>
         {
-            var d = c.Full ? AgentDelta.Everything() : new AgentDelta();
-            foreach (var f in c.Folders) d.AddFolder(f);
-            foreach (var f in c.Files) d.Merge(AgentDelta.File(f));
-            lock (_gate) if (!_agentChanges.TryAdd(c.AgentId, d)) _agentChanges[c.AgentId].Merge(d);
+            lock (_gate)
+            {
+                if (!_agentChanges.TryGetValue(c.AgentId, out var seen)) _agentChanges[c.AgentId] = seen = new();
+                seen.Full |= c.Full; seen.Folders.UnionWith(c.Folders); seen.Files.UnionWith(c.Files);
+            }
         };
-        Dir.Write("marker/file", "");
-        Repos.Add(new("marker", Dir["marker/.git"], [("", Dir["marker"])], []));
+        Directory.CreateDirectory(Dir["marker"]);
+        Agents.Add(new("marker", [new(Dir["marker"], true)], []));
     }
 
     /// <summary>Sets the targets and drops the reports of the start.</summary>
@@ -62,19 +70,31 @@ internal sealed class MonitorHarness : IAsyncDisposable
     }
 
     /// <summary>Everything that was reported since the last call, after all changes until now are read and reported.</summary>
-    public async Task<(IReadOnlyDictionary<string, string> Repos, IReadOnlyDictionary<string, AgentDelta> Agents)> TakeAsync()
+    public async Task<(IReadOnlyDictionary<string, string> Repos, IReadOnlyDictionary<string, AgentSeen> Agents)> TakeAsync()
     {
         // The journal has all changes of the volume in one order. File watchers of two folders have no common order, thus two rounds.
-        for (int i = 0; i < (_options.UseFileWatcher ? 2 : 1); i++)
+        for (int i = 0; i < (Monitor.Journals.Count == 0 ? 2 : 1); i++)
         {
-            lock (_gate) _repoChanges.Remove("marker");
-            Dir.Write("marker/file", (++_marker).ToString());
-            await Until(() => { lock (_gate) return _repoChanges.ContainsKey("marker"); }, "The marker was not reported");
+            for (bool found = false; !found;)
+            {
+                var folder = Path.GetDirectoryName(Dir.Write($"marker/{++_marker}/file", "x"))!;
+                await Until(() =>
+                {
+                    lock (_gate)
+                    {
+                        if (!_agentChanges.TryGetValue("marker", out var d)) return false;
+                        found = d.Folders.Contains(folder);
+                        if (!found && !d.Full) return false;
+                        // A full report names no folders, so it says nothing about the time: mark again.
+                        return _agentChanges.Remove("marker");
+                    }
+                }, "The marker was not reported");
+            }
             await Until(() => Monitor.IsIdle, "The monitor is not idle");
         }
         lock (_gate)
         {
-            _repoChanges.Remove("marker");
+            _agentChanges.Remove("marker");
             var r = (_repoChanges.ToDictionary(x => x.Key, x => Text(x.Value)), _agentChanges.ToDictionary());
             _repoChanges.Clear(); _agentChanges.Clear();
             return r;

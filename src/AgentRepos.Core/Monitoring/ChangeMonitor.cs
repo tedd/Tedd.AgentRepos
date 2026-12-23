@@ -174,7 +174,7 @@ public sealed class ChangeMonitor : IChangeMonitor
         UsnNative.ERROR_ACCESS_DENIED => "Windows denies access to the change journal of this drive. " + OnlyWhileRunning,
         UsnNative.ERROR_JOURNAL_NOT_ACTIVE or UsnNative.ERROR_JOURNAL_DELETE_IN_PROGRESS => "The change journal of this drive is switched off. " + OnlyWhileRunning,
         UsnNative.ERROR_FILE_NOT_FOUND or UsnNative.ERROR_PATH_NOT_FOUND or UsnNative.ERROR_INVALID_DRIVE or UsnNative.ERROR_NOT_READY => "The drive is not available.",
-        _ => $"The change journal of this drive cannot be read (Windows error {error}). " + OnlyWhileRunning
+        _ => "The change journal of this drive cannot be read" + (error > 0 ? $" (Windows error {error}). " : ". ") + OnlyWhileRunning
     };
 
     void Post(ChangeBatch batch, string? volume, long since)

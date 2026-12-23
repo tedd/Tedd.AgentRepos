@@ -13,8 +13,11 @@ internal sealed record MonitorOptions
 
     /// <summary>Time between the first journal record and the read. One read takes everything that was written meanwhile.</summary>
     public TimeSpan Coalesce { get; init; } = TimeSpan.FromMilliseconds(250);
-    /// <summary>With more journal bytes than this since the last run, comparing everything is cheaper than reading.</summary>
-    public long MaxCatchUp { get; init; } = 64L << 20;
+    /// <summary>
+    /// With more journal bytes than this since the last run, everything is compared instead. Measured: 1 GB takes 7 s on one core and is
+    /// about one day of normal work; a status of 300 worktrees costs more.
+    /// </summary>
+    public long MaxCatchUp { get; init; } = 1L << 30;
     /// <summary>For new targets the journal of the last minutes is read again.</summary>
     public TimeSpan Replay { get; init; } = TimeSpan.FromMinutes(5);
     public long MaxReplay { get; init; } = 32L << 20;

@@ -319,7 +319,9 @@ internal sealed class JournalReader
         foreach (var node in _map.Nodes)
         {
             using var h = OpenForQuery(new VolumePath(Volume, node.Path).Full);
-            bool exists = !h.IsInvalid && TryGetId(h, out ulong serial, out var id) && serial == _serial && _rootIds.TryAdd(id, node);
+            ulong serial = 0; UInt128 id = 0;
+            bool exists = !h.IsInvalid && TryGetId(h, out serial, out id) && serial == _serial;
+            if (exists) _rootIds[id] = node;
             bool known = _present.TryGetValue(node.Path, out bool before);
             _present[node.Path] = exists;
             if (!exists) _missing++;

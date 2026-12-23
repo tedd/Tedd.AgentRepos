@@ -109,10 +109,65 @@ public sealed class ChangeMonitorLifeTests : IDisposable
     public async Task While_a_full_scope_is_pending_no_position_is_saved()
     {
         await using var m = new MonitorHarness(_dir, options: o => o with { RepoQuiet = TimeSpan.FromHours(1), RepoLongest = TimeSpan.FromHours(1) });
+        m.NewRepo();
         await m.SetAsync();
         await Until(() => m.Monitor.Journals.Single().Position is not null && !m.Monitor.IsIdle, "The reader did not start");
         m.Monitor.SavePositions();
         Assert.Empty(m.State.Positions);
+    }
+
+    static T Field<T>(object o, string name) => (T)o.GetType().GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(o)!;
+
+    [Fact]
+    public async Task A_journal_that_was_made_again_gives_the_full_scope_and_goes_on()
+    {
+        await using var m = new MonitorHarness(_dir);
+        m.NewRepo();
+        await m.StartAsync();
+        var journal = m.Monitor.Journals.Single();
+        // With a wrong id Windows returns the same error as for a journal that was deleted and created.
+        typeof(JournalReader).GetField("_journalId", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(journal, 1UL);
+        Assert.Equal("All", await m.TakeRepoAsync());
+        Assert.Same(journal, m.Monitor.Journals.Single());
+        _dir.Write("app/a.txt", "x");
+        Assert.Equal("Status[main]", await m.TakeRepoAsync());
+    }
+
+    [Fact]
+    public async Task A_journal_that_is_lost_is_replaced_by_the_file_watcher_and_tried_again()
+    {
+        await using var m = new MonitorHarness(_dir);
+        var app = m.NewRepo();
+        m.Agents.Add(new("x", [new(_dir["agent"], true)], []));
+        await m.StartAsync();
+        Field<Microsoft.Win32.SafeHandles.SafeFileHandle>(m.Monitor.Journals.Single(), "_sync").Dispose();
+        _dir.Write("wake up", "x");
+        await Until(() => m.Monitor.Journals.Count == 0, "The loss was not found");
+        var status = m.Monitor.Status.Single();
+        Assert.Equal(("File watcher", "The change journal of this drive cannot be read. Changes are seen only while the app runs."), (status.Method, status.Problem));
+        var (repos, agents) = await m.TakeAsync();
+        Assert.Equal("All", repos["app"]); Assert.True(agents["x"].Full);
+        Git(app, "branch", "x");
+        Assert.Equal("Refs", await m.TakeRepoAsync());
+        // The next change of the targets tries the journal again. Changes between both readers are not known, thus the full scope.
+        await m.SetAsync();
+        Assert.Equal(("Change journal", null), (m.Monitor.Status.Single().Method, m.Monitor.Status.Single().Problem));
+        Assert.Equal("All", await m.TakeRepoAsync());
+    }
+
+    [Fact]
+    public async Task Lost_events_of_the_file_watcher_give_the_full_scope()
+    {
+        await using var m = new MonitorHarness(_dir, fileWatcher: true);
+        m.NewRepo(); m.NewRepo("other");
+        await m.StartAsync();
+        var volume = Field<System.Collections.IDictionary>(m.Monitor, "_volumes").Values.Cast<object>().Single();
+        var watchers = Field<Dictionary<(string Path, bool), FileSystemWatcher>>(volume.GetType().GetField("Watcher")!.GetValue(volume)!, "_watchers");
+        var app = watchers.Single(w => w.Key.Path.EndsWith("app", StringComparison.Ordinal)).Value;
+        typeof(FileSystemWatcher).GetMethod("OnError", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(app, [new ErrorEventArgs(new InternalBufferOverflowException())]);
+        var (repos, _) = await m.TakeAsync();
+        Assert.Equal("All", repos["app"]);
+        Assert.False(repos.ContainsKey("other"));
     }
 
     [Fact]
@@ -126,8 +181,8 @@ public sealed class ChangeMonitorLifeTests : IDisposable
         m.Monitor.RepoChanged += c => seen[c.RepoId] = true;
         for (int i = 0; i < 40; i++)
         {
-            // r{i} is written while other targets come and go around it
-            m.Repos.Clear(); m.Repos.AddRange(all.Where((_, n) => n == 0 || n == i + 1 || n % 3 == i % 3));
+            // r{i} is a target from now on, or was one before. Other targets come and go around it.
+            m.Repos.Clear(); m.Repos.AddRange(all.Where((_, n) => n == i || n % 3 == i % 3));
             var set = m.SetAsync();
             _dir.Write($"r{i}/src/file.txt", "x");
             await set;

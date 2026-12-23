@@ -135,6 +135,25 @@ public sealed class GitFilesTests : IDisposable
     }
 
     [Fact]
+    public void The_listing_has_the_ids_that_the_journal_uses()
+    {
+        _dir.Write("sub/x", "1"); _dir.Write("file", "12345");
+        foreach (var folder in (string[])[_dir.Path, Environment.SystemDirectory + @"\drivers"]) // mostly two different file systems
+        {
+            int compared = 0;
+            var entries = new Dictionary<string, UInt128>();
+            Assert.True(UsnNative.ListFolder(folder, (name, id, size, _, isFolder) => { if (name is not ("." or "..")) entries[name.ToString()] = id; if (name is "file") Assert.Equal((5, false), (size, isFolder)); }));
+            foreach (var (name, id) in entries.Take(20))
+            {
+                using var h = UsnNative.OpenForQuery(Path.Combine(folder, name));
+                if (h.IsInvalid || !UsnNative.TryGetId(h, out _, out var own)) continue;
+                Assert.Equal(own, id); compared++;
+            }
+            Assert.True(compared >= 2);
+        }
+    }
+
+    [Fact]
     public void A_long_folder_listing_is_complete()
     {
         for (int i = 0; i < 700; i++) _dir.Write("a rather long file name to fill the buffer " + i, "");

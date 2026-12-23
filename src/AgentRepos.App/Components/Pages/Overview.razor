@@ -37,8 +37,8 @@
             <div class="card">
                 <table class="list">
                     <thead><tr>
-                        @Head("name", "Repository", false) <th class="wide">Local branch</th> @Head("branches", "Branches", true) @Head("worktrees", "Worktrees", true, "Worktrees besides the main folder") @Head("dirty", "Uncommitted", true, "Changed files in all folders of the repository")
-                        @Head("open", "Not merged", true, "Branches with work that is not in your local branches") @Head("unpushed", "Not pushed", true, "Branches with commits that no remote has") <th>Agents</th> @Head("last", "Last activity", true)
+                        @Head("name", "Repository", false) <th class="wide">Local branch</th> @Head("branches", "Branches", true, null, "mid") @Head("worktrees", "Worktrees", true, "Worktrees besides the main folder") @Head("dirty", "Uncommitted", true, "Changed files in all folders of the repository")
+                        @Head("open", "Not merged", true, "Branches with work that is not in your local branches") @Head("unpushed", "Not pushed", true, "Branches with commits that no remote has") <th>Agents</th> @Head("last", "Last activity", true, null, "mid")
                     </tr></thead>
                     <tbody>
                         @foreach (var r in _rows)
@@ -52,12 +52,12 @@
                                 else
                                 {
                                     <td class="dim cut wide" style="max-width:130px">@(r.View.Snapshot.LocalBranches.FirstOrDefault() ?? "none")</td>
-                                    <td class="num">@r.Branches</td><td class="num">@Zero(r.Worktrees)</td>
+                                    <td class="num mid">@r.Branches</td><td class="num">@Zero(r.Worktrees)</td>
                                     <td class="num">@if (r.Files > 0) { <Badge Kind="warning" Icon="file" Tip="@r.DirtyTip">@r.Files</Badge> } else { @Zero(0) }</td>
                                     <td class="num">@Zero(r.Open)</td>
                                     <td class="num">@if (r.Unpushed > 0) { <Badge Kind="critical" Icon="push" Tip="@(ItemText.Count(r.Unpushed, "branch", "branches") + " with commits that are only on this computer")">@r.Unpushed</Badge> } else { @Zero(0) }</td>
                                     <td><span class="row" style="gap:3px">@foreach (var (agent, tip) in r.Agents) { <AgentIcon Agent="@agent" Tip="@tip" /> }</span></td>
-                                    <td class="num dim" data-tip="@Format.Date(r.Last)">@(r.Last is null ? "" : Format.Ago(r.Last))</td>
+                                    <td class="num dim mid" data-tip="@Format.Date(r.Last)">@(r.Last is null ? "" : Format.Ago(r.Last))</td>
                                 }
                             </tr>
                         }
@@ -115,7 +115,7 @@
         RepoState.Missing => "The folder does not exist now", RepoState.NotAGitRepository => "This is not a git repository", RepoState.DubiousOwnership => "Git refuses to read it: another Windows account owns the folder", _ => s.Error ?? "It cannot be read"
     };
 
-    RenderFragment Head(string key, string text, bool num, string? tip = null) => @<th class="@(num ? "num" : null)" aria-sort="@(Ui.RepoSort == key ? Ui.RepoSortDown ? "descending" : "ascending" : "none")">
+    RenderFragment Head(string key, string text, bool num, string? tip = null, string? width = null) => @<th class="@(num ? "num" : null) @width" aria-sort="@(Ui.RepoSort == key ? Ui.RepoSortDown ? "descending" : "ascending" : "none")">
         <button @onclick="() => Sort(key, num)" data-tip="@tip">@text@if (Ui.RepoSort == key) { <Icon Name="@(Ui.RepoSortDown ? "down" : "up")" /> }</button></th>;
 
     void Sort(string key, bool num)

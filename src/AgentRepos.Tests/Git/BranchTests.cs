@@ -79,6 +79,34 @@ public sealed class BranchTests : IDisposable
     }
 
     [Fact]
+    public async Task A_clone_of_a_single_branch_knows_what_was_pushed()
+    {
+        var r = new GitRepo(_dir); r.Commit("one", ("a.txt", "1")); var origin = r.AddOrigin();
+        r.RunIn(_dir.Path, "clone", "-q", "--single-branch", "file:///" + origin.Replace('\\', '/'), "single");
+        var folder = _dir["single"]; var config = Path.Combine(folder, ".git", "config");
+        async Task<(string?, int)> Get(string name)
+        {
+            var c = new RepoConfig { Id = "r2", Path = folder };
+            var b = (await GitRepo.Reader(_dir).ReadAsync(c, null, RefsOnly, _cache, Ct)).Branches.Single(x => x.Name == name);
+            return (b.Upstream, b.Unpushed);
+        }
+        r.RunIn(folder, "switch", "-q", "-c", "feat/x"); r.CommitIn(folder, "x", ("x.txt", "1"));
+        Assert.Equal((null, 1), await Get("feat/x"));
+        r.RunIn(folder, "push", "-q", "-u", "origin", "feat/x");
+        Assert.Equal(("origin/feat/x", 0), await Get("feat/x"));
+        // The file is older than the next commit
+        r.CommitIn(folder, "x2", ("x.txt", "2")); File.SetLastWriteTimeUtc(config, r.Now.AddMinutes(-5).UtcDateTime);
+        Assert.Equal(("origin/feat/x", 2), await Get("feat/x"));                                       // the number can be too high, but not too low
+        // A push of another branch says nothing about this one
+        r.RunIn(folder, "switch", "-q", "-c", "feat/y", "main"); r.CommitIn(folder, "y", ("y.txt", "1")); r.RunIn(folder, "push", "-q", "-u", "origin", "feat/y");
+        Assert.Equal((("origin/feat/x", 2), ("origin/feat/y", 0)), (await Get("feat/x"), await Get("feat/y")));
+        r.RunIn(folder, "fetch", "-q", "origin", "feat/x");
+        Assert.Equal(("origin/feat/x", 1), await Get("feat/x"));                                       // the fetch found the first commit there
+        r.RunIn(folder, "fetch", "-q", r.Path, "main");                                        // not a remote of this repository
+        Assert.Equal(("origin/feat/x", 2), await Get("feat/x"));
+    }
+
+    [Fact]
     public async Task Time_of_the_copy_on_the_remote()
     {
         var r = new GitRepo(_dir); r.Commit("one", ("a.txt", "1")); r.AddOrigin();

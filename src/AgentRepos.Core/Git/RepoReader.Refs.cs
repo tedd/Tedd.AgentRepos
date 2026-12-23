@@ -101,6 +101,20 @@ public sealed partial class RepoReader
         return upstream?[(upstream.IndexOf('/') + 1)..] is { } name && !refs.Oids.ContainsKey(Heads + name) && locals.All(l => l.Name != name) ? Remotes + upstream : null;
     }
 
+    /// <summary>
+    /// A clone of a single branch has no remote-tracking refs for the other ones, so that only the configuration tells where "git push -u" sent a branch.
+    /// Its commits are on the remote when nothing happened after that push: the push added the last section of the file, and the branch did not move later.
+    /// </summary>
+    static BranchInfo WithConfiguredUpstream(BranchInfo b, GitLayout at, List<(string Section, string? Sub, string Key, string Value)> config)
+    {
+        var own = config.Where(c => c.Section == "branch" && c.Sub == b.Name).ToList();
+        string? Value(string key) => own.LastOrDefault(c => c.Key == key).Value;
+        if (Value("remote") is not { Length: > 0 } remote || remote == "." || Value("merge") is not { } merge || !merge.StartsWith(Heads, StringComparison.Ordinal)) return b;
+        bool isLast = own.Count == 2 && config[^1] is { Section: "branch" } last && last.Sub == b.Name;
+        bool pushed = isLast && GitFiles.LastEntry(GitFiles.LogOf(at.CommonDir, Heads + b.Name)) is { } moved && GitFiles.WriteTime(Path.Combine(at.CommonDir, "config")) >= moved;
+        return b with { Upstream = remote + "/" + merge[Heads.Length..], Unpushed = pushed ? 0 : b.Unpushed };
+    }
+
     async Task<RepoSnapshot> ReadStructureAsync(RepoConfig repo, RepoSnapshot old, GitLayout at, bool readRefs, IMergeCache cache, CancellationToken ct)
     {
         var trees = await ReadWorktreesAsync(at, ct).ConfigureAwait(false);
@@ -117,8 +131,10 @@ public sealed partial class RepoReader
             births = await ReadBirthsAsync(at, refs.Branches, ct).ConfigureAwait(false);
             var (drops, detached) = (DropsOf(births), ReadDetachedDrops(at, trees.Where(t => t.HeadOid is not null).Select(t => t.Id)));
             facts = await ReadFactsAsync(at, refs, locals, trees.Select(t => t.HeadOid).OfType<string>(), drops.Values.Concat(detached.Values), ct).ConfigureAwait(false);
+            var config = GitFiles.ReadConfig(at.CommonDir, out _);
             var before = old.Branches.ToDictionary(b => b.Name, StringComparer.Ordinal);
-            branches = refs.Branches.Select(b => Describe(b, locals, facts, births.GetValueOrDefault(b.Name), before.GetValueOrDefault(b.Name)) with { RemoteCopyAt = RemoteCopyOf(b, refs, locals) is { } copy ? GitFiles.LastEntry(GitFiles.LogOf(at.CommonDir, copy)) : null }).ToList();
+            branches = refs.Branches.Select(b => Describe(b, locals, facts, births.GetValueOrDefault(b.Name), before.GetValueOrDefault(b.Name)) with { RemoteCopyAt = RemoteCopyOf(b, refs, locals) is { } copy ? GitFiles.LastEntry(GitFiles.LogOf(at.CommonDir, copy)) : null })
+                .Select(b => b.Upstream is null ? WithConfiguredUpstream(b, at, config) : b).ToList();
             var targets = Targets(locals, facts); var results = new RunCache(cache);
             branches = await ApplyVerdictsAsync(at, branches, targets, results, ct).ConfigureAwait(false);
             worktrees = MakeWorktrees(trees, branches, old, facts);
@@ -214,18 +230,20 @@ public sealed partial class RepoReader
         var loose = detached.Concat(refs.Snapshots.Select(s => s.Oid)).Distinct().Order(StringComparer.Ordinal).ToList();
         var bases = locals.SelectMany(l => l.Tips).Distinct().ToList();
         var shallow = GitFiles.WriteTime(Path.Combine(at.CommonDir, "shallow"))?.UtcTicks;
-        var key = Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes($"{refs.Text}\n{string.Join(' ', loose)}\n{string.Join(' ', bases)}\n{string.Join(' ', dropped)}\n{shallow}".AsSpan())));
+        // "git fetch origin x" and "git pull" in a clone of a single branch write no ref, but the commit is on the remote
+        var fetched = GitFiles.ReadFetched(at.CommonDir).Except(refs.Oids.Where(r => r.Key.StartsWith(Remotes, StringComparison.Ordinal)).Select(r => r.Value)).Take(100).ToList();
+        var key = Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes($"{refs.Text}\n{string.Join(' ', loose)}\n{string.Join(' ', bases)}\n{string.Join(' ', dropped)}\n{string.Join(' ', fetched)}\n{shallow}".AsSpan())));
         var id = PathNorm.Key(at.CommonDir);
         if (_facts.TryGetValue(id, out var known) && known.Key == key) return known;
         var behind = ReadAheadBehindAsync(at, bases, ct);
         (Dictionary<string, int>, Dictionary<string, int>) counts;
-        try { counts = await ReadCountsAsync(at, refs, bases, loose, dropped, ct).ConfigureAwait(false); }
+        try { counts = await ReadCountsAsync(at, refs, bases, loose, dropped, fetched, ct).ConfigureAwait(false); }
         catch (GitFailedException) when (dropped.Count > 0)
         {
             // gc can have deleted a part of the commits that no ref has. They must not stop the scan of all others.
             var good = await Task.WhenAll(dropped.Select(async d => (await _git.RunAsync(WorkDir(at), ["rev-list", "--quiet", d, "--not", .. bases, "--"], ct: ct).ConfigureAwait(false)).Ok)).ConfigureAwait(false);
             dropped = dropped.Where((_, i) => good[i]).ToList();
-            counts = await ReadCountsAsync(at, refs, bases, loose, dropped, ct).ConfigureAwait(false);
+            counts = await ReadCountsAsync(at, refs, bases, loose, dropped, fetched, ct).ConfigureAwait(false);
         }
         var (unpushed, unique) = counts;
         return _facts[id] = new(key, await behind.ConfigureAwait(false), unpushed, unique, await ReadDroppedAsync(at, bases, dropped, unique, ct).ConfigureAwait(false));
@@ -252,14 +270,14 @@ public sealed partial class RepoReader
     /// Unpushed commits per branch tip, and commits of detached HEADs, snapshots and dropped tips that no branch, remote or tag has.
     /// One rev-list, then the counting in memory: one process per branch took minutes.
     /// </summary>
-    async Task<(Dictionary<string, int> Unpushed, Dictionary<string, int> Unique)> ReadCountsAsync(GitLayout at, RefList refs, List<string> bases, List<string> loose, List<string> dropped, CancellationToken ct)
+    async Task<(Dictionary<string, int> Unpushed, Dictionary<string, int> Unique)> ReadCountsAsync(GitLayout at, RefList refs, List<string> bases, List<string> loose, List<string> dropped, List<string> fetched, CancellationToken ct)
     {
         // Without a remote nothing is pushed. Then only the commits that are on no local branch are of interest.
         bool hasRemote = refs.Oids.Keys.Any(r => r.StartsWith("refs/remotes/", StringComparison.Ordinal)) || GitFiles.RemoteUrl(at.CommonDir, out _) is not null;
         var tips = refs.Branches.Select(b => b.Tip).ToList();
         if (tips.Count == 0 && loose.Count == 0 && dropped.Count == 0) return ([], []);
         string[] exclude = hasRemote ? ["--remotes"] : [.. bases];
-        var o = await _git.ReadAsync(WorkDir(at), ["rev-list", "--parents", "--ignore-missing", "--stdin", "--branches", "--tags", "--not", .. exclude, "--"], string.Concat(loose.Concat(dropped).Select(l => l + "\n")), ct: ct).ConfigureAwait(false);
+        var o = await _git.ReadAsync(WorkDir(at), ["rev-list", "--parents", "--ignore-missing", "--stdin", "--branches", "--tags", "--not", .. exclude, "--"], string.Concat(loose.Concat(dropped).Concat(fetched.Select(f => "^" + f)).Select(l => l + "\n")), ct: ct).ConfigureAwait(false);
         var graph = new CommitGraph(o);
         var unpushed = tips.Distinct().ToDictionary(t => t, t => graph.Count(t), StringComparer.Ordinal);
         graph.Remove(tips.Concat(refs.Oids.Where(r => r.Key.StartsWith("refs/tags/", StringComparison.Ordinal)).Select(r => r.Value)));

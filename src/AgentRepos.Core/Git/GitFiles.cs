@@ -368,6 +368,17 @@ internal static partial class GitFiles
         return url is null ? null : WithoutSecrets(url);
     }
 
+    /// <summary>Commits that the last fetch or pull in the main checkout found on a remote of the configuration.</summary>
+    public static IEnumerable<string> ReadFetched(string common)
+    {
+        if (ReadText(Path.Combine(common, "FETCH_HEAD")) is not { Length: > 0 } text) return [];
+        // git writes the address without these ends and without a password
+        static string Short(string url) => WithoutSecrets(url).TrimEnd('/') is var u && u.EndsWith(".git", StringComparison.Ordinal) ? u[..^4] : u;
+        var remotes = ReadConfig(common, out _).Where(c => c is { Section: "remote", Key: "url" }).Select(c => Short(c.Value)).ToHashSet(StringComparer.Ordinal);
+        return text.Split('\n').Select(l => l.Split('\t')).Where(f => f is [{ Length: 40 or 64 }, _, var from] && from.StartsWith("branch '", StringComparison.Ordinal)
+            && from.LastIndexOf("' of ", StringComparison.Ordinal) is > 0 and var i && remotes.Contains(Short(from[(i + 5)..]))).Select(f => f[0]);
+    }
+
     /// <summary>An address can hold a token: https://user:token@host/x. Only the name of an ssh account is needed.</summary>
     internal static string WithoutSecrets(string url)
     {

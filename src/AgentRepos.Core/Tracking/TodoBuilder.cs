@@ -115,8 +115,8 @@ public static class TodoBuilder
             bool dated = w.CreatedSource is DateSource.Reflog or DateSource.WorktreeFolder;
             var risk = _agentWorktrees[key].Where(x => !(dated && x.CreatedAt < w.CreatedAt - TimeSpan.FromMinutes(10))).GroupBy(x => x.Agent).Select(g => g.MaxBy(x => x.CreatedAt)!.DeletionRisk).Min();
 
-            void Item(TodoKind kind, string why, int commits = 0, int rank = 0) =>
-                Add(r, w.Key, kind, w.IsMain ? ItemText.MainCheckout : title(), why, w.Head, w.Work?.Total ?? 0, w.Work?.NewestChange, busy, last, a, rank, w.Branch, w.Path, commits, w.Exists ? risk : null);
+            void Item(TodoKind kind, string why, int commits = 0, int rank = 0, bool unmerged = false) =>
+                Add(r, w.Key, kind, w.IsMain ? ItemText.MainCheckout + " (" + (w.Branch ?? "no branch") + ")" : title(), why, w.Head, w.Work?.Total ?? 0, w.Work?.NewestChange, busy, last, a, rank, w.Branch, w.Path, commits, w.Exists ? risk : null, unmerged);
 
             if (!w.Exists)
             {
@@ -127,7 +127,7 @@ public static class TodoBuilder
             }
             if (w.Work is { IsDirty: true } work)
             {
-                bool merged = b?.IsMerged == true;
+                bool merged = b?.IsMerged == true, open = b?.Merge is MergeState.NotMerged or MergeState.Unrelated;
                 bool one = work.Total == 1;
                 var files = ItemText.Count(work.Total, work.Untracked == work.Total ? "new file" : "changed file");
                 var why = new StringBuilder(merged ? "Merged" + Into(b!, primary) + ", but has uncommitted changes: " + files + "." : files + (w.IsMain ? " in the main checkout, not committed." : ", not committed."));
@@ -140,24 +140,25 @@ public static class TodoBuilder
                     commits = w.UniqueCommits;
                     if (commits > 0) why.Append(" It also has ").Append(ItemText.Count(commits, "commit")).Append(commits == 1 ? " that is on no branch." : " that are on no branch.");
                 }
-                else if (b.Merge is MergeState.NotMerged or MergeState.Unrelated)
+                else if (open)
                 {
                     commits = ItemText.OwnUnpushed(b);
-                    why.Append(commits > 0 ? " The branch also has " + ItemText.Count(commits, "commit") + (commits == 1 ? " that is" : " that are") + " only on this computer." : " The branch is pushed, but not merged.");
+                    why.Append(commits > 0 ? " The branch also has " + ItemText.Count(commits, "commit") + (commits == 1 ? " that is" : " that are") + " only on this computer." : " The branch was pushed, but is not merged.");
                 }
                 else if (b.Merge == MergeState.Checking) why.Append(" The app still checks if the branch is merged.");
                 if (live is not null) why.Append(' ').Append(Session(live));
-                Item(w.IsMain ? TodoKind.MainUncommitted : TodoKind.WorktreeUncommitted, why.ToString(), commits, merged ? 1 : 0);
+                Item(w.IsMain ? TodoKind.MainUncommitted : TodoKind.WorktreeUncommitted, why.ToString(), commits, merged ? 1 : 0, open);
                 return;
             }
-            if (w.IsMain) return;
             if (b is null && w.UniqueCommits > 0)
             {
                 bool one = w.UniqueCommits == 1;
+                var them = one ? "it" : "them";
                 Item(TodoKind.DetachedCommits, ItemText.Count(w.UniqueCommits, "commit") + (one ? " that is" : " that are") + " on no branch." + (last is null ? "" : " The last change was " + ItemText.Age(last, _now) + ".")
-                    + " Removing the worktree loses " + (one ? "it." : "them.") + Unfinished(w) + (live is null ? "" : " " + Session(live)), w.UniqueCommits);
+                    + (w.IsMain ? " After a switch to a branch nothing leads to " + them + ", and git deletes " + them + " later." : " Removing the worktree loses " + them + ".") + Unfinished(w) + (live is null ? "" : " " + Session(live)), w.UniqueCommits);
                 return;
             }
+            if (w.IsMain) return;
             // "Not read yet" is not "clean".
             if (busy || w.Work is null || w.Operation != GitOperation.None) return;
             var since = last is null ? "" : " The last change was " + ItemText.Age(last, _now) + ".";
@@ -175,8 +176,8 @@ public static class TodoBuilder
             // The app sees all branches of a new repository for the first time, so "first seen" is not a sign of work.
             var last = Latest(empty ? null : b.TipDate, a.LastAgentActivity, b.CreatedSource == DateSource.FirstSeen ? null : b.CreatedAt);
             bool busy = live is not null || IsRecent(last);
-            void Item(TodoKind kind, string why, int commits, int rank = 0) =>
-                Add(r, b.Key, kind, b.Name, why, b.Tip, 0, null, busy, last, a, rank, b.Name, w?.Path, commits);
+            void Item(TodoKind kind, string why, int commits, int rank = 0, bool unmerged = false) =>
+                Add(r, b.Key, kind, b.Name, why, b.Tip, 0, null, busy, last, a, rank, b.Name, w?.Path, commits, unmerged: unmerged);
 
             if (empty)
             {
@@ -204,7 +205,7 @@ public static class TodoBuilder
             if (w is { Exists: true }) why.Append(Unfinished(w));
             if (live is not null) why.Append(' ').Append(Session(live));
             // A branch without a worktree is easier to forget, so it goes first.
-            Item(local > 0 ? TodoKind.BranchUnpushed : TodoKind.BranchNotMerged, why.ToString(), local > 0 ? local : all, w is { Exists: true } ? 1 : 0);
+            Item(local > 0 ? TodoKind.BranchUnpushed : TodoKind.BranchNotMerged, why.ToString(), local > 0 ? local : all, w is { Exists: true } ? 1 : 0, true);
         }
 
         // ---------- folders that no repository lists ----------
@@ -234,16 +235,16 @@ public static class TodoBuilder
         // ---------- items ----------
 
         void Add(RepoView r, string itemKey, TodoKind kind, string title, string why, string tip, int files, DateTimeOffset? newest, bool busy, DateTimeOffset? last, ItemAttribution a,
-            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null) =>
-            Add(r.Config.Id, r.Config.DisplayName, itemKey, kind, title, why, tip, files, newest, busy, last, a, rank, branch, path, commits, risk);
+            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false) =>
+            Add(r.Config.Id, r.Config.DisplayName, itemKey, kind, title, why, tip, files, newest, busy, last, a, rank, branch, path, commits, risk, unmerged);
 
         void Add(string repoId, string repoName, string itemKey, TodoKind kind, string title, string why, string tip, int files, DateTimeOffset? newest, bool busy, DateTimeOffset? last, ItemAttribution a,
-            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null)
+            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false)
         {
             var urgency = UrgencyOf(kind, busy);
             var item = new TodoItem
             {
-                RepoId = repoId, RepoName = repoName, ItemKey = itemKey, Kind = kind, Urgency = urgency, Title = title, Why = why, Branch = branch, Path = path, Files = files, Commits = commits,
+                RepoId = repoId, RepoName = repoName, ItemKey = itemKey, Kind = kind, Urgency = urgency, Title = title, Why = why, Branch = branch, Path = path, Files = files, Commits = commits, Unmerged = unmerged,
                 LastActivity = last, InProgress = busy && urgency != Urgency.Cleanup, DeletionRisk = risk, Attribution = a, Fingerprint = Fingerprint(kind, tip, files, newest)
             };
             if (_marks.TryGetValue(item.Key, out var m) && m.Fingerprint == item.Fingerprint)

@@ -5,10 +5,10 @@
 </div>
 <div class="body">
     <div class="filters">
-        <select aria-label="Repository" @bind="_repo" @bind:after="Build"><option value="">All repositories</option>@foreach (var r in _repos) { <option value="@r.Name">@r.Name (@r.Count)</option> }</select>
-        <select id="todo-kind" aria-label="Kind" value="@(Show ?? "")" @onchange='e => Nav.NavigateTo(e.Value is string { Length: > 0 } v ? "todo?show=" + v : "todo", replace: true)'>@foreach (var (key, text) in Kinds) { <option value="@key" selected="@((Show ?? "") == key)">@text</option> }</select>
+        <select aria-label="Repository" style="width:170px" @bind="_repo" @bind:after="Build"><option value="">All repositories</option>@foreach (var r in _repos) { <option value="@r.Name">@r.Name (@r.Count)</option> }</select>
+        <select id="todo-kind" style="width:150px" aria-label="Kind" value="@(Show ?? "")" @onchange='e => Nav.NavigateTo(e.Value is string { Length: > 0 } v ? "todo?show=" + v : "todo", replace: true)'>@foreach (var (key, text) in Kinds) { <option value="@key" selected="@((Show ?? "") == key)">@text</option> }</select>
         <AgentPicker Agents="_agents" Selected="_pick" SelectedChanged="p => { _pick = p; Build(); }" />
-        <div class="search" style="width:240px"><Icon Name="search" /><input type="search" spellcheck="false" data-search placeholder="Find" aria-label="Find in the to-do list" @bind="_text" @bind:event="oninput" @bind:after="Build" /></div>
+        <div class="search" style="width:180px"><Icon Name="search" /><input type="search" spellcheck="false" data-search placeholder="Find" aria-label="Find in the to-do list" @bind="_text" @bind:event="oninput" @bind:after="Build" /></div>
         <label class="check"><input type="checkbox" @bind="_closed" @bind:after="Build" />Show done and snoozed@(_hidden > 0 && !_closed ? $" ({_hidden})" : "")</label>
     </div>
     @if (_groups.Count == 0)

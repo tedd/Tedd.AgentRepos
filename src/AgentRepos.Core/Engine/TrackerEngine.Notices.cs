@@ -52,6 +52,7 @@ public sealed partial class TrackerEngine
         }
         foreach (var g in wanted.Where(x => !x.CatchUp).GroupBy(x => x.Repo))
         {
+            if (g.Any(x => x.Event.Agent is null)) Reattribute(g.Key); // the agent's own record can be some seconds younger than the change
             var fresh = g.Select(x => WithAgent(g.Key, x.Event)).Where(x => !IsRepeat(x, now)).ToList();
             if (fresh.Count > 0) NoticeRaised?.Invoke(EventText.ToNotice(g.Key.Config, fresh, now));
         }

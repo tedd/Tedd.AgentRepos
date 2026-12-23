@@ -142,8 +142,8 @@ public sealed partial class TrackerEngine
         _repoConversations = Index.GetRepoConversationCounts();
         _todoRun.Request();
         RaiseChanged();
-        // The first import changes something all the time. Do not let the mapping take a whole processor core.
-        if (_agents.Values.Any(a => a.Running)) await Task.Delay(TimeSpan.FromSeconds(4), _stop.Token);
+        // Agents that work write all the time. Nobody needs each step, and a pop-up looks for its agent by itself.
+        await Task.Delay(TimeSpan.FromSeconds(UiVisible ? 4 : 20), _stop.Token);
     }
 
     async Task ReadTotalsAsync()

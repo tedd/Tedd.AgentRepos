@@ -17,8 +17,9 @@ namespace AgentRepos.Core.Engine;
 public sealed partial class TrackerEngine : IAsyncDisposable
 {
     /// <summary>Change it when an update must read all repositories again.</summary>
-    const int CacheVersion = 1;
-    static readonly JsonSerializerOptions Json = new() { IgnoreReadOnlyProperties = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault };
+    const int CacheVersion = 2;
+    // Only nulls are left out. "false" must be written, because some properties are true when they are missing.
+    static readonly JsonSerializerOptions Json = new() { IgnoreReadOnlyProperties = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 
     readonly IRepoReader _git;
     readonly IChangeMonitor _monitor;

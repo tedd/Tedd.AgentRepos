@@ -114,6 +114,23 @@ public sealed class TrackerEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task A_restart_without_changes_shows_the_same_and_reports_nothing()
+    {
+        IReadOnlyList<RepoSnapshot> before;
+        await using (var e = Create()) { await ReadyAsync(e); await Until(() => e.ScansRunning == 0 && e.Repos.All(r => r.Snapshot.Branches.All(b => b.Merge != MergeState.Checking)), "merge tests"); before = [.. e.Repos.Select(r => r.Snapshot)]; }
+        Assert.Contains(before, s => s.Worktrees.Any(w => !w.Exists));
+        await using var again = Create();
+        // Properties that are true by default must come back as false
+        Assert.Equal(before.SelectMany(s => s.Worktrees).Select(w => (w.Path, w.Exists, w.Dirty, w.CreatedAt)), again.Repos.SelectMany(r => r.Snapshot.Worktrees).Select(w => (w.Path, w.Exists, w.Dirty, w.CreatedAt)));
+        Assert.Equal(before.SelectMany(s => s.Branches).Select(b => (b.Name, b.Merge, b.Unpushed)), again.Repos.SelectMany(r => r.Snapshot.Branches).Select(b => (b.Name, b.Merge, b.Unpushed)));
+        int reads = _git.Reads;
+        again.Start();
+        await Until(() => _git.Reads >= reads + again.Repos.Count && again.ScansRunning == 0, "second scan");
+        await Task.Delay(500, TestContext.Current.CancellationToken);
+        Assert.Empty(again.Index.GetActivity(null, 10));
+    }
+
+    [Fact]
     public async Task Pop_ups_follow_the_settings()
     {
         await using var e = Create();

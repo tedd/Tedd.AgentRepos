@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using AgentRepos.Core.Git;
 using AgentRepos.Core.Model;
 using AgentRepos.Core.Monitoring;
@@ -279,7 +280,10 @@ public sealed partial class IndexStore : IMergeCache, IMonitorState
     public void SetTodoMark(string repoId, string itemKey, TodoMark? mark) => SetTodoMarks([(repoId, itemKey, mark)]);
 
     /// <summary>All marks in one transaction.</summary>
-    public void SetTodoMarks(IReadOnlyCollection<(string RepoId, string ItemKey, TodoMark? Mark)> marks) => Write(c => { foreach (var (repoId, itemKey, mark) in marks) SetTodoMark(c, repoId, itemKey, mark); });
+    public void SetTodoMarks(IReadOnlyCollection<(string RepoId, string ItemKey, TodoMark? Mark)> marks)
+    {
+        if (marks.Count > 0) Write(c => { foreach (var (repoId, itemKey, mark) in marks) SetTodoMark(c, repoId, itemKey, mark); });
+    }
 
     static void SetTodoMark(SqliteConnection c, string repoId, string itemKey, TodoMark? mark)
     {
@@ -295,8 +299,10 @@ public sealed partial class IndexStore : IMergeCache, IMonitorState
     MergeVerdict? IMergeCache.Get(string key, string tip, string baseTip) => Read(c =>
         Query(c, "SELECT state, merged_commit, conflicts, basis FROM merge_verdict WHERE repo_key=$r AND tip=$t AND base=$b", MapVerdict, ("$r", key), ("$t", tip), ("$b", baseTip)).FirstOrDefault());
 
+    static readonly string MergedStates = $"{(int)MergeState.Merged},{(int)MergeState.MergedByRebase},{(int)MergeState.MergedBySquash},{(int)MergeState.MergedEarlier}";
+
     MergeVerdict? IMergeCache.GetMergedBefore(string key, string tip) => Read(c =>
-        Query(c, $"SELECT state, merged_commit, conflicts, basis FROM merge_verdict WHERE repo_key=$r AND tip=$t AND state IN ({(int)MergeState.Merged},{(int)MergeState.MergedByRebase},{(int)MergeState.MergedBySquash},{(int)MergeState.MergedEarlier}) ORDER BY at_ms DESC LIMIT 1", MapVerdict, ("$r", key), ("$t", tip)).FirstOrDefault());
+        Query(c, $"SELECT state, merged_commit, conflicts, basis FROM merge_verdict WHERE repo_key=$r AND tip=$t AND state IN ({MergedStates}) ORDER BY at_ms DESC LIMIT 1", MapVerdict, ("$r", key), ("$t", tip)).FirstOrDefault());
 
     void IMergeCache.Set(string key, string tip, string baseTip, MergeVerdict v) => Write(c =>
         Exec(c, "INSERT INTO merge_verdict VALUES($r,$t,$b,$s,$m,$c,$n,$x) ON CONFLICT DO UPDATE SET state=excluded.state, merged_commit=excluded.merged_commit, conflicts=excluded.conflicts, at_ms=excluded.at_ms, basis=excluded.basis",
@@ -306,14 +312,22 @@ public sealed partial class IndexStore : IMergeCache, IMonitorState
         Query(c, $"SELECT state, merged_commit, conflicts, basis, base FROM merge_verdict WHERE repo_key=$r AND tip=$t AND state={(int)MergeState.NotMerged} AND basis IS NOT NULL ORDER BY at_ms DESC LIMIT 1",
             r => ((string, MergeVerdict)?)(r.GetString(4), MapVerdict(r)), ("$r", key), ("$t", tip)).FirstOrDefault());
 
-    void IMergeCache.Prune(string key, IReadOnlyCollection<string> tips, IReadOnlyCollection<string> baseTips) => Write(c =>
+    /// <remarks>
+    /// The key is the git folder with the name of a local branch ("folder|branch"), or the folder alone for all its local branches.
+    /// Of the older bases only the rows stay that <see cref="IMergeCache.GetMergedBefore"/> and <see cref="IMergeCache.GetOpenBefore"/> give.
+    /// </remarks>
+    void IMergeCache.Prune(string key, IReadOnlyCollection<string> tips, IReadOnlyCollection<string> baseTips)
     {
-        var merged = $"{(int)MergeState.Merged},{(int)MergeState.MergedByRebase},{(int)MergeState.MergedBySquash},{(int)MergeState.MergedEarlier}";
-        Exec(c, $"""
-            DELETE FROM merge_verdict WHERE repo_key=$r AND (tip NOT IN (SELECT value FROM json_each($t)) OR base NOT IN (SELECT value FROM json_each($b))
-              AND at_ms<(SELECT max(n.at_ms) FROM merge_verdict n WHERE n.repo_key=merge_verdict.repo_key AND n.tip=merge_verdict.tip AND (n.state IN ({merged}))=(merge_verdict.state IN ({merged}))))
-            """, ("$r", key), ("$t", System.Text.Json.JsonSerializer.Serialize(tips)), ("$b", System.Text.Json.JsonSerializer.Serialize(baseTips)));
-    });
+        var old = $"""
+            FROM merge_verdict AS v WHERE {(key.Contains('|') ? "repo_key=$r" : "repo_key>=$r||'|' AND repo_key<$r||'}'")} AND (tip NOT IN (SELECT value FROM json_each($t))
+              OR base NOT IN (SELECT value FROM json_each($b))
+                AND at_ms IS NOT (SELECT max(n.at_ms) FROM merge_verdict n WHERE n.repo_key=v.repo_key AND n.tip=v.tip AND n.state IN ({MergedStates}))
+                AND at_ms IS NOT (SELECT max(n.at_ms) FROM merge_verdict n WHERE n.repo_key=v.repo_key AND n.tip=v.tip AND n.state={(int)MergeState.NotMerged} AND n.basis IS NOT NULL))
+            """;
+        (string, object?)[] args = [("$r", key), ("$t", JsonSerializer.Serialize(tips)), ("$b", JsonSerializer.Serialize(baseTips))];
+        // Usually nothing is old. Then there is no need to wait for a writer.
+        if (Read(c => Convert.ToInt32(Scalar(c, $"SELECT EXISTS(SELECT 1 {old})", args))) != 0) Write(c => Exec(c, "DELETE " + old, args));
+    }
 
     string? IMonitorState.Load(string volume) => GetValue("journal:" + volume);
     void IMonitorState.Save(string volume, string position) => SetValue("journal:" + volume, position);

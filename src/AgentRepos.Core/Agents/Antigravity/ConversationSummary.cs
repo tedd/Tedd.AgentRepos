@@ -192,6 +192,8 @@ sealed class SummaryCache(IReadOnlyList<AntigravityStore> stores)
             {
                 if (stamps[i] == default) continue;
                 try { rows.AddRange(ConversationSummary.ReadAll(stores[i].SummaryDb)); }
+                // Damaged, or a format of another version: there is nothing to gain before the file changes.
+                catch (SqliteException e) when (e.SqliteErrorCode is 1 or 11 or 26) { }
                 catch (Exception e) when (e is SqliteException or IOException or UnauthorizedAccessException or InvalidCastException) { stamps[i] = default; all = false; }
             }
             var result = (stamps, ConversationSummary.Merge(rows));

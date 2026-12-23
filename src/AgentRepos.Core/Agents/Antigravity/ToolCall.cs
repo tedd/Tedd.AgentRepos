@@ -72,7 +72,7 @@ sealed record ToolArgs(string? Short, string? Command, string? Cwd, string? Edit
         if (string.IsNullOrWhiteSpace(Short)) return name;
         var sb = new StringBuilder(200).Append(name).Append(": ");
         bool space = false;
-        foreach (char c in Short.AsSpan().Trim())
+        foreach (char c in Private.Hide(Short.Length <= 400 ? Short : Short[..400]).AsSpan().Trim())
         {
             if (char.IsWhiteSpace(c)) { space = true; continue; }
             if (space) { sb.Append(' '); space = false; }
@@ -83,6 +83,23 @@ sealed record ToolArgs(string? Short, string? Command, string? Cwd, string? Edit
     }
 
     public static bool ChangesFile(string tool) => tool is "edit_file" or "write_file" or "replace_file_content" or "write_to_file" or "multi_replace_file_content" or "delete_file";
+}
+
+/// <summary>Command lines can hold passwords, access tokens and e-mail addresses. These must not reach the index.</summary>
+static partial class Private
+{
+    // Not "git@host:path" and not "package@1.2.3".
+    [GeneratedRegex(@"(?<![\w.+-])[\w.+-]+@(?:[\w-]+\.)+[A-Za-z]{2,}\b(?!:)")] private static partial Regex Mail();
+    [GeneratedRegex(@"\b(?:gh[a-z]_|github_pat_|sk-|AIza|eyJ|xox[a-z]-|AKIA)[\w.-]{12,}|(?<=\b[Bb]earer\s+)[\w.~+/-]{12,}|(?<=://[^\s/:@]*:)[^\s/@]+(?=@)")] private static partial Regex Token();
+    [GeneratedRegex(@"(?<k>(?:password|passwd|pwd|secret|api[_-]?key|token)[""']?(?:\s*[=:]\s*|\s+(?<=--[\w-]*\s+))[""']?)[^\s;""'$&|<>]{4,}", RegexOptions.IgnoreCase)] private static partial Regex Secret();
+
+    public static string Hide(string s)
+    {
+        // Tokens first: "me:password@host" looks like an address.
+        s = Token().Replace(s, "[hidden]");
+        if (s.Contains('@')) s = Mail().Replace(s, "[e-mail]");
+        return Secret().Replace(s, "${k}[hidden]");
+    }
 }
 
 /// <summary>Reads facts from the output of a shell call. Works on UTF-8, so that most outputs are never decoded.</summary>

@@ -178,6 +178,29 @@ public sealed class AntigravitySourceTests : IDisposable
         Assert.Equal((true, true, "d:/src/wt"), (add.Succeeded, add.Confirmed, add.PathKey));
     }
 
+    [Fact]
+    public void A_step_that_is_emptied_before_it_was_seen_finished_keeps_its_text()
+    {
+        _f.Conversation(A).Run(0, "git push", "", Running).User(1, "x");
+        _f.Sync();
+        _f.Conversation(A).ClearTool(0, "run_command");
+        _f.Sync();
+        Assert.Equal("run_command: git push", _f.Texts(A)[0]);
+    }
+
+    sealed class Collect(List<SyncProgress> list) : IProgress<SyncProgress> { public void Report(SyncProgress value) { lock (list) list.Add(value); } }
+
+    [Fact]
+    public async Task Progress_reaches_the_total()
+    {
+        for (int i = 1; i <= 5; i++) _f.Conversation(Id(i)).User(0, "x");
+        _f.Encrypted(Id(6));
+        var seen = new List<SyncProgress>();
+        await _f.Source.SyncAsync(_f.Index, SyncRequest.Everything, new Collect(seen), TestContext.Current.CancellationToken);
+        Assert.Equal((0, 6), (seen[0].Done, seen[0].Total));
+        Assert.Equal(6, seen.Max(p => p.Done));
+    }
+
     [Theory]
     [InlineData(false)] [InlineData(true)]
     public void A_rewritten_conversation_is_read_again_from_the_start(bool shorter)
@@ -457,6 +480,16 @@ public sealed class AntigravitySourceTests : IDisposable
         Assert.Equal(7, _f.Texts(B).Length);
     }
 
+    [Fact]
+    public void A_fork_keeps_the_work_when_its_parent_is_gone()
+    {
+        _f.Summary(B, raw: Raw("Fork", At(10)).Text(24, A), modified: At(20));
+        _f.Conversation(B).Assistant(0, "x", Tokens(5, 5, 5, call: "r1")).Run(1, "git checkout -b feat/frob").User(11, "go on");
+        _f.Sync();
+        Assert.Single(_f.Store.GetRefActions());
+        Assert.Equal(5, _f.Row(B).Tokens.Input);
+    }
+
     // ---------- commands ----------
 
     [Theory]
@@ -509,6 +542,30 @@ public sealed class AntigravitySourceTests : IDisposable
         Assert.Equal(1, Assert.Single(_f.Store.GetEdits("d:/src/app/sub/a.cs", [])).Count);
         Assert.Equal(1, Assert.Single(_f.Store.GetEdits("d:/src/app", [])).Count);
         Assert.Empty(_f.Store.GetEdits(PathNorm.Key(_f.Home(App)), []));
+    }
+
+    [Theory]
+    [InlineData("curl -u me@example.com https://example.com", "curl -u [e-mail] https://example.com")]
+    [InlineData("curl -H \"Authorization: Bearer abcdefghijklmnop.qrst\"", "curl -H \"Authorization: Bearer [hidden]\"")]
+    [InlineData("tool --password hunter22 --user me", "tool --password [hidden] --user me")]
+    [InlineData("connect Server=x;Password=hunter22;Pooling=false", "connect Server=x;Password=[hidden];Pooling=false")]
+    [InlineData("git clone https://me:hunter22@example.com/a.git", "git clone https://me:[hidden]@example.com/a.git")]
+    [InlineData("npm i demo@1.2.3 && git clone git@example.com:me/a.git", "npm i demo@1.2.3 && git clone git@example.com:me/a.git")]
+    [InlineData("check the token count and --token-limit $n", "check the token count and --token-limit $n")]
+    public void Secrets_in_command_lines_are_hidden(string command, string shown)
+    {
+        Assert.Equal(shown, Private.Hide(command));
+        Assert.Equal("run_command: " + shown, new ToolArgs(command, command, null, null).Describe("run_command"));
+    }
+
+    [Fact]
+    public void A_git_command_is_stored_without_an_address()
+    {
+        _f.Conversation(A).Run(0, "git -c user.email=me@example.com commit -m x", cwd: "D:/wt/@me@example.com");
+        _f.Sync();
+        var a = Assert.Single(_f.Store.GetCommitActions(T0.AddDays(-1), T0.AddDays(1)));
+        Assert.DoesNotContain("example", a.Command);
+        Assert.Equal("d:/wt/@me@example.com", a.FolderKey);
     }
 
     // ---------- quota, live sessions, worktrees ----------

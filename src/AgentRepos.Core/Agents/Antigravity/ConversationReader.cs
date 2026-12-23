@@ -166,7 +166,7 @@ sealed class ConversationReader(IReadOnlyList<AntigravityStore> stores, Conversa
                 {
                     var error = Pb.Get(Blob(r, 4), 24, 3);
                     var text = Pb.Str(error, 1) is { Length: > 0 } s ? s : Pb.Str(error, 2);
-                    Message(idx, MessageRole.Notice, text.Length > 500 ? text[..500] : text, m.Created);
+                    Message(idx, MessageRole.Notice, Private.Hide(text.Length > 500 ? text[..500] : text), m.Created);
                     if (!copied && m.Created is { } at && ToolOutput.IsQuotaReached(text, out var wait))
                         _batch.Quota.Add(new("individual", "Individual quota", 100, wait is null ? null : at + wait, false, true, at,
                             "Antigravity does not store its quota on this computer. This is its last message that the quota was reached."));
@@ -273,7 +273,9 @@ sealed class ConversationReader(IReadOnlyList<AntigravityStore> stores, Conversa
             if (!git && output is null) return;
             bool? ok = status == Failed ? false : status is Done or Cleared ? ToolOutput.Succeeded(command, exit) : null;
             DateTimeOffset? start = m.Started ?? m.Created, end = IsFinished(status) ? m.Completed : null;
+            int first = _batch.GitActions.Count;
             GitFacts.Add(_batch, _id, StepKey(idx), command, folder, start, end, ok, output);
+            for (int i = first; i < _batch.GitActions.Count; i++) _batch.GitActions[i] = _batch.GitActions[i] with { Command = Private.Hide(_batch.GitActions[i].Command) };
             if (makesPr && output is not null && ToolOutput.PullRequestUrl().Matches(output) is { Count: > 0 } urls)
             {
                 var u = urls[^1];

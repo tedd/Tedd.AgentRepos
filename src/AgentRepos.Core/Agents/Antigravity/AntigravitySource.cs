@@ -181,7 +181,7 @@ public sealed class AntigravitySource(AgentPaths paths) : IAgentSource
             for (int i; (i = Interlocked.Increment(ref next)) < jobs.Count;)
             {
                 var (file, stamp, cursor, summary, hadNote) = jobs[i];
-                var reader = new ConversationReader(_stores, file, summary, summary?.ForkParentId is not { } p || rows.ContainsKey(p), hadNote, _models);
+                var reader = new ConversationReader(_stores, file, summary, summary?.ForkParentId is { } p && rows.ContainsKey(p), hadNote, _models);
                 var at = ReadPosition.From(cursor);
                 for (bool more = true; more;)
                 {

@@ -13,9 +13,9 @@ namespace AgentRepos.Tests.Agents.Antigravity;
 /// </summary>
 public class AntigravityRealDataTests(ITestOutputHelper output)
 {
-    static int SideFiles() => ((string[])["antigravity", "antigravity-cli", "antigravity-ide"]).Select(s => Path.Combine(AgentPaths.Current.UserProfile, ".gemini", s))
-        .Where(Directory.Exists).SelectMany(d => (string[])[d, Path.Combine(d, "conversations")]).Where(Directory.Exists)
-        .Sum(d => Directory.EnumerateFiles(d).Count(f => f.EndsWith("-wal", StringComparison.Ordinal) || f.EndsWith("-shm", StringComparison.Ordinal)));
+    /// <summary>The summary databases are left out: Antigravity opens and closes them all the time while it runs.</summary>
+    static HashSet<string> SideFiles() => [.. ((string[])["antigravity", "antigravity-cli", "antigravity-ide"]).Select(s => Path.Combine(AgentPaths.Current.UserProfile, ".gemini", s, "conversations"))
+        .Where(Directory.Exists).SelectMany(Directory.EnumerateFiles).Where(f => f.EndsWith("-wal", StringComparison.Ordinal) || f.EndsWith("-shm", StringComparison.Ordinal))];
 
     [Fact(Explicit = true)]
     public async Task First_and_second_sync()
@@ -25,10 +25,10 @@ public class AntigravityRealDataTests(ITestOutputHelper output)
         var path = Path.Combine(root, $"index-{DateTime.Now:yyyyMMdd-HHmmss}.db");
         var source = new AntigravitySource(AgentPaths.Current);
         if (!source.Probe().Found) { output.WriteLine("No data."); return; }
-        int before = SideFiles();
+        var before = SideFiles();
         using (var store = new IndexStore(path))
         {
-            var index = store.ForAgent(AgentIds.Antigravity);
+            var index = new TimedIndex(store.ForAgent(AgentIds.Antigravity));
             var ct = TestContext.Current.CancellationToken;
             var watch = Stopwatch.StartNew();
             int commits = 0;
@@ -36,6 +36,7 @@ public class AntigravityRealDataTests(ITestOutputHelper output)
             long allocated = GC.GetTotalAllocatedBytes();
             await source.SyncAsync(index, SyncRequest.Everything, null, ct);
             output.WriteLine($"first sync {watch.Elapsed.TotalSeconds:f1} s, {commits} commits, allocated {(GC.GetTotalAllocatedBytes() - allocated) >> 20} MB, peak working set {Process.GetCurrentProcess().PeakWorkingSet64 >> 20} MB");
+            output.WriteLine($"time in commits {TimeSpan.FromTicks(index.Ticks).TotalSeconds:f1} s");
             var version = store.Version;
             foreach (var name in (string[])["second sync", "third sync"])
             {
@@ -46,6 +47,11 @@ public class AntigravityRealDataTests(ITestOutputHelper output)
             watch.Restart();
             await new AntigravitySource(AgentPaths.Current).SyncAsync(index, SyncRequest.Everything, null, ct);
             output.WriteLine($"sync after a restart {watch.Elapsed.TotalMilliseconds:f0} ms, changed: {store.Version != version}");
+            var largest = index.GetCursors(AgentPaths.Current.UserProfile).Values.MaxBy(c => c.Size)!;
+            index.Commit(new() { Cursors = { largest with { Size = -1 } } });
+            watch.Restart();
+            await source.SyncAsync(index, new(false, [], [largest.Path + "-wal"]), null, ct);
+            output.WriteLine($"one changed conversation of {largest.Size >> 20} MB without new steps {watch.Elapsed.TotalMilliseconds:f0} ms");
             foreach (var name in (string[])["first", "next"]) { watch.Restart(); int n = source.GetLiveSessions().Count; output.WriteLine($"live sessions {n}, {name} call {watch.Elapsed.TotalMilliseconds:f1} ms"); }
             watch.Restart();
             output.WriteLine($"polled files {source.PolledFiles.Count}, {watch.Elapsed.TotalMilliseconds:f1} ms");
@@ -53,10 +59,28 @@ public class AntigravityRealDataTests(ITestOutputHelper output)
             output.WriteLine($"conversations {t.Conversations}, subagents {t.Subagents}, tokens not recorded {t.TokensNotRecorded}, quota readings {t.Quota.Count}, quota reset known {t.Quota.Count(q => q.ResetsAt is not null)}");
             output.WriteLine($"tokens: input {t.Tokens.Input}, cache read {t.Tokens.CacheRead}, cache write {t.Tokens.CacheWrite}, output {t.Tokens.Output}");
         }
-        output.WriteLine($"side files of Antigravity before {before}, after {SideFiles()}");
+        var created = SideFiles().Except(before).Count();
+        output.WriteLine($"side files of conversations before {before.Count}, created {created}");
         Counts(path);
         output.WriteLine($"index size {new FileInfo(path).Length >> 20} MB");
-        Assert.Equal(before, SideFiles());
+        Assert.Equal(0, created);
+    }
+
+    /// <summary>Tells how much of the time the index needs. Commits run one at a time.</summary>
+    sealed class TimedIndex(IAgentIndex inner) : IAgentIndex
+    {
+        readonly Lock _lock = new();
+        public long Ticks { get; private set; }        public FileCursor? GetCursor(string path) => inner.GetCursor(path);
+        public IReadOnlyDictionary<string, FileCursor> GetCursors(string pathPrefix) => inner.GetCursors(pathPrefix);
+        public string? GetState(string key) => inner.GetState(key);
+        public void Commit(ImportBatch batch)
+        {
+            lock (_lock)
+            {
+                long start = Stopwatch.GetTimestamp();
+                inner.Commit(batch);
+                Ticks += Stopwatch.GetElapsedTime(start).Ticks;            }
+        }
     }
 
     void Counts(string path)

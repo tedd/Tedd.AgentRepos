@@ -81,7 +81,8 @@ internal sealed partial class TimedAction
     public bool IsLong => End - Start > MaxWindow;
     /// <summary>git writes whole seconds, so 2 seconds are added at both ends.</summary>
     public bool Spans(long t) => Start is { } s && s - Slack <= t && t <= End + Slack;
-    public bool CanCreate => Row.Verb is GitVerb.BranchCreate or GitVerb.WorktreeAdd;
+    /// <summary>A command that failed or that the user refused made nothing, unless git itself printed the new name.</summary>
+    public bool CanCreate => Row.Verb is GitVerb.BranchCreate or GitVerb.WorktreeAdd && (Row.Succeeded != false || Row.Confirmed);
     /// <summary>The path as written. Null when it has a variable.</summary>
     public string? LiteralPath => Row.IsDynamic ? null : Row.PathKey;
     /// <summary>The branch name as written. Null when it has a variable. A literal name can occur together with a variable path.</summary>

@@ -314,7 +314,7 @@ public sealed partial class Attributor : IAttributor
             {
                 // The command runs in the background or for the whole chat, or its time was not recorded, or it was recorded too late: a command
                 // that creates a branch cannot succeed after the branch exists.
-                var near = named.Where(a => a.CanCreate && a.Place != Place.Elsewhere && a.Row.Succeeded != false && (a.Start is not { } s || a.IsLong && a.Spans(born)
+                var near = named.Where(a => a.CanCreate && a.Place != Place.Elsewhere && (a.Start is not { } s || a.IsLong && a.Spans(born)
                         || s <= born + 2000 && born - s <= NearTime || a.Row.Succeeded == true && s > born && s - born <= NearTime))
                     .OrderByDescending(a => a.Place).ThenByDescending(a => a.Start ?? 0).FirstOrDefault();
                 if (near is not null)

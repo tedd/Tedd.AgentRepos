@@ -43,7 +43,7 @@ internal sealed class CommitOwners
         var calls = new List<TimedAction>();
         foreach (var (from, to) in Periods(open.SelectMany(i => (long[])[Ms(commits[i].CommittedAt), Ms(commits[i].AuthoredAt)])))
             foreach (var row in store.GetCommitActions(At(from - TimedAction.MaxWindow), At(to + 2000)))
-                if (row.Verb == GitVerb.Commit && new TimedAction(row, folders) is { Place: Place.Here, Start: not null, IsLong: false } call) calls.Add(call);
+                if (row is { Verb: GitVerb.Commit, Succeeded: not false } && new TimedAction(row, folders) is { Place: Place.Here, Start: not null, IsLong: false } call) calls.Add(call);
         calls.Sort((a, b) => a.Start!.Value.CompareTo(b.Start!.Value));
         if (calls.Count == 0) return;
         var inWorktree = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);

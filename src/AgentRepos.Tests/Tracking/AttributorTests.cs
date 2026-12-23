@@ -165,6 +165,21 @@ public sealed class AttributorTests : IDisposable
     }
 
     [Fact]
+    public void Failed_or_refused_command_did_not_create_anything()
+    {
+        // The user refused the command and typed it himself while the agent waited for the answer.
+        Run(AgentIds.Claude, "git checkout -b feat/x", T, 60, ok: false);
+        Run(AgentIds.Claude, "git worktree add " + Work + " main", T, 60, ok: false);
+        Run(AgentIds.Codex, "git checkout -b \"$b\"", T, 60, ok: false);
+        Run(AgentIds.Codex, "git worktree add \"$p\" feat/x", T, 60, ok: false);
+        Assert.Empty(All([B("feat/x", T.AddSeconds(30), "App"), B("feat/y", T.AddSeconds(30))], W(Work, "feat/x", T.AddSeconds(30))));
+        Assert.Empty(All([B("feat/x")]));
+        // git printed the name, so this part of the command worked. Something behind it failed.
+        Run(AgentIds.Claude, "git checkout -b feat/z && exit 1", T, 60, ok: false, output: "Switched to a new branch 'feat/z'");
+        Same(AgentIds.Claude, ClaimLevel.Certain, "E1:98 E2:97", One(B("feat/z", T.AddSeconds(30))));
+    }
+
+    [Fact]
     public void Without_a_creation_time_the_first_command_after_the_last_deletion_counts()
     {
         Run(AgentIds.Codex, "git checkout -b feat/x", T);
@@ -413,6 +428,14 @@ public sealed class AttributorTests : IDisposable
         Commit("c1", T.AddHours(1));
         Run(AgentIds.Claude, "git commit -qm x", T.AddHours(1), 3); Run(AgentIds.Codex, "git commit -qm x", T.AddHours(1), 3);
         Assert.Empty(Commits("c1").Contributors);
+    }
+
+    [Fact]
+    public void Failed_commit_command_did_not_make_the_commit()
+    {
+        Commit("a1", T);
+        Run(AgentIds.Claude, "git commit -qm x", T.AddSeconds(-20), 30, ok: false);
+        Assert.Empty(Commits("a1").Contributors);
     }
 
     [Fact]

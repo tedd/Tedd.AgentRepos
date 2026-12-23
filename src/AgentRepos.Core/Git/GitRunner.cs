@@ -53,6 +53,9 @@ public sealed class GitRunner
     /// <summary>For tests: called with the arguments of each process.</summary>
     internal Action<IReadOnlyList<string>>? Started { get; set; }
 
+    /// <summary>Does low integrity stop writes in this folder? Tests replace it, because they have no such drive.</summary>
+    internal Func<string, bool> CanProtect { get; set; } = LowIntegrityProcess.Protects;
+
     /// <summary>"Git\cmd\git.exe" and "Git\bin\git.exe" are 45 KB launchers that start the real program as a second process.</summary>
     internal static string? Locate()
     {

@@ -198,6 +198,41 @@ public sealed class MergeRefreshTests : IDisposable
     }
 
     [Fact]
+    public async Task Without_protection_there_is_no_trial_merge()
+    {
+        _reader = GitRepo.Reader(_dir, out var git); git.Started = a => _calls.Enqueue(a[0]); git.CanProtect = _ => false;
+        _repo.Run("switch", "-q", "-c", "picked", "main"); _repo.Commit("p", ("c.txt", "9\n")); _repo.Run("switch", "-q", "main"); _repo.Commit("other", ("d.txt", "1\n")); _repo.Run("cherry-pick", "picked");
+        var (open, squashed) = await Refresh();
+        Assert.Equal((MergeState.NotMerged, null, MergeState.NotMerged, null), (open.Merge, open.Conflicts, squashed.Merge, squashed.Conflicts)); // unknown
+        Assert.Equal(MergeState.MergedByRebase, _last!.Branches.Single(b => b.Name == "picked").Merge);                                         // needs no merge
+        Assert.Contains("cherry", _calls); Assert.DoesNotContain("merge-tree", _calls);
+        _reader = Reader();
+        Assert.Equal(MergeState.MergedBySquash, (await Refresh()).Squashed.Merge);
+    }
+
+    [Theory]
+    [InlineData("open^{tree}")] [InlineData("open:b.txt")]
+    public async Task A_failed_test_is_not_stored(string missing)
+    {
+        var tip = _repo.Commit("conflict", ("b.txt", "q\n2\n3\n"));
+        var oid = _repo.Run("rev-parse", missing);
+        string file = Path.Combine(_repo.Git, "objects", oid[..2], oid[2..]), away = _dir["away"];
+        File.Move(file, away);
+        var (open, squashed) = await Refresh();
+        Assert.Equal((MergeState.NotMerged, null, MergeState.MergedBySquash), (open.Merge, open.Conflicts, squashed.Merge)); // one bad branch does not hide the other
+        Assert.Null(_cache.Get(_cache.Keys.Single(), open.Tip, tip));
+
+        await Refresh();
+        Assert.DoesNotContain(_calls, c => c is "cherry" or "merge-tree"); // not in each refresh
+
+        File.Move(away, file);
+        _reader = Reader();
+        (open, _) = await Refresh();
+        Assert.Equal((MergeState.NotMerged, true), (open.Merge, open.Conflicts));
+        Assert.NotNull(_cache.Get(_cache.Keys.Single(), open.Tip, tip));
+    }
+
+    [Fact]
     public async Task When_the_local_branch_goes_back_the_merge_is_gone()
     {
         Assert.Equal(MergeState.MergedBySquash, (await Refresh()).Squashed.Merge);

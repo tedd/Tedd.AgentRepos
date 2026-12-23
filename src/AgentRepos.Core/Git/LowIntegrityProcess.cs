@@ -33,6 +33,16 @@ internal static unsafe partial class LowIntegrityProcess
         finally { LocalFree(descriptor); }
     }
 
+    /// <summary>False: Windows does not refuse the writes there, because the drive stores no access rights or another computer decides about them.</summary>
+    public static bool Protects(string folder)
+    {
+        try
+        {
+            return Path.GetPathRoot(GitFiles.FinalPath(folder)) is [not '\\', ..] root && new DriveInfo(root) is { DriveType: not DriveType.Network, DriveFormat: "NTFS" or "ReFS" };
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+
     /// <param name="info">File, arguments, folder and environment. Everything else is fixed.</param>
     public static Child Start(ProcessStartInfo info, bool background)
     {

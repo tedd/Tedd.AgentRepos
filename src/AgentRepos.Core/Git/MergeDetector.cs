@@ -10,6 +10,7 @@ namespace AgentRepos.Core.Git;
 /// </summary>
 internal sealed class MergeDetector(GitRunner git, string scratchFolder)
 {
+
     /// <summary>git cherry compares each commit. Above this limit only the trial merges run.</summary>
     internal const int MaxCherryCommits = 200;
     /// <summary>Above this number of files only the tip of the base is tried.</summary>
@@ -39,11 +40,17 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
         // One entry per base is needed. More than four local branches are not usual.
         _open.AddOrUpdate(key, _ => [result], (_, old) => [result, .. old.Where(o => o.Base != result.Base).Take(3)]);
 
+    /// <summary>Tests that failed or took too long, with the time. On a busy computer that can happen to each branch, so the cache must not have the result.</summary>
+    readonly ConcurrentDictionary<string, DateTime> _failed = new(StringComparer.Ordinal);
+    static readonly TimeSpan RetryAfter = TimeSpan.FromHours(1);
+    static readonly MergeVerdict Unknown = new(MergeState.NotMerged, null, null);
+
     /// <summary>Drops the results of commits that are not the tip of a branch any more.</summary>
     public void KeepOnly(string commonDir, IEnumerable<string> tips)
     {
         var keep = tips.Select(t => commonDir + "|" + t).ToHashSet(StringComparer.Ordinal);
         foreach (var k in _open.Keys) if (k.StartsWith(commonDir + "|", StringComparison.Ordinal) && !keep.Contains(k)) _open.TryRemove(k, out _);
+        foreach (var (k, time) in _failed) if (DateTime.UtcNow - time > RetryAfter) _failed.TryRemove(k, out _);
     }
 
     // Files are compared by the hash of their path. A false match only leads to a test that was not necessary.
@@ -62,6 +69,10 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
         string Key(string tip) => commonDir + "|" + tip;
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = GitRunner.MaxBackground, CancellationToken = ct };
         List<BaseCommit>? baseLog = null;
+        void Fail(string tip) { _failed[Key(tip) + "|" + baseOid] = DateTime.UtcNow; report(tip, Unknown, false); }
+        var again = tips.ToLookup(t => _failed.TryGetValue(Key(t.Tip) + "|" + baseOid, out var time) && DateTime.UtcNow - time < RetryAfter);
+        foreach (var t in again[true]) report(t.Tip, Unknown, false);
+        tips = again[false].ToList();
 
         // 0. Branches that are not touched by what is new in the base.
         if (tips.Any(t => _open.ContainsKey(Key(t.Tip))))
@@ -89,7 +100,7 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
                 if (t.Ahead <= MaxCherryCommits)
                 {
                     var cherry = await StepAsync(workDir, ["cherry", baseOid, t.Tip], c).ConfigureAwait(false);
-                    if (cherry is { Ok: false }) { report(t.Tip, new(MergeState.NotMerged, null, null), false); return; } // the branch or its objects are gone
+                    if (cherry is { Ok: false }) { Fail(t.Tip); return; } // the branch or its objects are gone
                     var lines = cherry?.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries) ?? [];
                     // 0 lines = only merge commits: let the trial merge decide
                     if (lines.Length > 0 && !lines.Any(l => l[0] == '+')) { report(t.Tip, new(MergeState.MergedByRebase, Tip(baseOid), null), true); return; }
@@ -108,12 +119,14 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
                     }
                     d = mb is { Ok: true } ? await StepAsync(workDir, ["diff-tree", "-r", "-z", "--name-only", "--no-renames", mb.Out.Trim(), t.Tip], c).ConfigureAwait(false) : mb;
                 }
-                if (d is not { Ok: true }) { report(t.Tip, new(MergeState.NotMerged, null, null), d is null); return; } // a branch that takes too long is not tried again
+                if (d is not { Ok: true }) { Fail(t.Tip); return; }
                 open.Add((t.Tip, [.. d.Out.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(f => Hash(f))]));
             }
-            catch (Exception x) when (x is GitMissingException or DirectoryNotFoundException) { report(t.Tip, new(MergeState.NotMerged, null, null), false); }
+            catch (Exception x) when (x is GitMissingException or DirectoryNotFoundException) { report(t.Tip, Unknown, false); }
         }).ConfigureAwait(false);
         if (open.IsEmpty) return;
+        // Without the protection of step 3 only the comparison of commits is possible
+        if (!git.CanProtect(commonDir)) { foreach (var o in open) Fail(o.Tip); return; }
 
         // 2. Base commits that touched ALL files of a branch: only those can be its squash merge. One log for all branches.
         baseLog ??= await ReadBaseLogAsync(workDir, baseOid, ct).ConfigureAwait(false);
@@ -157,8 +170,9 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
                     }
                     if (tip is { Ok: true, Clean: true } && tip.Tree == baseLog[0].Tree) { report(b.Tip, new(MergeState.MergedBySquash, commit ?? Tip(baseOid), null), true); continue; }
                     if (commit is not null) { report(b.Tip, new(MergeState.MergedEarlier, commit, null), true); continue; }
-                    var not = new MergeVerdict(MergeState.NotMerged, null, tip.Ok ? !tip.Clean : null);
-                    if (tip.Ok) Remember(Key(b.Tip), new(baseOid, b.Files, not));
+                    if (!tip.Ok) { Fail(b.Tip); continue; }
+                    var not = new MergeVerdict(MergeState.NotMerged, null, !tip.Clean);
+                    Remember(Key(b.Tip), new(baseOid, b.Files, not));
                     report(b.Tip, not, true);
                 }
             }).ConfigureAwait(false);

@@ -53,13 +53,13 @@ public sealed class RealRepoTests(ITestOutputHelper output) : IDisposable
             var open = await Timed("open commits", calls, () => reader.ReadOpenCommitsAsync(s, Ct));
             output.WriteLine($"  {open.Count} open commits, {open.Count(c => c.CoAuthors is not null)} with co-authors");
             var noise = await Timed("tracked build folders", calls, () => reader.FindTrackedNoiseAsync(paths[i], Core.Monitoring.NoiseFolders.Default, Ct));
-            output.WriteLine($"  {noise.Count} names. Object files that are new or have a new time (other programs can do this too): {Objects(s).Except(objects).Count()}");
+            output.WriteLine($"  {noise.Count} names. Object files since the start, by any program: {Objects(s).Count(o => !objects.ContainsKey(o.Key))} new, {Objects(s).Count(o => objects.TryGetValue(o.Key, out long t) && t != o.Value)} with a new time");
         }
         using var me = Process.GetCurrentProcess();
         output.WriteLine($"Memory: {me.PeakWorkingSet64 >> 20} MB peak, {GC.GetTotalMemory(true) >> 20} MB managed at the end");
     }
 
-    static HashSet<string> Objects(RepoSnapshot s) => s.CommonDir.Length == 0 ? [] : new DirectoryInfo(Path.Combine(s.CommonDir, "objects")).EnumerateFiles("*", SearchOption.AllDirectories).Select(f => f.FullName + f.LastWriteTimeUtc.Ticks).ToHashSet();
+    static Dictionary<string, long> Objects(RepoSnapshot s) => s.CommonDir.Length == 0 ? [] : new DirectoryInfo(Path.Combine(s.CommonDir, "objects")).EnumerateFiles("*", SearchOption.AllDirectories).ToDictionary(f => f.FullName, f => f.LastWriteTimeUtc.Ticks);
 
     [Fact(Explicit = true)]
     public async Task Search_folders()

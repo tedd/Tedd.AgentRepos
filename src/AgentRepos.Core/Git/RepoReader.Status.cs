@@ -29,7 +29,9 @@ public sealed partial class RepoReader
         var nested = NestedIn(w, all);
         if (nested.Count > 0) { args.Add("--"); args.Add("."); args.AddRange(nested.Select(n => ":(exclude,top,literal,icase)" + n)); }
         // With a split index each reader sets the write time of the shared part. Then git must run without the right to do that.
-        bool split = GitFiles.Find(w.Path, up: false) is { } at && Directory.EnumerateFiles(at.GitDir, "sharedindex.*").Any();
+        var at = GitFiles.Find(w.Path, up: false);
+        bool split = at is not null && Directory.EnumerateFiles(at.GitDir, "sharedindex.*").Any();
+        if (split && !_git.CanProtect(at!.GitDir)) throw new IOException("The repository has a split index, and git would change its write time on this drive.");
         var text = await _git.ReadAsync(w.Path, args, background: background, lowIntegrity: split, ct: ct).ConfigureAwait(false);
         return ParseStatus(text, w.Path);
     }

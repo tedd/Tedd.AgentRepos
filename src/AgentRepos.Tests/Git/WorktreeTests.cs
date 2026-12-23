@@ -149,6 +149,11 @@ public sealed class WorktreeTests : IDisposable
         var w = await Read();
         Assert.Equal(["new.txt"], w[""].Work!.Files.Select(f => f.Path));
         Assert.Equal(time, File.GetLastWriteTimeUtc(shared));
+
+        var reader = GitRepo.Reader(_dir, out var git); git.CanProtect = _ => false;
+        var s = await reader.ReadAsync(_repo.Config("main"), null, RefreshScope.Everything, new MemoryCache(), TestContext.Current.CancellationToken);
+        Assert.Null(s.Worktrees.Single(t => t.IsMain).Work); Assert.Contains("split index", s.Error);
+        Assert.Equal(time, File.GetLastWriteTimeUtc(shared));
     }
 
     [Fact]

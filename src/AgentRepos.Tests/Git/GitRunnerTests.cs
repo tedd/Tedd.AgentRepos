@@ -82,6 +82,14 @@ public sealed class GitRunnerTests : IDisposable
         Assert.True(File.Exists(_dir["scratch/inner/repo/.git/HEAD"]));
     }
 
+    [Fact]
+    public void Only_drives_with_access_rights_are_protected()
+    {
+        Assert.True(LowIntegrityProcess.Protects(_dir.Path));
+        Assert.False(LowIntegrityProcess.Protects("relative"));
+        foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Network || d.IsReady && d.DriveFormat is "FAT32" or "exFAT")) Assert.False(LowIntegrityProcess.Protects(d.Name));
+    }
+
     [Theory]
     [InlineData("a", "a")] [InlineData("", "\"\"")] [InlineData("a b", "\"a b\"")] [InlineData("a b\\", "\"a b\\\\\"")] [InlineData("a\\b c", "\"a\\b c\"")] [InlineData("a\\\"b", "\"a\\\\\\\"b\"")]
     public void Arguments_with_spaces_and_quotes(string arg, string expected) => Assert.Equal(expected, LowIntegrityProcess.Quote(arg));

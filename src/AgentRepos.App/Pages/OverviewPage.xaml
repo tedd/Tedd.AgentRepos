@@ -3,7 +3,126 @@
           xmlns:a="clr-namespace:AgentRepos.App.Controls"
           xmlns:p="clr-namespace:AgentRepos.App.Pages"
           x:Class="AgentRepos.App.Pages.OverviewPage">
-  <Grid RowDefinitions="Auto,*" Padding="24,12,24,20" RowSpacing="12">
-    <Label Text="Overview" StyleClass="H1" />
+  <p:Screen.Resources>
+    <DataTemplate x:Key="TileLine" x:DataType="p:TileLine">
+      <Grid>
+        <a:IconButton Kind="Card" Clicked="OnTile" AutomationId="{Binding Key}" SemanticProperties.Description="{Binding Data.Name}" />
+        <VerticalStackLayout Padding="16,12" InputTransparent="True">
+          <HorizontalStackLayout Spacing="6">
+            <a:Icon Name="{Binding Data.Icon}">
+              <a:Icon.Triggers>
+                <DataTrigger TargetType="a:Icon" Binding="{Binding Data.Critical}" Value="True"><Setter Property="Color" Value="{DynamicResource Critical}" /></DataTrigger>
+              </a:Icon.Triggers>
+            </a:Icon>
+            <Label Text="{Binding Data.Title}" StyleClass="Dim" />
+          </HorizontalStackLayout>
+          <Label Text="{Binding Data.Value}" StyleClass="Strong" FontSize="28" />
+          <Label Text="{Binding Data.More}" StyleClass="Small,Dim" />
+        </VerticalStackLayout>
+      </Grid>
+    </DataTemplate>
+
+    <!-- The rows and their title are one card: each row shows the sides and the lower line of a box that is higher than the row. -->
+    <DataTemplate x:Key="RepoLine" x:DataType="p:RepoLine">
+      <Grid HeightRequest="53" IsClippedToBounds="True">
+        <Border StyleClass="Card" Margin="0,-10,0,0">
+          <Border.StrokeShape><RoundRectangle CornerRadius="{Binding Data.Corners}" /></Border.StrokeShape>
+        </Border>
+        <a:Cells Padding="16,0">
+          <VerticalStackLayout a:Cells.Size="*" VerticalOptions="Center" Spacing="1">
+            <Label Text="{Binding Data.Name}" StyleClass="Strong,Cut" ToolTipProperties.Text="{Binding Data.Name}" />
+            <Label Text="{Binding Data.Path}" StyleClass="Small,Faint,Cut" IsVisible="{Binding Data.IsNew}" ToolTipProperties.Text="{Binding Data.Path}" />
+            <a:Badge Text="last read failed" Kind="Warning" Icon="warning" IsVisible="{Binding Data.IsOld}" ToolTipProperties.Text="{Binding Data.OldTip}" />
+          </VerticalStackLayout>
+          <Grid a:Cells.Size="120" a:Cells.From="970">
+            <Label Text="{Binding Data.Branch}" StyleClass="Dim,Cut" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.Branch}" IsVisible="{Binding Data.IsBranchSure}" />
+            <a:Badge Text="{Binding Data.Branch}" Kind="Warning" Icon="warning" ToolTipProperties.Text="{Binding Data.GuessedTip}" IsVisible="{Binding Data.IsBranchGuessed}" />
+          </Grid>
+          <Label a:Cells.Size="60" a:Cells.From="596" Text="{Binding Data.Branches}" StyleClass="Num" VerticalOptions="Center" />
+          <Label a:Cells.Size="70" a:Cells.From="520" Text="{Binding Data.Worktrees}" StyleClass="Num" VerticalOptions="Center">
+            <Label.Triggers><DataTrigger TargetType="Label" Binding="{Binding Data.Worktrees}" Value="0"><Setter Property="TextColor" Value="{DynamicResource Ink3}" /></DataTrigger></Label.Triggers>
+          </Label>
+          <Grid a:Cells.Size="84">
+            <Label Text="0" StyleClass="Num,Faint" VerticalOptions="Center" IsVisible="{Binding Data.IsClean}" />
+            <a:Badge Text="{Binding Data.Dirty}" Kind="Warning" Icon="{Binding Data.DirtyIcon}" HorizontalOptions="End" IsVisible="{Binding Data.IsDirty}" ToolTipProperties.Text="{Binding Data.DirtyTip}" />
+          </Grid>
+          <Label a:Cells.Size="76" Text="{Binding Data.Open}" StyleClass="Num" VerticalOptions="Center">
+            <Label.Triggers><DataTrigger TargetType="Label" Binding="{Binding Data.Open}" Value="0"><Setter Property="TextColor" Value="{DynamicResource Ink3}" /></DataTrigger></Label.Triggers>
+          </Label>
+          <Grid a:Cells.Size="76">
+            <Label Text="0" StyleClass="Num,Faint" VerticalOptions="Center" IsVisible="{Binding Data.IsPushed}" />
+            <a:Badge Text="{Binding Data.Unpushed}" Kind="Critical" Icon="push" HorizontalOptions="End" IsVisible="{Binding Data.IsUnpushed}" ToolTipProperties.Text="{Binding Data.UnpushedTip}" />
+          </Grid>
+          <a:AgentIcons a:Cells.Size="120" a:Cells.From="735" Marks="{Binding Data.Agents}" Margin="8,0,0,0" />
+          <Label a:Cells.Size="90" a:Cells.From="840" Text="{Binding Data.Last}" StyleClass="Num,Dim" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.LastTip}" />
+        </a:Cells>
+      </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="NoDataLine" x:DataType="p:NoDataLine">
+      <Grid HeightRequest="53" IsClippedToBounds="True">
+        <Border StyleClass="Card" Margin="0,-10,0,0">
+          <Border.StrokeShape><RoundRectangle CornerRadius="{Binding Data.Corners}" /></Border.StrokeShape>
+        </Border>
+        <a:Cells Padding="16,0">
+          <VerticalStackLayout a:Cells.Size="*" VerticalOptions="Center" Spacing="1">
+            <Label Text="{Binding Data.Name}" StyleClass="Strong,Cut" ToolTipProperties.Text="{Binding Data.Name}" />
+            <Label Text="{Binding Data.Path}" StyleClass="Small,Faint,Cut" ToolTipProperties.Text="{Binding Data.Path}" />
+          </VerticalStackLayout>
+          <Grid a:Cells.Size="1.6*">
+            <HorizontalStackLayout Spacing="8" IsVisible="{Binding Data.IsReading}">
+              <ActivityIndicator IsRunning="{Binding Data.IsReading}" WidthRequest="14" HeightRequest="14" VerticalOptions="Center" />
+              <Label Text="Reading" StyleClass="Dim" VerticalOptions="Center" />
+            </HorizontalStackLayout>
+            <a:Badge Text="{Binding Data.Problem}" Kind="Warning" Icon="warning" IsVisible="{Binding Data.HasProblem}" ToolTipProperties.Text="{Binding Data.Problem}" />
+          </Grid>
+        </a:Cells>
+      </Grid>
+    </DataTemplate>
+  </p:Screen.Resources>
+
+  <Grid>
+    <a:RowsView x:Name="Rows" Padding="24,0,24,20" AutomationId="repos" LineClicked="OnLine" Scrolled="OnScrolled" SemanticProperties.Description="Repositories">
+      <a:RowsView.Header>
+        <VerticalStackLayout Padding="24,12,24,0">
+          <Grid ColumnDefinitions="*,Auto">
+            <Label Text="Overview" StyleClass="H1" VerticalOptions="Center" />
+            <a:IconButton Grid.Column="1" Text="Refresh" Icon="refresh" Clicked="OnRefresh" AutomationId="refresh" ToolTipProperties.Text="Read all again&#10;Not necessary in normal use: changes are found automatically." />
+          </Grid>
+
+          <Border x:Name="NoRepos" StyleClass="Card" Margin="0,12,0,0" Padding="24,32" IsVisible="False">
+            <VerticalStackLayout Spacing="4" HorizontalOptions="Center">
+              <Label Text="No repositories yet" StyleClass="Strong" HorizontalTextAlignment="Center" />
+              <Label Text="Add the folders that you want to watch. AgentRepos only reads them." StyleClass="Dim" HorizontalTextAlignment="Center" />
+              <a:IconButton Kind="Primary" Text="Add repositories" Clicked="OnSettings" AutomationId="add-repos" HorizontalOptions="Center" Margin="0,10,0,0" />
+            </VerticalStackLayout>
+          </Border>
+          <a:Tiles x:Name="Numbers" Margin="0,12,0,0" BindableLayout.ItemTemplate="{StaticResource TileLine}" />
+
+          <Label Text="Agents" StyleClass="H2" Margin="0,22,0,8" />
+          <a:Tiles x:Name="Agents" />
+          <HorizontalStackLayout x:Name="NoAgents" Spacing="2" IsVisible="False">
+            <Label Text="All agents are off." StyleClass="Dim" VerticalOptions="Center" />
+            <a:IconButton Kind="Link" Text="Switch them on in Settings." Clicked="OnSettings" AutomationId="agents-on" />
+          </HorizontalStackLayout>
+
+          <VerticalStackLayout x:Name="Table">
+            <Grid ColumnDefinitions="*,Auto" Margin="0,22,0,8">
+              <Label Text="Repositories" StyleClass="H2" VerticalOptions="Center" />
+              <SearchBar x:Name="Search" Grid.Column="1" Placeholder="Find a repository" WidthRequest="260" TextChanged="OnSearch" AutomationId="search" />
+            </Grid>
+            <p:RepoTitles x:Name="Titles" Clicked="OnTitle" />
+            <Border x:Name="NoHit" StyleClass="Card" Padding="24,32" IsVisible="False">
+              <HorizontalStackLayout Spacing="10" HorizontalOptions="Center">
+                <Label x:Name="NoHitText" StyleClass="Dim" VerticalOptions="Center" />
+                <a:IconButton Text="Clear" Clicked="OnClear" AutomationId="clear" />
+              </HorizontalStackLayout>
+            </Border>
+          </VerticalStackLayout>
+        </VerticalStackLayout>
+      </a:RowsView.Header>
+    </a:RowsView>
+    <!-- The titles stay visible when the header is above the window. -->
+    <p:RepoTitles x:Name="FixedTitles" Clicked="OnTitle" Margin="24,0" VerticalOptions="Start" IsVisible="False" />
   </Grid>
 </p:Screen>

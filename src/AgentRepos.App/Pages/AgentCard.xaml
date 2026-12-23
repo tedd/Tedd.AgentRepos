@@ -1,0 +1,54 @@
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:a="clr-namespace:AgentRepos.App.Controls"
+             xmlns:l="clr-namespace:AgentRepos.AppParts"
+             xmlns:p="clr-namespace:AgentRepos.App.Pages"
+             x:Class="AgentRepos.App.Pages.AgentCard"
+             x:DataType="l:AgentRow">
+  <ContentView.Resources>
+    <DataTemplate x:Key="QuotaLine" x:DataType="p:QuotaLine">
+      <Grid RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="*,Auto" ColumnSpacing="6" RowSpacing="4" BackgroundColor="Transparent" ToolTipProperties.Text="{Binding Data.Tip}">
+        <Label Text="{Binding Data.Label}" StyleClass="Cut" />
+        <Label Grid.Column="1" Text="{Binding Data.Left}" StyleClass="Strong" IsVisible="{Binding Data.Known}" />
+        <Label Grid.Column="1" Text="{Binding Data.Left}" StyleClass="Dim" IsVisible="{Binding Data.Expired}" />
+        <a:Meter Grid.Row="1" Grid.ColumnSpan="2" Value="{Binding Data.Bar}" Low="{Binding Data.Low}" IsVisible="{Binding Data.HasValue}" SemanticProperties.Description="{Binding Data.BarName}" />
+        <Label Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding Data.When}" StyleClass="Small,Dim" />
+      </Grid>
+    </DataTemplate>
+  </ContentView.Resources>
+  <Border StyleClass="Card" Padding="14,12,14,14">
+    <VerticalStackLayout Spacing="10">
+      <Grid ColumnDefinitions="30,*" ColumnSpacing="10">
+        <a:AgentIcon Agent="{Binding Agent}" Size="30" />
+        <VerticalStackLayout Grid.Column="1" VerticalOptions="Center">
+          <Label Text="{Binding Name}" StyleClass="Strong" SemanticProperties.HeadingLevel="Level3" />
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5" BackgroundColor="Transparent" ToolTipProperties.Text="{Binding StateTip}">
+            <BoxView Color="{DynamicResource Good}" WidthRequest="8" HeightRequest="8" CornerRadius="4" VerticalOptions="Center" IsVisible="{Binding Working}" />
+            <Label Grid.Column="1" Text="{Binding State}" StyleClass="Small,Cut" TextColor="{DynamicResource Good}" IsVisible="{Binding Working}" />
+            <Label Grid.ColumnSpan="2" Text="{Binding State}" StyleClass="Small,Dim,Cut" IsVisible="{Binding Idle}" />
+          </Grid>
+        </VerticalStackLayout>
+        <ActivityIndicator Grid.Column="1" WidthRequest="16" HeightRequest="16" HorizontalOptions="End" VerticalOptions="Start" IsRunning="{Binding IsReading}" IsVisible="{Binding IsReading}" ToolTipProperties.Text="{Binding Reading}" />
+      </Grid>
+      <Border StyleClass="Note,NoteWarning" IsVisible="{Binding HasError}">
+        <Grid ColumnDefinitions="16,*" ColumnSpacing="9">
+          <a:Icon Name="warning" Color="{DynamicResource Warning}" VerticalOptions="Start" Margin="0,1,0,0" />
+          <Label Grid.Column="1" Text="{Binding Error}" />
+        </Grid>
+      </Border>
+      <Grid IsVisible="{Binding HasNumbers}" RowDefinitions="Auto,Auto,Auto" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="18" RowSpacing="3" BackgroundColor="Transparent" ToolTipProperties.Text="{Binding Numbers.Tip}">
+        <Label Grid.Column="1" Text="7 days" StyleClass="Small,Dim,Num" />
+        <Label Grid.Column="2" Text="Total" StyleClass="Small,Dim,Num" />
+        <Label Grid.Row="1" Text="Chats" StyleClass="Small,Dim,Cut" VerticalOptions="Center" />
+        <Label Grid.Row="1" Grid.Column="1" Text="{Binding Numbers.Chats7Days}" StyleClass="Strong,Num" />
+        <Label Grid.Row="1" Grid.Column="2" Text="{Binding Numbers.Chats}" StyleClass="Strong,Num" />
+        <Label Grid.Row="2" Text="Tokens" StyleClass="Small,Dim,Cut" VerticalOptions="Center" />
+        <Label Grid.Row="2" Grid.Column="1" Text="{Binding Numbers.Tokens7Days}" StyleClass="Strong,Num" />
+        <Label Grid.Row="2" Grid.Column="2" Text="{Binding Numbers.Tokens}" StyleClass="Strong,Num" />
+        <Label Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Text="not recorded" StyleClass="Faint,Num" IsVisible="{Binding Numbers.NoTokens}" />
+      </Grid>
+      <Label Text="{Binding Note}" StyleClass="Dim" IsVisible="{Binding HasNote}" ToolTipProperties.Text="{Binding NoteTip}" />
+      <VerticalStackLayout x:Name="Quota" Spacing="12" BindableLayout.ItemTemplate="{StaticResource QuotaLine}" />
+    </VerticalStackLayout>
+  </Border>
+</ContentView>

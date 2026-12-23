@@ -437,7 +437,7 @@ internal sealed class CodexSync(CodexHome home, string stateDb, string? historyD
                 sink.Touch(row.Id, row.Folder, PathUse.WorkingFolder, row.CreatedMs);
             }
             if (items) c = c with { Storage = ThreadCursor.FilePrefix + row.Storage, Bytes = -1 };
-            var pass = new CodexRolloutPass(row, part.Storage, n, items, state, sink);
+            var pass = new CodexRolloutPass(row, part.Storage, n, items, state, sink, (starts, use) => CodexRollout.ReadAgain(file, starts, use, ct));
             while (reader.Next(pass.Wanted, out var line))
             {
                 pass.Line(line, reader.Position);

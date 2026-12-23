@@ -551,6 +551,47 @@ public sealed class CodexSourceTests : IDisposable
         Assert.Equal(["question", "answer"], _f.Messages(A).Select(m => m.Text));
     }
 
+    /// <summary>The app reads a file every few seconds while the agent works, so a command and its result nearly never arrive together.</summary>
+    [Theory]
+    [InlineData("pwsh tools/new-task.ps1 a", 0, "Preparing worktree (new branch 'feat/a')\nHEAD is now at 1a2b3c4 one", "feat/a|1|1")]
+    [InlineData("git worktree add -b \"feat/$name\" ../$name", 0, "Preparing worktree (new branch 'feat/a')", "feat/$name|1|0 feat/a|1|1")]
+    [InlineData("git worktree add -b feat/a ../a", 0, "Preparing worktree (new branch 'feat/a')", "feat/a|1|1")]
+    [InlineData("git checkout -b feat/a", 128, "fatal: a branch named 'feat/a' already exists", "feat/a|0|0")]
+    [InlineData("git commit -qm one; git log -1", 0, "[feat/a 2b3c4d5] one\n", "|1|0")]
+    public async Task A_result_that_comes_in_a_later_read_is_the_same_as_in_one_read(string script, int exit, string output, string actions)
+    {
+        foreach (var (history, packed) in ((bool, bool)[])[(true, false), (false, false), (false, true)])
+        {
+            using var f = new CodexFixture(history: history);
+            f.Thread(A, name: "x");
+            string Call(string id, string command) => Line("response_item", new { type = "function_call", name = "shell_command", arguments = Json(new { command, workdir = @"D:\src\app" }), call_id = id }, 1);
+            string Result(string id, int code, string text) => Line("response_item", new { type = "function_call_output", call_id = id, output = $"Exit code: {code}\nOutput:\n{text}" }, 2);
+            Append(f.RolloutPath(A), Meta(A, mode: "legacy"), Call("never", "git push origin gone"), Call("c1", script));
+            await f.Sync();
+            Append(f.RolloutPath(A), Call("c2", "dotnet build"), Result("c2", 0, "ok"), Line("response_item", new { type = "function_call_output", call_id = "a plan", output = "ok" }, 2));
+            await f.Sync();
+            Assert.DoesNotContain(script.Split(' ')[1], string.Join('\n', f.Query("SELECT state FROM file_cursor")));
+            Append(f.RolloutPath(A), Result("c1", exit, output));
+            if (packed) Compress(f.RolloutPath(A));
+            await f.Sync();
+            var live = f.Dump();
+            using (var once = new IndexStore(f.Dir["once.db"])) await f.Source.SyncAsync(once.ForAgent(AgentIds.Codex), SyncRequest.Everything, null, TestContext.Current.CancellationToken);
+            Assert.Equal(f.Dump("once.db"), live);
+            Assert.Equal(actions, string.Join(' ', f.Query($"SELECT branch, succeeded, confirmed FROM git_action WHERE verb<>{(int)GitVerb.Push} ORDER BY confirmed, branch")));
+            Assert.Equal(output.Contains('[') ? 1 : 0, f.Store.GetCommitClaims(["2b3c4d5e6f7a8b9c0d1a2b3c4d5e6f7a8b9c0d1a"]).Count);
+        }
+    }
+
+    [Fact]
+    public void The_position_in_a_file_from_before_the_open_commands_is_still_valid()
+    {
+        var s = RolloutState.Parse("1\t2\t3\t4\t5\t6\t7\t8\t2026-12-01\t9\t1\t1\t0\tD:\\src\t1");
+        Assert.Equal((1, 8, "2026-12-01", 9, true, "D:\\src", 0), (s.Total[0], s.InDay[3], s.Day, s.LastMs, s.MetaRead, s.Folder, s.Open.Count));
+        for (long i = 1; i <= 100; i++) s.Add(i);
+        // Commands that never end must not collect
+        Assert.Equal((64, 37, 100), (s.Open.Count, RolloutState.Parse(s.ToString()).Open.Min, RolloutState.Parse(s.ToString()).Open.Max));
+    }
+
     [Fact]
     public async Task Voice_segments_are_messages()
     {

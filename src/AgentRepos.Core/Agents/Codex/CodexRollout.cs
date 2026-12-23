@@ -14,6 +14,8 @@ internal sealed class CodexRollout : IDisposable
 {
     const int PrefixLength = 256, HeadMax = 4096, MaxLine = 32 << 20;
     public delegate bool LineFilter(ReadOnlySpan<byte> prefix);
+    /// <param name="position">After the line.</param>
+    public delegate void LineReader(ReadOnlySpan<byte> line, long position);
 
     readonly Stream _s;
     readonly CancellationToken _ct;
@@ -64,23 +66,38 @@ internal sealed class CodexRollout : IDisposable
         {
             if (cursor.HeadLength > _end || cursor.HeadLength > 0 && Hash(cursor.HeadLength) != cursor.HeadHash) return false;
             (HeadLength, HeadHash) = (cursor.HeadLength, cursor.HeadHash);
-            if (_s.CanSeek)
-            {
-                if (_s.Length < cursor.Offset) return false;
-                _s.Seek(cursor.Offset, SeekOrigin.Begin);
-                (_base, _end) = (cursor.Offset, 0);
-            }
-            else
-            {
-                while (_base + _end < cursor.Offset) { _base += _end; _end = 0; if (!Fill()) return false; }
-                _start = _scan = (int)(cursor.Offset - _base);
-            }
-            Position = cursor.Offset;
-            return true;
+            return MoveTo(cursor.Offset);
         }
         HeadLength = Math.Min(_end, HeadMax);
         HeadHash = Hash(HeadLength);
         return true;
+    }
+
+    /// <summary>Goes forward to the start of a line. False when the file is shorter.</summary>
+    bool MoveTo(long position)
+    {
+        if (_s.CanSeek)
+        {
+            if (_s.Length < position) return false;
+            _s.Seek(position, SeekOrigin.Begin);
+            (_base, _start, _scan, _end) = (position, 0, 0, 0);
+        }
+        else
+        {
+            while (_base + _end < position) { _base += _end; _end = 0; if (!Fill()) return false; }
+            _start = _scan = (int)(position - _base);
+        }
+        _skipping = false;
+        Position = position;
+        return true;
+    }
+
+    /// <summary>Reads single lines once more.</summary>
+    /// <param name="starts">In ascending order, because a packed file can only be read forward.</param>
+    public static void ReadAgain(string file, IReadOnlyCollection<long> starts, LineReader use, CancellationToken ct)
+    {
+        using var r = new CodexRollout(file, ct);
+        foreach (var at in starts) if (r.MoveTo(at) && r.Next(static _ => true, out var line)) use(line, r.Position);
     }
 
     string Hash(int length) => Convert.ToHexString(SHA256.HashData(_buf.AsSpan(0, length)), 0, 12);

@@ -181,6 +181,7 @@ internal sealed class CodexFixture : IDisposable
         "SELECT source_id, kind, title, folder, branch, last_ms, tokens, user_count, assistant_count, note FROM conversation ORDER BY 1",
         "SELECT c.source_id, m.seq, m.role, m.at_ms, m.text FROM message m JOIN conversation c ON c.id=m.conversation_id ORDER BY 1, 2, 3, 5",
         "SELECT c.source_id, p.use, p.path_key, p.count, p.first_ms, p.last_ms FROM path_use p JOIN conversation c ON c.id=p.conversation_id ORDER BY 1, 2, 3",
-        "SELECT c.source_id, g.verb, g.branch, g.started_ms, g.confirmed FROM git_action g JOIN conversation c ON c.id=g.conversation_id ORDER BY 1, 4, 2",
+        "SELECT c.source_id, g.verb, g.branch, g.started_ms, g.confirmed, g.ended_ms, g.succeeded, g.folder_key, g.path_key FROM git_action g JOIN conversation c ON c.id=g.conversation_id ORDER BY 1, 4, 2, 3",
+        "SELECT c.source_id, k.sha, k.branch, k.folder_key, k.at_ms FROM commit_claim k JOIN conversation c ON c.id=k.conversation_id ORDER BY 1, 2",
         "SELECT c.source_id, u.input, u.cache_read, u.output, u.at_ms FROM usage u JOIN conversation c ON c.id=u.conversation_id ORDER BY 1, 5"]).SelectMany(q => Query(q, db)));
 }

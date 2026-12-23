@@ -22,7 +22,9 @@ static class RefMemoryKeeper
             seen.Add(key);
             memory.TryGetValue(key, out var old);
             // The same name with a later creation time is a new item. So is one that was gone.
-            bool recreated = old is not null && (old.GoneAt is not null || created is { } c && old.CreatedAt is { } o && old.Source is DateSource.Reflog or DateSource.WorktreeFolder && created - o > TimeSpan.FromSeconds(5) && source is DateSource.Reflog);
+            // Two folder dates are compared only for a worktree: a branch can take the date of another worktree later.
+            bool recreated = old is not null && (old.GoneAt is not null || created - old.CreatedAt > TimeSpan.FromSeconds(5)
+                && (source is DateSource.Reflog && old.Source is DateSource.Reflog or DateSource.WorktreeFolder || source is DateSource.WorktreeFolder && old.Source is DateSource.WorktreeFolder && pathKey is not null));
             bool isNew = old is null || recreated;
             if (isNew) old = new(key, null, DateSource.Unknown, now, null, null, null);
             var next = old! with { LastTip = tip, PathKey = pathKey ?? old.PathKey, GoneAt = null };

@@ -43,6 +43,19 @@ public class RefMemoryKeeperTests
     }
 
     [Fact]
+    public void A_worktree_that_was_made_again_under_the_same_name_gets_its_new_date()
+    {
+        RepoSnapshot Tree(DateTimeOffset at, DateSource source) => Snap() with { Worktrees = [new() { Id = "x", Path = "D:/wt/x", CreatedAt = at, CreatedSource = source }] };
+        var m = new Dictionary<string, RefMemory>();
+        RefMemoryKeeper.Apply(Tree(T, DateSource.WorktreeFolder), m, true, T);
+        Assert.Equal(T, RefMemoryKeeper.Apply(Tree(T.AddMilliseconds(3), DateSource.WorktreeFolder), m, false, T.AddHours(1)).Snapshot.Worktrees[0].CreatedAt);
+        Assert.Equal(T.AddHours(2), RefMemoryKeeper.Apply(Tree(T.AddHours(2), DateSource.WorktreeFolder), m, false, T.AddHours(3)).Snapshot.Worktrees[0].CreatedAt);
+        // The log of the worktree was lost. The date of the folder is another kind of date and says nothing.
+        RefMemoryKeeper.Apply(Tree(T.AddHours(4), DateSource.Reflog), m, false, T.AddHours(4));
+        Assert.Equal((T.AddHours(4), DateSource.Reflog), RefMemoryKeeper.Apply(Tree(T.AddHours(5), DateSource.WorktreeFolder), m, false, T.AddHours(6)).Snapshot.Worktrees[0] is var w ? (w.CreatedAt, w.CreatedSource) : default);
+    }
+
+    [Fact]
     public void Unchanged_items_are_not_written_again()
     {
         var m = new Dictionary<string, RefMemory>();

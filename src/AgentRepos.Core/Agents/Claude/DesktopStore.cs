@@ -255,7 +255,7 @@ sealed class DesktopStore(string? folder, IAgentIndex index)
         return new()
         {
             // The app can rename the field, the file name stays.
-            Id = NotEmpty(id) ?? Path.GetFileNameWithoutExtension(path), Cli = NotEmpty(cli), Prior = prior, Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(), Model = NotEmpty(model),
+            Id = NotEmpty(id) ?? Path.GetFileNameWithoutExtension(path), Cli = NotEmpty(cli), Prior = prior, Title = string.IsNullOrWhiteSpace(title) ? null : ClaudeText.Redact(title.Trim()), Model = NotEmpty(model),
             Cwd = NotEmpty(cwd), Origin = NotEmpty(origin), Branch = NotEmpty(branch), SourceBranch = NotEmpty(source), Created = created, Active = active, Focused = focused,
             Archived = archived, ArchivedAt = archivedAt, Unavailable = unavailable, Turns = turns, Written = written, Worked = worked, Pulls = pulls
         };

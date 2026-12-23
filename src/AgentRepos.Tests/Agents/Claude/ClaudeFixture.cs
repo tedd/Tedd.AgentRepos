@@ -83,6 +83,7 @@ public sealed class ClaudeFixture : IDisposable
 
     public ConversationRow Conversation(string session) => Store.GetConversation(Store.FindConversation(AgentIds.Claude, session)!.Value)!;
     public IReadOnlyList<MessageRow> Messages(string session, bool tools = false) => Store.GetMessages(Conversation(session).Id, tools, 0, 10_000);
+
     /// <summary>Everything that the index knows, in a form that can be compared with another index. Row ids are left out.</summary>
     public static List<string> Facts(IndexStore s)
     {

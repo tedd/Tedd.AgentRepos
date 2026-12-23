@@ -70,7 +70,8 @@ static partial class ClaudeText
         {
             var l = line.Trim().TrimStart("#*- ");
             if (l.Length == 0) continue;
-            return l.Length <= max ? l.ToString() : Cut(l, max);
+            var s = Redact(l.Length > 1000 ? l[..1000].ToString() : l.ToString());
+            return s.Length <= max ? s : Cut(s, max);
         }
         return null;
     }
@@ -121,10 +122,10 @@ static partial class ClaudeText
         return Json.Text(line, best);
     }
 
-    [GeneratedRegex(@"(?<k>://)[^/\s:@""']+:[^/\s@""']+(?=@)|(?<k>\b(?:Bearer|Basic)\s+)[\w.~+/=-]{8,}|\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|glpat-|npm_|AKIA|AIza|eyJ)[\w.-]{8,}|\b(?!git@)[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b|(?<k>(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)[""']?\s*[=:]\s*[""']?|--(?:password|token|api-key)\s+[""']?)[^\s""'&;|]{4,}",
+    [GeneratedRegex(@"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)|(?<k>://)[^/\s:@""']+:[^/\s@""']+(?=@)|(?<k>\b(?:Bearer|Basic)\s+)[\w.~+/=-]{8,}|\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|glpat-|npm_|AKIA|AIza|eyJ)[\w.-]{8,}|\b(?!git@)[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b|(?<k>(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)[""']?\s*[=:]\s*[""']?|--(?:password|token|api-key)\s+[""']?)[^\s""'&;|]{4,}",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Secret();
 
-    /// <summary>Hides keys, passwords and e-mail addresses in commands. They must not get into the index.</summary>
+    /// <summary>Hides keys, passwords and e-mail addresses. They must not get into the index.</summary>
     public static string Redact(string s) => Secret().Replace(s, static m => m.Groups["k"].Value + "***");
 }

@@ -149,6 +149,27 @@ public sealed class ClaudeSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task Secrets_and_addresses_do_not_get_into_the_index()
+    {
+        const string Mail = "someone@example.com", Key = "sk-test-abcdefghijklmnop";
+        var path = _f.Main(S1, Prompt(0, $"Write to {Mail}"), Answer(1, $"Sent to {Mail} with {Key}"), Prompt(2, "-----BEGIN PRIVATE KEY-----\nabcdef\n-----END PRIVATE KEY-----\nis the key"),
+            Call(3, "b", "Bash", new { command = $"git -c user.email={Mail} commit -m x" }), Result(4, "b"));
+        _f.Agent(S1, "aaaa", User(1, $"Ask {Mail}"), Answer(2, "ok"));
+        await _f.Sync();
+        var facts = Facts(_f.Store);
+        Assert.DoesNotContain(facts, x => x.Contains(Mail) || x.Contains(Key) || x.Contains("abcdef"));
+        Assert.Contains(_f.Messages(S1), m => m.Text == "Write to ***");
+        Assert.Equal("Write to ***", _f.Conversation(S1).Title);
+
+        Append(path, Text(new { type = "custom-title", customTitle = $"Mail for {Mail}", sessionId = S1 }));
+        await _f.Sync();
+        Assert.Equal("Mail for ***", _f.Conversation(S1).Title);
+        _f.AppSession("a", new { sessionId = "local_a", cliSessionId = S1, title = $"App {Mail}", cwd = Repo, originCwd = Repo, createdAt = Ms(T), lastActivityAt = Ms(T) });
+        await _f.Sync();
+        Assert.Equal("App ***", _f.Conversation(S1).Title);
+    }
+
+    [Fact]
     public async Task Answers_in_a_question_dialog_are_user_messages()
     {
         _f.Main(S1, Prompt(0, "start"), Call(1, "q", "AskUserQuestion", new { questions = new[] { new { question = "Which color?" } } }),

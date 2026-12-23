@@ -1,0 +1,13 @@
+<Project>
+  <!-- This file stops MSBuild from importing build settings of a parent folder. Do not import the parent. -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <Company>Tedd</Company>
+    <Product>AgentRepos</Product>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+</Project>

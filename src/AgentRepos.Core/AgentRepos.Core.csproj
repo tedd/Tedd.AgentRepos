@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Windows only: the USN journal and ThreadPoolBoundHandle do not exist elsewhere. No UI dependency. -->
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <RootNamespace>AgentRepos.Core</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AgentRepos.Tests" />
+  </ItemGroup>
+
+</Project>

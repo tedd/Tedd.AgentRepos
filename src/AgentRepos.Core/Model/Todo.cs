@@ -1,0 +1,69 @@
+namespace AgentRepos.Core.Model;
+
+public enum TodoKind
+{
+    WorktreeUncommitted, DetachedCommits, HiddenSnapshot, OrphanFolder,
+    BranchUnpushed, MainUncommitted, Stash, BranchNotMerged,
+    CleanupMergedWorktree, CleanupMissingFolder, CleanupIdleWorktree
+}
+
+/// <summary>Groups of the to-do list in display order.</summary>
+public enum Urgency
+{
+    /// <summary>The only copy of the work is on this disk.</summary>
+    AtRisk,
+    /// <summary>The work is not in a local branch. It is pushed, or an agent uses it now.</summary>
+    NotMerged,
+    /// <summary>No loss possible, only clutter.</summary>
+    Cleanup
+}
+
+public enum TodoState { Open, Done, Snoozed }
+
+public sealed record TodoItem
+{
+    public required string RepoId { get; init; }
+    public required string RepoName { get; init; }
+    public required string ItemKey { get; init; }
+    public required TodoKind Kind { get; init; }
+    public required Urgency Urgency { get; init; }
+    /// <summary>Branch name, or the part of the worktree path that identifies it.</summary>
+    public required string Title { get; init; }
+    /// <summary>One sentence: what is wrong and what can be lost.</summary>
+    public required string Why { get; init; }
+    public string? Branch { get; init; }
+    public string? Path { get; init; }
+    public int Files { get; init; }
+    public int Commits { get; init; }
+    public DateTimeOffset? LastActivity { get; init; }
+    /// <summary>Something changed in the idle period, or an agent session is live there.</summary>
+    public bool InProgress { get; init; }
+    /// <summary>Time after which an agent application can delete the work by itself.</summary>
+    public DateTimeOffset? DeletionRisk { get; init; }
+    public ItemAttribution Attribution { get; init; } = ItemAttribution.None;
+    /// <summary>Changes when the item changes. A "done" mark is valid only for the same fingerprint.</summary>
+    public required string Fingerprint { get; init; }
+    public TodoState State { get; init; }
+    public DateTimeOffset? SnoozedUntil { get; init; }
+    public string Key => RepoId + "|" + ItemKey;
+}
+
+public enum ActivityKind
+{
+    BranchCreated, BranchUpdated, BranchDeleted, BranchRenamed, BranchMerged, BranchPushed,
+    WorktreeCreated, WorktreeRemoved, WorktreeDirty, WorktreeClean
+}
+
+/// <summary>A change that the app saw. Kept in the index and shown in the activity list and in pop-ups.</summary>
+public sealed record ActivityEvent
+{
+    public long Id { get; init; }
+    public required string RepoId { get; init; }
+    public required ActivityKind Kind { get; init; }
+    public required string ItemKey { get; init; }
+    public required string Name { get; init; }
+    public string? Agent { get; init; }
+    public ClaimLevel AgentLevel { get; init; }
+    public DateTimeOffset At { get; init; }
+    public string? Detail { get; init; }
+}

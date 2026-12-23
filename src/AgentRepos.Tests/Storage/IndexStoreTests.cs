@@ -1,0 +1,152 @@
+using AgentRepos.Core;
+using AgentRepos.Core.Agents;
+using AgentRepos.Core.Git;
+using AgentRepos.Core.Model;
+using AgentRepos.Core.Storage;
+using AgentRepos.Core.Tracking;
+
+namespace AgentRepos.Tests.Storage;
+
+public sealed class IndexStoreTests : IDisposable
+{
+    static readonly DateTimeOffset T = new(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+    readonly TestFolder _dir = new();
+    readonly IndexStore _s;
+    public IndexStoreTests() => _s = new IndexStore(_dir["index.db"]);
+    public void Dispose() { _s.Dispose(); _dir.Dispose(); }
+
+    void Commit(string agent, Action<ImportBatch> fill) { var b = new ImportBatch(); fill(b); _s.ForAgent(agent).Commit(b); }
+
+    void Chat(string agent, string id, string folder, params string[] texts) => Commit(agent, b =>
+    {
+        b.Conversations.Add(new() { SourceId = id, Title = "Chat " + id, Folder = folder, StartedAt = T, LastActiveAt = T.AddMinutes(texts.Length) });
+        b.Paths.Add(new(id, folder, PathUse.WorkingFolder, T, T, 1));
+        for (int i = 0; i < texts.Length; i++) b.Messages.Add(new(id, "m" + i, i, i % 2 == 0 ? MessageRole.User : MessageRole.Assistant, texts[i], T.AddMinutes(i)));
+    });
+
+    [Fact]
+    public void Search_finds_words_across_agents_and_respects_the_agent_filter()
+    {
+        Chat(AgentIds.Claude, "a", "D:/src/app", "please add a frobnicator", "done, the Frobnicator works");
+        Chat(AgentIds.Codex, "b", "D:/src/app", "remove the frobnicator again");
+        Assert.Equal(3, _s.Search("frobnic", new(), 50).Count);
+        Assert.Single(_s.Search("frobnicator", new(Agents: [AgentIds.Codex]), 50));
+        Assert.Empty(_s.Search("frobnicator missing", new(), 50));
+        Assert.Contains(SearchHit.HitStart + "frobnicator" + SearchHit.HitEnd, _s.Search("please frobnicator", new(), 50)[0].Snippet);
+    }
+
+    [Theory]
+    [InlineData("a AND (b")] [InlineData("NEAR(")] [InlineData("\"open phrase")] [InlineData("col:x -y *")] [InlineData("***")] [InlineData("")]
+    public void Search_accepts_any_text(string text) => _ = _s.Search(text, new(), 10);
+
+    [Fact]
+    public void Repeated_message_replaces_the_text_and_the_index()
+    {
+        Chat(AgentIds.Claude, "a", "D:/src/app", "first wording");
+        Chat(AgentIds.Claude, "a", "D:/src/app", "second wording");
+        Assert.Empty(_s.Search("first", new(), 10));
+        Assert.Single(_s.Search("second", new(), 10));
+        Assert.Equal(1, _s.GetConversations(new(), 0, 10).Single().UserMessages);
+    }
+
+    [Fact]
+    public void Usage_keeps_the_highest_count_once_and_the_lowest_owner()
+    {
+        Commit(AgentIds.Claude, b => { b.Usage.Add(new("msg1", "copy-session", "m", T, 10, 5, 100, 7, 2)); b.Usage.Add(new("msg1", "own-session", "m", T, 10, 5, 100, 20, 1)); });
+        Commit(AgentIds.Claude, b => b.Usage.Add(new("msg1", "copy-session", "m", T, 10, 5, 100, 12, 2)));
+        Assert.Equal(new TokenSum(10, 5, 100, 20), _s.GetAgentTotals(T).Single().Tokens);
+        Assert.Equal(20, _s.GetConversation(_s.FindConversation(AgentIds.Claude, "own-session")!.Value)!.Tokens.Output);
+        Assert.Equal(0, _s.GetConversation(_s.FindConversation(AgentIds.Claude, "copy-session")!.Value)!.Tokens.Output);
+    }
+
+    [Fact]
+    public void Subagent_records_belong_to_the_first_conversation_also_when_the_parent_arrives_late()
+    {
+        Commit(AgentIds.Claude, b =>
+        {
+            b.Conversations.Add(new() { SourceId = "child-of-child", ParentSourceId = "child-session", Kind = ConversationKind.Subagent });
+            b.Paths.Add(new("child-of-child", "D:/wt/x/file.cs", PathUse.Edit, T, T, 3));
+        });
+        Commit(AgentIds.Claude, b => b.Conversations.Add(new() { SourceId = "child-session", ParentSourceId = "root-session", Kind = ConversationKind.Subagent }));
+        Chat(AgentIds.Claude, "root-session", "D:/src/app", "hello");
+        long root = _s.FindConversation(AgentIds.Claude, "root-session")!.Value;
+        var e = Assert.Single(_s.GetEdits("d:/wt/x", []));
+        Assert.Equal((root, 3), (e.ConversationId, e.Count));
+        Assert.Equal(2, _s.GetConversation(root)!.Subagents);
+    }
+
+    [Fact]
+    public void Edits_in_nested_worktrees_and_in_folders_with_the_same_prefix_do_not_count()
+    {
+        Commit(AgentIds.Codex, b =>
+        {
+            foreach (var p in (string[])["D:\\src\\app\\a.cs", "/d/src/app/.claude/worktrees/w/b.cs", "D:/src/app2/c.cs"]) b.Paths.Add(new("c", p, PathUse.Edit, T, T, 1));
+        });
+        Assert.Equal(1, _s.GetEdits("d:/src/app", ["d:/src/app/.claude/worktrees/w"]).Single().Count);
+    }
+
+    [Fact]
+    public void Conversations_map_to_the_repository_by_folder_worktree_command_and_remote_url()
+    {
+        Chat(AgentIds.Claude, "inmain", "D:/src/app/sub", "x");
+        Chat(AgentIds.Claude, "ingone", "D:/work/task/app", "x");
+        Commit(AgentIds.Codex, b => b.GitActions.Add(new("maker", "1", GitVerb.WorktreeAdd, "f", "D:/work/task/app", "D:/src/app", T, T, true, false, false, "git worktree add")));
+        Commit(AgentIds.Codex, b => { b.Conversations.Add(new() { SourceId = "byurl", Folder = "D:/gone/app", RemoteUrl = "https://github.com/me/App.git" }); b.Messages.Add(new("byurl", "1", 1, MessageRole.User, "x", T)); });
+        Chat(AgentIds.Claude, "other", "D:/src/other", "x");
+        _s.MapConversations([new("r1", ["d:/src/app"], "git@github.com:me/app")]);
+        Assert.Equal(["byurl", "ingone", "inmain"], _s.GetConversations(new("r1"), 0, 10).Select(c => c.SourceId).Order());
+        Assert.Equal(2, _s.GetRepoConversationCounts()["r1"][AgentIds.Claude].Count);
+    }
+
+    [Fact]
+    public void Commit_claims_match_by_short_hash()
+    {
+        var oid = "0123456789abcdef0123456789abcdef01234567";
+        Commit(AgentIds.Claude, b => { b.Commits.Add(new("c", "0123456", "x", null, T)); b.Commits.Add(new("c", "0123457", "x", null, T)); });
+        Assert.Single(_s.GetCommitClaims([oid]));
+    }
+
+    [Fact]
+    public void Message_position_agrees_with_the_list()
+    {
+        Chat(AgentIds.Claude, "a", "D:/x", "one", "two", "three", "four");
+        var id = _s.GetConversations(new(), 0, 1)[0].Id;
+        var all = _s.GetMessages(id, false, 0, 100);
+        for (int i = 0; i < all.Count; i++) Assert.Equal(i, _s.GetMessagePosition(all[i].Id, false));
+    }
+
+    [Fact]
+    public void Merge_cache_returns_the_newest_merged_verdict()
+    {
+        IMergeCache m = _s;
+        m.Set("r", "tip", "base1", new(MergeState.MergedBySquash, "c1", null));
+        m.Set("r", "tip", "base2", new(MergeState.NotMerged, null, true));
+        Assert.Equal(MergeState.NotMerged, m.Get("r", "tip", "base2")!.State);
+        Assert.Equal("c1", m.GetMergedBefore("r", "tip")!.MergedCommit);
+        Assert.Null(m.Get("r", "tip", "base3"));
+    }
+
+    [Fact]
+    public void A_failed_import_changes_nothing()
+    {
+        Assert.ThrowsAny<Exception>(() => Commit(AgentIds.Claude, b =>
+        {
+            b.Conversations.Add(new() { SourceId = "x", Title = "t" });
+            b.Messages.Add(new("x", "1", 1, MessageRole.User, null!, T));
+        }));
+        Chat(AgentIds.Claude, "x", "D:/x", "works after the failure");
+        Assert.Equal("Chat x", _s.GetConversations(new(), 0, 10).Single().Title);
+    }
+
+    [Fact]
+    public void Settings_survive_a_damaged_file()
+    {
+        var f = _dir.Write("settings.json", "{ not json");
+        var s = new SettingsStore(f);
+        s.Update(x => x with { Theme = "dark", Repos = x.Repos.Add(new() { Id = "1", Path = "D:\\x", LocalBranches = ["main", "dev"] }) });
+        var again = new SettingsStore(f).Current;
+        Assert.Equal("dark", again.Theme);
+        Assert.Equal(["main", "dev"], again.Repos.Single().LocalBranches);
+        Assert.Single(Directory.GetFiles(_dir.Path, "settings.json.damaged-*"));
+    }
+}

@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="AgentRepos.Core/AgentRepos.Core.csproj" />
+  <Project Path="AgentRepos.App/AgentRepos.App.csproj" />
+  <Project Path="AgentRepos.Tests/AgentRepos.Tests.csproj" />
+</Solution>

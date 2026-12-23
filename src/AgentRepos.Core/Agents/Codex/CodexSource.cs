@@ -46,7 +46,7 @@ public sealed class CodexSource : IAgentSource
             await Task.Run(() =>
             {
                 if (_home.StateDb is not { } state) return;
-                new CodexSync(_home, state, _home.HistoryDb, index, _ownerRunning(), progress).Run(request.Full, rows =>
+                new CodexSync(_home, state, _home.HistoryDb, index, progress).Run(request.Full, rows =>
                 {
                     long since = (_time.GetUtcNow() - RecentLimit).ToUnixTimeMilliseconds();
                     _recent = _recent.Values.Concat(rows).Where(r => r.Kind == ThreadKind.Main && r.UpdatedMs >= since).GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.Last());

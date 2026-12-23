@@ -4,28 +4,20 @@ using Microsoft.Data.Sqlite;
 namespace AgentRepos.Core.Agents;
 
 /// <summary>
-/// Opens SQLite databases of other programs. The database and its "-wal" are never changed, and no file is created or deleted.
-/// A plain read-only open of a WAL database creates "-wal" and "-shm" files beside it. With immutable=1 nothing is created, but
-/// data in a live WAL is not seen. Thus: immutable when the WAL is missing or empty and the owner does not run, else read-only.
+/// Opens SQLite databases of other programs and changes nothing: not the database, not its "-wal" and "-shm", and it creates no file.
+/// A plain read-only open of a WAL database creates these two files, and after a crash of the owner it writes "-shm" again.
+/// Thus: when both exist, "-shm" is opened read-only too, and SQLite builds the index of the WAL in memory when nobody else has it open.
+/// Without them, immutable=1. A WAL without "-shm" was left by a crash. Its data is not seen until the owner opens the database again.
 /// </summary>
-/// <remarks>
-/// An existing "-shm" can change: every reader of a WAL marks its position there, and after a crash of the owner the first reader
-/// builds it again from "-wal". It has no data, and the owner does the same at its next start. A private copy would avoid this,
-/// but some of these databases have several gigabytes.
-/// </remarks>
 public static class ForeignDb
 {
-    /// <param name="ownerRunning">True when the program that owns the database runs. Then its WAL can fill at any time.</param>
-    public static SqliteConnection Open(string path, bool ownerRunning = false)
+    /// <param name="shared">Uses "-shm" like every other reader, which marks its position there. It has no data of the owner.</param>
+    public static SqliteConnection Open(string path, bool shared = false)
     {
         if (!File.Exists(path)) throw new FileNotFoundException("Database not found", path);
-        var wal = new FileInfo(path + "-wal");
-        // Side files that exist already are not created by us. Without them, a read-only open creates them.
-        bool sideFilesExist = wal.Exists && File.Exists(path + "-shm");
-        // A WAL without "-shm" was left by a crash. Its data is not seen until the owner opens the database again.
-        bool live = sideFilesExist && (wal.Length > 0 || ownerRunning);
+        bool sideFiles = File.Exists(path + "-wal") && File.Exists(path + "-shm");
         string uri = "file:///" + Uri.EscapeDataString(path.Replace('\\', '/')).Replace("%2F", "/").Replace("%3A", ":")
-            + (live ? "?mode=ro" : "?mode=ro&immutable=1");
+            + (!sideFiles ? "?mode=ro&immutable=1" : shared ? "?mode=ro" : "?mode=ro&readonly_shm=1");
         var c = new SqliteConnection(new SqliteConnectionStringBuilder
         {
             DataSource = uri, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 2
@@ -35,15 +27,17 @@ public static class ForeignDb
     }
 
     /// <summary>
-    /// Runs one short unit of work on a new connection. Repeats when the owner holds a lock (5, 6) or changed
-    /// the file below an immutable reader (11, 26).
+    /// Runs one short unit of work on a new connection. Repeats when the owner holds a lock (5, 6), changed the file below an
+    /// immutable reader (11, 26) or writes into "-shm" at this moment (8).
     /// </summary>
-    public static T Read<T>(string path, Func<SqliteConnection, T> work, bool ownerRunning = false)
+    public static T Read<T>(string path, Func<SqliteConnection, T> work)
     {
-        for (int i = 0; ; i++)
+        for (int busy = 0, refused = 0; ;)
         {
-            try { using var db = Open(path, ownerRunning); return work(db); }
-            catch (SqliteException e) when (i < 3 && e.SqliteErrorCode is 5 or 6 or 11 or 26) { Thread.Sleep(100 << i); }
+            // Two refusals: "-shm" needs a repair that a read-only user cannot do. Then read like every other program.
+            try { using var db = Open(path, shared: refused == 2); return work(db); }
+            catch (SqliteException e) when (refused < 2 && e.SqliteErrorCode is 8 or 14) { refused++; Thread.Sleep(20); }
+            catch (SqliteException e) when (busy < 3 && e.SqliteErrorCode is 5 or 6 or 11 or 26) { Thread.Sleep(100 << busy++); }
         }
     }
 

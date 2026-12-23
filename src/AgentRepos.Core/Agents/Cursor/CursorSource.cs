@@ -55,7 +55,7 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
         if (!File.Exists(_database)) return files ? new(true, _files.Projects) : new(false, "No Cursor data in " + _storage);
         try
         {
-            return ForeignDb.Read(_database, db => ForeignDb.HasTable(db, "composerHeaders"), IsCursorRunning())
+            return ForeignDb.Read(_database, db => ForeignDb.HasTable(db, "composerHeaders"))
                 ? new(true, _storage) : new(files, "This version of Cursor is too old: its database has no list of chats.");
         }
         catch (SqliteException e) { return new(files, "Cursor's database cannot be read now (SQLite error " + e.SqliteErrorCode + ")."); }
@@ -102,7 +102,7 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
             }
 
             IReadOnlyList<ChatHeader> headers = [];
-            // The database is opened only when it has news. Opening it while Cursor runs changes the time of a side file, which is reported as a change again.
+            // The database is opened only when it has news. It can have several gigabytes, and other writes to its folder are reported all the time.
             var stamp = DatabaseStamp(_database, _running);
             bool readDatabase = stamp is not null && Touched(source._storage) && !(finished && (source._stamp ?? index.GetState(DatabaseState)) == stamp) && HasDatabase;
             long recency = finished && source._recency is { } known ? known : long.TryParse(index.GetState(RecencyState), CultureInfo.InvariantCulture, out var saved) ? saved : 0;
@@ -151,7 +151,7 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
             get { lock (_repos) return _readable ??= File.Exists(_database) && Read(d => ForeignDb.HasTable(d, "composerHeaders") && ForeignDb.HasTable(d, "cursorDiskKV")); }
         }
 
-        T Read<T>(Func<SqliteConnection, T> work) => ForeignDb.Read(_database, work, _running);
+        T Read<T>(Func<SqliteConnection, T> work) => ForeignDb.Read(_database, work);
 
         FileCursor? ChatCursor(string id)
         {
@@ -377,7 +377,7 @@ public sealed class CursorSource(AgentPaths paths) : IAgentSource
             l.Add(new(AgentIds.Cursor, h.Id, h.Title, h.Folder ?? h.Repos.Select(r => PathNorm.Native(r.Path)).FirstOrDefault(p => p.Length > 0), busy, at));
         }
         return l;
-    }, true);
+    });
 
     List<LiveSession> FromTranscripts(DateTimeOffset now)
     {

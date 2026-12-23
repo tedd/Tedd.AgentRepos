@@ -32,22 +32,38 @@ public sealed class ForeignDbTests : IDisposable
     static string State(string file) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file))) + File.GetLastWriteTimeUtc(file).Ticks;
 
     [Theory]
-    [InlineData("", true, false)]
-    [InlineData("", true, true)]
-    [InlineData("PRAGMA wal_checkpoint(PASSIVE)", true, false)]
-    [InlineData("PRAGMA wal_checkpoint(TRUNCATE)", false, false)]
-    [InlineData("PRAGMA wal_checkpoint(TRUNCATE)", false, true)]
-    public void A_database_that_a_crash_left_keeps_its_data_files(string afterwards, bool walHasData, bool ownerRunning)
+    [InlineData("", true)]
+    [InlineData("PRAGMA wal_checkpoint(PASSIVE)", true)]
+    [InlineData("PRAGMA wal_checkpoint(TRUNCATE)", false)]
+    public void A_database_that_a_crash_left_is_read_and_stays_as_it_is(string afterwards, bool walHasData)
     {
         var db = Crashed(afterwards);
         Assert.Equal(walHasData, new FileInfo(db + "-wal").Length > 0);
-        string before = State(db), wal = State(db + "-wal"), shm = State(db + "-shm");
-        for (int i = 0; i < 2; i++) Assert.Equal(42, ForeignDb.Read(db, Sum, ownerRunning));
-        Assert.Equal((before, wal), (State(db), State(db + "-wal")));
-        Assert.Equal(["state.db", "state.db-shm", "state.db-wal"], Directory.GetFiles(Path.GetDirectoryName(db)!).Select(Path.GetFileName).Order());
-        // Without data in the WAL and without its owner, the database is read alone.
-        if (!walHasData && !ownerRunning) Assert.Equal(shm, State(db + "-shm"));
-        Assert.Throws<SqliteException>(() => ForeignDb.Read(db, c => { Exec(c, "INSERT INTO t VALUES(1)"); return 0; }, ownerRunning));
+        string[] files = [db, db + "-shm", db + "-wal"];
+        var before = files.Select(State).ToList();
+        for (int i = 0; i < 2; i++) Assert.Equal(42, ForeignDb.Read(db, Sum));
+        Assert.Equal(before, files.Select(State));
+        Assert.Equal(files, Directory.GetFiles(Path.GetDirectoryName(db)!).Order(StringComparer.Ordinal));
+        // A damaged "-shm" is no problem, and is not repaired.
+        File.WriteAllBytes(db + "-shm", new byte[32768]);
+        Assert.Equal(42, ForeignDb.Read(db, Sum));
+        Assert.All(File.ReadAllBytes(db + "-shm"), b => Assert.Equal(0, b));
+    }
+
+    /// <summary>The owner is in this process, so both use the same view of "-shm". Two processes were tested by hand.</summary>
+    [Fact]
+    public void New_data_of_an_owner_that_runs_is_seen_at_once()
+    {
+        var db = _dir["state.db"];
+        using var c = new SqliteConnection($"Data Source={db};Pooling=False");
+        c.Open();
+        Exec(c, "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=20; CREATE TABLE t(x); INSERT INTO t VALUES(0);");
+        for (int i = 1; i <= 100; i++)
+        {
+            Exec(c, "INSERT INTO t VALUES(1)");
+            Assert.Equal(i, ForeignDb.Read(db, Sum));
+        }
+        Assert.Throws<SqliteException>(() => ForeignDb.Read(db, x => { Exec(x, "INSERT INTO t VALUES(1)"); return 0; }));
     }
 
     [Fact]

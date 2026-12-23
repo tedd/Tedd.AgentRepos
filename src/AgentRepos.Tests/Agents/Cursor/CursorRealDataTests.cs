@@ -179,6 +179,6 @@ public sealed class CursorRealDataTests(ITestOutputHelper output)
             foreach (var h in all.Skip(200).Take(200)) ids += db.BubbleIds(h.Id).Count;
             output.WriteLine($"Message ids of 200 chats, {ids}: {time.Elapsed.TotalMilliseconds:0} ms");
             return 0;
-        }, ForeignDb.IsProcessRunning("Cursor"));
+        });
     }
 }

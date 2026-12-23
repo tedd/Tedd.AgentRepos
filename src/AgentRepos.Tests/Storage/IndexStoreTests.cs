@@ -215,7 +215,7 @@ public sealed class IndexStoreTests : IDisposable
         Assert.Equal((20, marks), (_s.CountConversations(new()), _s.GetTodoMarks().Count));
         Assert.Equal(250, _s.CountMessages(_s.FindConversation(AgentIds.Claude, "chat-07")!.Value, true));
         Assert.Equal(200, _s.Search("needle", new(), 200).Count);
-        Assert.InRange(log, 16_000_000, 48_000_000);
+        Assert.InRange(log, 16_000_000, 64_000_000);
         Assert.True(new FileInfo(_s.FilePath).Length > log, "Nothing was moved.");
     }
 

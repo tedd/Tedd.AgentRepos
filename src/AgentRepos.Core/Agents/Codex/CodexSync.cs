@@ -14,7 +14,7 @@ namespace AgentRepos.Core.Agents.Codex;
 /// (2) messages, tool calls and git commands from the history database, (3) token counts from the rollout files.
 /// Step 3 has to unpack the files, so it comes last. Every batch holds the records and the cursor that belongs to them.
 /// </summary>
-internal sealed class CodexSync(CodexHome home, string stateDb, string? historyDb, IAgentIndex index, bool ownerRunning, IProgress<SyncProgress>? progress)
+internal sealed class CodexSync(CodexHome home, string stateDb, string? historyDb, IAgentIndex index, IProgress<SyncProgress>? progress)
 {
     /// <summary>Ordinals and file positions of one part of a thread are below 2^40.</summary>
     public const int PartShift = 40;
@@ -53,14 +53,14 @@ internal sealed class CodexSync(CodexHome home, string stateDb, string? historyD
         {
             var (l, n) = CodexTables.ReadThreads(db, full ? null : since);
             return (l, n, n == since ? [] : CodexTables.NewestRollouts(db, 12));
-        }, ownerRunning);
+        });
         if (historyDb is not null)
-            (_projections, _voice) = ForeignDb.Read(historyDb, db => (CodexTables.ReadProjections(db), CodexTables.ReadVoiceThreads(db)), ownerRunning);
+            (_projections, _voice) = ForeignDb.Read(historyDb, db => (CodexTables.ReadProjections(db), CodexTables.ReadVoiceThreads(db)));
         ct.ThrowIfCancellationRequested();
 
         var byId = rows.ToDictionary(r => r.Id);
         if (!full && _known.Values.Where(c => !byId.ContainsKey(c.Id) && IsBehind(c)).Select(c => c.Id).ToList() is { Count: > 0 } behind)
-            foreach (var r in ForeignDb.Read(stateDb, db => CodexTables.ReadThreads(db, behind), ownerRunning)) byId[r.Id] = r;
+            foreach (var r in ForeignDb.Read(stateDb, db => CodexTables.ReadThreads(db, behind))) byId[r.Id] = r;
         var ordered = byId.Values.OrderByDescending(r => r.RecencyMs).ToList();
 
         var first = new ImportBatch();
@@ -111,7 +111,7 @@ internal sealed class CodexSync(CodexHome home, string stateDb, string? historyD
 
     void AddAttachments(ImportBatch b)
     {
-        var (worktrees, pulls) = ForeignDb.Read(stateDb, CodexTables.ReadAttachments, ownerRunning);
+        var (worktrees, pulls) = ForeignDb.Read(stateDb, CodexTables.ReadAttachments);
         worktrees = CodexWorktrees.AddOwners(home, worktrees);
         var state = IndexStore.Hash(string.Join('\n', worktrees) + "\n" + string.Join('\n', pulls)).ToString("x");
         if (worktrees.Count + pulls.Count == 0 || index.GetState("attachments") == state) return;
@@ -229,7 +229,7 @@ internal sealed class CodexSync(CodexHome home, string stateDb, string? historyD
                 if (mine.Count == 0) break;
                 token.ThrowIfCancellationRequested();
                 Chunk chunk;
-                try { chunk = ForeignDb.Read(historyDb!, db => ReadChunk(db, mine, token), ownerRunning); }
+                try { chunk = ForeignDb.Read(historyDb!, db => ReadChunk(db, mine, token)); }
                 catch (SqliteException e) when (e.SqliteErrorCode is not (5 or 6)) { mine.Dequeue(); continue; }   // a damaged page: go on with the next thread
                 chunk.Sink.MoveTo(batch);
                 foreach (var c in chunk.Cursors)

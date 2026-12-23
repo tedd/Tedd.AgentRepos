@@ -79,7 +79,8 @@ public sealed partial class TrackerEngine : IAsyncDisposable
     }
 
     /// <param name="LastFull">Time of the last scan of everything. Default: the next start must read everything.</param>
-    sealed record CachedRepo(int Version, DateTimeOffset LastFull, RepoSnapshot Snapshot, Dictionary<string, ItemAttribution> Attribution);
+    /// <param name="Baseline">Only the branches and worktrees whose state is not known in <paramref name="Snapshot"/>, with the last known state. See <see cref="SnapshotDiffer.NextBaseline"/>.</param>
+    sealed record CachedRepo(int Version, DateTimeOffset LastFull, RepoSnapshot Snapshot, Dictionary<string, ItemAttribution> Attribution, RepoSnapshot? Baseline = null);
 
     public TrackerEngine(SettingsStore settings, IndexStore index, IRepoReader git, IChangeMonitor monitor, IAttributor attributor, IReadOnlyList<IAgentSource> sources)
         : this(settings, index, git, monitor, attributor, sources, new(), AgentPaths.Current) { }
@@ -130,7 +131,7 @@ public sealed partial class TrackerEngine : IAsyncDisposable
                     if (JsonSerializer.Deserialize<CachedRepo>(json, Json) is { Version: CacheVersion } c)
                     {
                         e.View = new(r, c.Snapshot, c.Attribution);
-                        e.Baseline = c.Snapshot;
+                        e.Baseline = SnapshotDiffer.NextBaseline(c.Baseline, c.Snapshot);
                         e.FromCache = e.CatchUp = true;
                         e.LastFull = c.LastFull;
                     }
@@ -257,17 +258,19 @@ public sealed partial class TrackerEngine : IAsyncDisposable
             foreach (var e in _repos.Values)
             {
                 if (!e.Dirty) continue;
-                RepoView v; RepoSnapshot? good; DateTimeOffset full;
+                RepoView v; RepoSnapshot? good, known; DateTimeOffset full;
                 lock (e.PublishGate)
                 {
                     e.Dirty = false; v = e.View;
                     // After a failed scan the last good state stays in the index. The position in the journal moves on, so the next start must read everything.
                     (good, full) = v.Snapshot.State == RepoState.Ok ? (v.Snapshot, e.LastFull) : (e.Baseline, default);
+                    known = good is null ? null : SnapshotDiffer.NextBaseline(e.Baseline, good);
                 }
                 if (good is not { State: RepoState.Ok }) continue;
+                known = ReferenceEquals(known, good) ? null : known! with { Branches = [.. known.Branches.Except(good.Branches)], Worktrees = [.. known.Worktrees.Except(good.Worktrees)], Stashes = [], Hidden = [] };
                 try
                 {
-                    var json = JsonSerializer.Serialize(new CachedRepo(CacheVersion, full, good, v.Attribution.ToDictionary()), Json);
+                    var json = JsonSerializer.Serialize(new CachedRepo(CacheVersion, full, good, v.Attribution.ToDictionary(), known), Json);
                     lock (e.PublishGate) if (IsListed(e)) Index.SaveSnapshot(v.Config.Id, json);
                 }
                 catch { e.Dirty = true; throw; }

@@ -476,6 +476,36 @@ public sealed class EngineScanTests : IDisposable
     }
 
     [Fact]
+    public async Task What_was_not_known_when_the_app_closed_is_told_after_the_next_start()
+    {
+        _h.Add("r1", _h.Tree("a"), _h.Tree("b"));
+        await _h.RunOnceAsync();
+        void Merge(MergeState m) => _h.Change("r1", s => s with { Branches = [.. s.Branches.Select(b => b.Name == "agent/a" ? b with { Merge = m } : b)] });
+        // The app closes while the merge test runs and while the files of a folder cannot be read. Twice, because the second start must not forget.
+        Merge(MergeState.Checking);
+        _h.Git.Resolve = _ => new TaskCompletionSource<RepoSnapshot>().Task;
+        _h.Git.BadStatus["b"] = true;
+        for (int i = 0; i < 2; i++)
+        {
+            await using var e = _h.Create();
+            e.Start();
+            e.Refresh("r1");
+            await Until(() => e.GetRepo("r1")!.Snapshot is var s && s.Branches.Any(b => b.Merge == MergeState.Checking) && s.Worktrees.Any(w => w.StatusError is not null), "nothing is known");
+        }
+        Merge(MergeState.Merged);
+        _h.Git.Resolve = null; _h.Git.BadStatus.Clear();
+        _h.ChangeTree("r1", "b", w => w with { Work = Dirty() });
+        for (int i = 0; i < 2; i++)
+        {
+            await using var e = await _h.StartAsync();
+            e.Refresh("r1");
+            await Until(() => e.Index.GetActivity("r1", 10).Count >= 2, "events");
+            await WatchingAsync(e);
+            Assert.Equal(["BranchMerged agent/a", "WorktreeDirty b"], e.Index.GetActivity("r1", 10).Select(a => a.Kind + " " + a.Name).Order());
+        }
+    }
+
+    [Fact]
     public async Task Details_say_when_the_state_can_be_old()
     {
         _h.Add("r1", _h.Tree("a"));

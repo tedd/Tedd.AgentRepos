@@ -88,7 +88,7 @@ public static class EventText
     public static string Describe(ActivityEvent e) => e.Kind switch
     {
         ActivityKind.BranchCreated => "New branch " + e.Name,
-        ActivityKind.BranchUpdated => e.Name + ": " + (e.Detail ?? "new commits"),
+        ActivityKind.BranchUpdated => e.Detail is null or SnapshotDiffer.LocalBranch ? "New commits in " + e.Name : e.Name + ": " + e.Detail,
         ActivityKind.BranchDeleted => "Branch deleted: " + e.Name,
         ActivityKind.BranchRenamed => "Branch renamed: " + (e.Detail ?? e.Name),
         ActivityKind.BranchMerged => "Merged: " + e.Name,
@@ -105,7 +105,7 @@ public static class EventText
     public static Notice ToNotice(RepoConfig repo, IReadOnlyList<ActivityEvent> events, DateTimeOffset now)
     {
         // A worktree with a new branch is one action for the user.
-        var newBranches = events.Where(e => e.Kind == ActivityKind.WorktreeCreated && e.Detail is not null).Select(e => ItemKeys.Branch(e.Detail!)).ToHashSet();
+        var newBranches = events.Select(SnapshotDiffer.BranchOf).OfType<string>().Select(ItemKeys.Branch).ToHashSet();
         var l = events.Where(e => !(e.Kind == ActivityKind.BranchCreated && newBranches.Contains(e.ItemKey))).ToList();
         if (l.Count == 0) l = [.. events];
         var agents = l.Select(e => e.Agent).OfType<string>().Distinct().ToList();
@@ -121,7 +121,7 @@ public static class EventText
             } + repo.DisplayName;
             string text = e.Kind switch
             {
-                ActivityKind.WorktreeCreated => e.Detail ?? e.Name,
+                ActivityKind.WorktreeCreated => SnapshotDiffer.BranchOf(e) ?? e.Name,
                 ActivityKind.BranchUpdated or ActivityKind.WorktreeDirty when e.Detail is not null => e.Name + ": " + e.Detail,
                 _ => e.Name
             };

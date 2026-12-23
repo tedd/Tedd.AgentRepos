@@ -123,6 +123,9 @@ public static class ItemText
         {
             var (id, p, from) = items[k];
             for (int i = p.Length - 1; i > 1; i--) if (children[string.Join('/', p[..i])].Count > 1) { from = i; break; }
+            // The same for the folder of an agent: ".cursor\worktrees\<repository>\x" is "x", also when the other worktrees are somewhere else.
+            int holder = Array.FindLastIndex(p, p.Length - 2, x => x.Equals("worktrees", StringComparison.OrdinalIgnoreCase));
+            if (holder >= 0) from = Math.Max(from, holder + (holder < p.Length - 2 && string.Equals(p[holder + 1], repo, StringComparison.OrdinalIgnoreCase) ? 2 : 1));
             items[k] = (id, p, from);
         }
         string Title((string Id, string[] Parts, int From) x) => string.Join('/', x.Parts[x.From..]);

@@ -1,7 +1,9 @@
 using AgentRepos.Core.Monitoring;
-using static AgentRepos.Tests.Monitoring.MonitorHarness;
 
 namespace AgentRepos.Tests.Monitoring;
+
+// Inside of the namespace, because "Git" is also a namespace of the tests.
+using static AgentRepos.Tests.Monitoring.MonitorHarness;
 
 /// <summary>Real repositories on the volume of the test folder. "watcher: true" forces the FileSystemWatcher.</summary>
 public sealed class ChangeMonitorTests : IDisposable

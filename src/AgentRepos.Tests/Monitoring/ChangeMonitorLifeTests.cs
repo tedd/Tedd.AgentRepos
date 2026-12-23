@@ -1,7 +1,9 @@
 using AgentRepos.Core.Monitoring;
-using static AgentRepos.Tests.Monitoring.MonitorHarness;
 
 namespace AgentRepos.Tests.Monitoring;
+
+// Inside of the namespace, because "Git" is also a namespace of the tests.
+using static AgentRepos.Tests.Monitoring.MonitorHarness;
 
 /// <summary>Start, saved positions, changes of the targets, and the end.</summary>
 public sealed class ChangeMonitorLifeTests : IDisposable

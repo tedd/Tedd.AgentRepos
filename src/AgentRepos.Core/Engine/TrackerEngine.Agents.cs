@@ -36,7 +36,7 @@ public sealed partial class TrackerEngine
     public bool UiVisible
     {
         get => _uiVisible;
-        set { if (_uiVisible == value) return; _uiVisible = value; if (value && _started) _ = Task.Run(ReadLiveSessions); }
+        set { if (_uiVisible == value) return; _uiVisible = value; if (value && _started) { _totals.Request(); _ = Task.Run(ReadLiveSessions); } }
     }
 
     public IReadOnlyList<LiveSession> Live => _live;
@@ -148,6 +148,8 @@ public sealed partial class TrackerEngine
 
     async Task ReadTotalsAsync()
     {
+        // Nobody sees the numbers while the window is closed. They are read again when it opens.
+        if (!UiVisible && _agentTotals.Count > 0) return;
         _agentTotals = Index.GetAgentTotals(DateTimeOffset.UtcNow).ToDictionary(t => t.Agent);
         RaiseChanged();
         await Task.Delay(TimeSpan.FromSeconds(2), _stop.Token);

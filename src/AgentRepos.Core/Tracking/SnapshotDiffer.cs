@@ -5,7 +5,9 @@ namespace AgentRepos.Core.Tracking;
 /// <summary>Compares two scans of one repository and tells what happened between them.</summary>
 public static class SnapshotDiffer
 {
-    const string BranchDetail = "Branch ", LocalBranch = "local branch";
+    const string BranchDetail = "Branch ";
+    /// <summary>The detail of an event of one of the user's own local branches.</summary>
+    internal const string LocalBranch = "local branch";
 
     /// <param name="before">The last baseline, see <see cref="NextBaseline"/>.</param>
     /// <param name="attribution">For <paramref name="after"/>. It can also have the entries of deleted items from the last time.</param>

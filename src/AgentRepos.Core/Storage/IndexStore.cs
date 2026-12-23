@@ -30,7 +30,7 @@ public sealed partial class IndexStore : IDisposable
         FilePath = filePath;
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(filePath))!);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = filePath, Pooling = false, DefaultTimeout = 30 }.ToString();
-        _writer = OpenConnection();
+        _writer = OpenConnection(cacheKb: 16384);
         Exec(_writer, "PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=67108864;");
         long v = Convert.ToInt64(Scalar(_writer, "PRAGMA user_version"));
         if (v > SchemaVersion) throw new InvalidOperationException($"The index was written by a newer version of AgentRepos (schema {v}).");
@@ -43,11 +43,14 @@ public sealed partial class IndexStore : IDisposable
         }
     }
 
-    SqliteConnection OpenConnection()
+    /// <summary>Reader connections that stay open. More of them exist only for a short time. Each one costs memory.</summary>
+    const int KeptReaders = 4;
+
+    SqliteConnection OpenConnection(int cacheKb)
     {
         var c = new SqliteConnection(_connectionString);
         c.Open();
-        Exec(c, "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=OFF; PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384; PRAGMA mmap_size=268435456;");
+        Exec(c, "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=OFF; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=268435456; PRAGMA cache_size=-" + cacheKb);
         return c;
     }
 
@@ -55,9 +58,9 @@ public sealed partial class IndexStore : IDisposable
     T Read<T>(Func<SqliteConnection, T> work)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!_readers.TryTake(out var c)) c = OpenConnection();
+        if (!_readers.TryTake(out var c)) c = OpenConnection(cacheKb: 2048);
         try { return work(c); }
-        finally { if (_disposed) c.Dispose(); else _readers.Add(c); }
+        finally { if (_disposed || _readers.Count >= KeptReaders) c.Dispose(); else _readers.Add(c); }
     }
 
     T Write<T>(Func<SqliteConnection, T> work)
@@ -111,6 +114,22 @@ public sealed partial class IndexStore : IDisposable
           key_hash INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, agent TEXT NOT NULL, model TEXT, at_ms INTEGER,
           input INTEGER NOT NULL, cache_write INTEGER NOT NULL, cache_read INTEGER NOT NULL, output INTEGER NOT NULL, owner_rank INTEGER NOT NULL);
         CREATE INDEX ix_usage_conversation ON usage(conversation_id);
+
+        -- Token sums per hour. The triggers keep them, because a sum over all calls takes half a second and the overview needs it often.
+        CREATE TABLE usage_hour(agent TEXT NOT NULL, hour INTEGER NOT NULL, input INTEGER NOT NULL, cache_write INTEGER NOT NULL, cache_read INTEGER NOT NULL, output INTEGER NOT NULL,
+          PRIMARY KEY(agent, hour)) WITHOUT ROWID;
+        CREATE TRIGGER usage_ai AFTER INSERT ON usage BEGIN
+          INSERT INTO usage_hour VALUES(new.agent, coalesce(new.at_ms,0)/3600000, new.input, new.cache_write, new.cache_read, new.output)
+          ON CONFLICT(agent, hour) DO UPDATE SET input=input+excluded.input, cache_write=cache_write+excluded.cache_write, cache_read=cache_read+excluded.cache_read, output=output+excluded.output; END;
+        CREATE TRIGGER usage_ad AFTER DELETE ON usage BEGIN
+          UPDATE usage_hour SET input=input-old.input, cache_write=cache_write-old.cache_write, cache_read=cache_read-old.cache_read, output=output-old.output
+          WHERE agent=old.agent AND hour=coalesce(old.at_ms,0)/3600000; END;
+        CREATE TRIGGER usage_au AFTER UPDATE ON usage
+          WHEN (old.at_ms, old.input, old.cache_write, old.cache_read, old.output) IS NOT (new.at_ms, new.input, new.cache_write, new.cache_read, new.output) BEGIN
+          UPDATE usage_hour SET input=input-old.input, cache_write=cache_write-old.cache_write, cache_read=cache_read-old.cache_read, output=output-old.output
+          WHERE agent=old.agent AND hour=coalesce(old.at_ms,0)/3600000;
+          INSERT INTO usage_hour VALUES(new.agent, coalesce(new.at_ms,0)/3600000, new.input, new.cache_write, new.cache_read, new.output)
+          ON CONFLICT(agent, hour) DO UPDATE SET input=input+excluded.input, cache_write=cache_write+excluded.cache_write, cache_read=cache_read+excluded.cache_read, output=output+excluded.output; END;
 
         CREATE TABLE path_use(
           conversation_id INTEGER NOT NULL, use INTEGER NOT NULL, path_key TEXT NOT NULL, first_ms INTEGER, last_ms INTEGER, count INTEGER NOT NULL,

@@ -52,8 +52,8 @@ public sealed partial class IndexStore : IMergeCache, IMonitorState
             """, r => (Agent: r.GetString(0), N: r.GetInt32(1), Sub: r.GetInt32(2), Week: r.IsDBNull(3) ? 0 : r.GetInt32(3), Last: Time(r, 4), No: r.GetInt32(5)), ("$w", week)).ToDictionary(x => x.Agent);
         var tok = Query(c, """
             SELECT agent, sum(input), sum(cache_write), sum(cache_read), sum(output),
-              sum(iif(at_ms>$w,input,0)), sum(iif(at_ms>$w,cache_write,0)), sum(iif(at_ms>$w,cache_read,0)), sum(iif(at_ms>$w,output,0)) FROM usage GROUP BY agent
-            """, r => (Agent: r.GetString(0), All: new TokenSum(r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4)), Week: new TokenSum(r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8))), ("$w", week)).ToDictionary(x => x.Agent);
+              sum(iif(hour>=$w,input,0)), sum(iif(hour>=$w,cache_write,0)), sum(iif(hour>=$w,cache_read,0)), sum(iif(hour>=$w,output,0)) FROM usage_hour GROUP BY agent
+            """, r => (Agent: r.GetString(0), All: new TokenSum(r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4)), Week: new TokenSum(r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8))), ("$w", week / 3600000)).ToDictionary(x => x.Agent);
         var quota = Query(c, "SELECT agent, window, label, used, resets_ms, estimated, reached, as_of_ms, note FROM quota ORDER BY window",
             r => (Agent: r.GetString(0), Q: new QuotaReading(r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetDouble(3), Time(r, 4), r.GetInt32(5) != 0, r.GetInt32(6) != 0, Time(r, 7)!.Value, Str(r, 8)))).ToLookup(x => x.Agent, x => x.Q);
         return conv.Keys.Union(tok.Keys).Union(quota.Select(q => q.Key)).Select(a =>

@@ -52,6 +52,8 @@ public sealed partial class TrackerEngine : IAsyncDisposable
         public bool Running, Resolving, Dirty;
         /// <summary>The view comes from the last run of the app. The first scan then shows what changed in the meantime.</summary>
         public bool FromCache;
+        /// <summary>The next scan is compared with this. See <see cref="SnapshotDiffer.NextBaseline"/>.</summary>
+        public RepoSnapshot? Baseline;
         public volatile IReadOnlyList<CommitInfo>? Open;
         public Dictionary<string, RefMemory>? Memory;
         public IReadOnlyList<string>? TrackedNoise;
@@ -351,7 +353,9 @@ public sealed partial class TrackerEngine : IAsyncDisposable
                 if (changed.Count > 0) Index.SaveRefMemory(snap.RepoId, changed);
                 attribution = _attributor.Attribute(snap, e.Open ?? [], Index);
                 snap = RefMemoryKeeper.UseAgentDates(snap, attribution);
-                if (before.State == RepoState.Ok) events = SnapshotDiffer.Diff(before, snap, attribution, now);
+                e.Baseline ??= before;
+                events = SnapshotDiffer.Diff(e.Baseline, snap, attribution, now);
+                e.Baseline = SnapshotDiffer.NextBaseline(e.Baseline, snap);
             }
             foldersChanged = before.State != snap.State || before.CommonDir != snap.CommonDir || !Folders(before).SequenceEqual(Folders(snap));
             e.View = new(e.Config, snap, attribution);

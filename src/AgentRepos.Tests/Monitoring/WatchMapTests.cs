@@ -3,6 +3,8 @@ using AgentRepos.Core.Monitoring;
 
 namespace AgentRepos.Tests.Monitoring;
 
+using GitFiles = AgentRepos.Core.Monitoring.GitFiles;
+
 public sealed class WatchMapTests
 {
     static readonly RepoNode s_repo = new(new("r", "", [("", ""), ("a", "")], ["vendor", "bin"]));

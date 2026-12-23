@@ -13,7 +13,7 @@ public class EventTextTests
     [Fact]
     public void A_worktree_with_its_new_branch_is_one_message()
     {
-        var n = EventText.ToNotice(Repo, [E(ActivityKind.BranchCreated, "claude/x", agent: AgentIds.Claude), E(ActivityKind.WorktreeCreated, "x", "claude/x", AgentIds.Claude)], T);
+        var n = EventText.ToNotice(Repo, [E(ActivityKind.BranchCreated, "claude/x", agent: AgentIds.Claude), E(ActivityKind.WorktreeCreated, "x", "Branch claude/x", AgentIds.Claude)], T);
         Assert.Equal(("New worktree in shop", "Claude: claude/x", AgentIds.Claude), (n.Title, n.Text, n.Agent));
         Assert.Equal("repo/r1?item=worktree%3Ax", n.Route);
     }

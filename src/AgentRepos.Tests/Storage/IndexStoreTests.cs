@@ -60,6 +60,24 @@ public sealed class IndexStoreTests : IDisposable
     }
 
     [Fact]
+    public void Token_sums_follow_every_correction_and_count_the_last_week_apart()
+    {
+        Commit(AgentIds.Claude, b =>
+        {
+            b.Usage.Add(new("old", "s", "m", T.AddDays(-20), 1, 2, 3, 4));
+            b.Usage.Add(new("new", "s", "m", T.AddHours(-2), 10, 20, 30, 40));
+            b.Usage.Add(new("undated", "s", "m", null, 5, 0, 0, 0));
+        });
+        // The same call again: with higher numbers, with a later time, and with a time for the first time
+        Commit(AgentIds.Claude, b => { b.Usage.Add(new("new", "s", "m", T, 10, 20, 30, 45)); b.Usage.Add(new("undated", "s", "m", T.AddDays(-1), 5, 0, 0, 1)); });
+        Commit(AgentIds.Codex, b => b.Usage.Add(new("new", "s", "m", T, 7, 0, 0, 7)));
+        var t = _s.GetAgentTotals(T).ToDictionary(x => x.Agent);
+        Assert.Equal(new TokenSum(16, 22, 33, 50), t[AgentIds.Claude].Tokens);
+        Assert.Equal(new TokenSum(15, 20, 30, 46), t[AgentIds.Claude].TokensLast7Days);
+        Assert.Equal(new TokenSum(7, 0, 0, 7), t[AgentIds.Codex].Tokens);
+    }
+
+    [Fact]
     public void Subagent_records_belong_to_the_first_conversation_also_when_the_parent_arrives_late()
     {
         Commit(AgentIds.Claude, b =>

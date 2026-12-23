@@ -15,7 +15,7 @@
             @foreach (var (r, n) in _repos)
             {
                 <NavLink @key="r.Config.Id" href="@("repo/" + r.Config.Id)"><span class="cut">@r.Config.DisplayName</span>
-                    @if (r.Snapshot.State is not (RepoState.Ok or RepoState.NotScanned)) { <span class="count" data-tip="This repository cannot be read. Open it for the reason."><Icon Name="warning" /></span> }
+                    @if (r.Snapshot.State is not (RepoState.Ok or RepoState.NotScanned)) { <span class="count row" data-tip="@("This repository cannot be read. Open it for the reason." + (n > 0 ? "\n" + ItemText.Count(n, "item") + " at risk at the last read" : ""))"><Icon Name="warning" />@(n > 0 ? n : "")</span> }
                     else if (n > 0) { <span class="count" data-tip="@(ItemText.Count(n, "item") + " at risk")">@n</span> }</NavLink>
             }
         </div>

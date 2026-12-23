@@ -29,14 +29,15 @@ else
         @if (Tab == "chats") { <ChatBrowser RepoId="@Id" @key="@("c" + Id)" /> }
         else if (Tab == "activity") { <div style="overflow:auto;padding-bottom:20px"><ActivityList RepoId="@Id" @key="@("a" + Id)" /></div> }
         else if (s.State == RepoState.NotScanned) { <div class="empty"><span class="spin" style="display:inline-block"></span> Reading the repository</div> }
-        else if (s.State != RepoState.Ok)
+        else if (!Format.HasData(s))
         {
             <div class="note warning"><Icon Name="warning" /><div><b>This repository cannot be read.</b><p>@Reason(s)</p></div></div>
         }
         else
         {
             @if (!_view.Config.Monitored) { <div class="note warning gap"><Icon Name="warning" /><span>This repository is not monitored. You see the state of the last read. <a href="settings">Switch it on in Settings.</a></span></div> }
-            @if (s.Error is not null) { <div class="note warning gap"><Icon Name="warning" /><span>The last read was not complete: @s.Error</span></div> }
+            @if (s.State != RepoState.Ok) { <div class="note warning gap"><Icon Name="warning" /><div><b>The last read failed. You see the state from before.</b><p>@Reason(s)</p></div></div> }
+            else if (s.Error is not null) { <div class="note warning gap"><Icon Name="warning" /><span>The last read was not complete: @s.Error</span></div> }
             @if (s is { LocalBranchGuessed: true, LocalBranches: [var guess, ..] } && _view.Config.LocalBranches.Count == 0)
             {
                 <div class="note warning gap"><Icon Name="warning" /><div class="row wrap grow"><span>@Format.Guessed(guess)</span>
@@ -107,7 +108,7 @@ else
     void Build()
     {
         _view = Engine.GetRepo(Id);
-        if (_view is null || _view.Snapshot.State != RepoState.Ok) return;
+        if (_view is null || !Format.HasData(_view.Snapshot)) return;
         _chats = Engine.GetConversationCounts(Id).Where(c => Engine.Settings.Current.IsTracked(c.Key)).Sum(c => c.Value.Count);
         _titles = ItemText.WorktreeTitles(_view.Snapshot);
         var sections = BranchTree.Build(_view, Engine.GetOpenCommits(Id));

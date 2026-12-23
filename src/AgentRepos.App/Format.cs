@@ -44,6 +44,9 @@ static class Format
         return at.ToLocalTime().ToString(d.TotalDays < 6.5 ? "ddd HH:mm" : "ddd d MMM HH:mm", En);
     }
 
+    /// <summary>After a failed read the engine keeps the state from before. It is old, but better than nothing.</summary>
+    public static bool HasData(RepoSnapshot s) => s.State == RepoState.Ok || s is { State: RepoState.Error, CommonDir.Length: > 0, Branches.Count: > 0 };
+
     // ---------- worktrees ----------
 
     /// <summary>A short name and the reason for a worktree whose folder cannot be read.</summary>

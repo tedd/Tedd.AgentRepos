@@ -16,8 +16,8 @@ The app only reads. It never changes a repository or a file of an agent, and it 
 | Page | What it shows |
 |---|---|
 | **Overview** | All repositories with the number of branches, worktrees, changed files, open and not pushed branches. All agents with chats, tokens, the remaining quota and the time of the reset, if the agent stores them on this computer. |
-| **Repository** | A tree of branches and worktrees. Each one has the icon of the agent and the date. Put the mouse on it for more information, or click it for a window with commits, files, chats and commands to copy. |
-| **To-do** | Everything that is not in your local branches. "At risk" is work that exists only on this computer and that nobody uses now. You can snooze an item or mark it as done. It comes back when it changes. |
+| **Repository** | A tree of branches and worktrees. Each one has the icon of the agent and the date, and shows work that is not committed, not merged or not pushed. Put the mouse on it for more information, or click it for a window with commits, files, chats and commands to copy. |
+| **To-do** | Everything that is not in your local branches: branches, uncommitted files, stashes, commits without a branch and commits that a reset removed. "At risk" is work that exists only on this computer and that nobody uses now. You can snooze an item or mark it as done. It comes back when it changes. |
 | **Chats** | The chats of all agents, for one repository or for all, with a full-text search. |
 | **Activity** | New and changed branches and worktrees, in the order of time. |
 | **Settings** | Add and remove repositories, monitor them or not, set your local branches (default: `main`), select the agents and the pop-ups. |
@@ -67,7 +67,9 @@ The first start reads all chats. This takes some minutes when there are thousand
 - **Changes on the disk:** the app reads the change journal (USN) of NTFS and ReFS drives. It needs no administrator rights and no open handles in your folders. Other drives use a normal file watcher. After a change the app reads only the part that changed: the branches, or the status of one worktree.
 - **Agent data:** the app reads the files and databases that the agents write on this computer. It needs no hooks in the agents.
 - **Who made it:** the app compares the git commands, edits, commits and folders in the chats with the history of the branch. The text tells how safe the answer is: "Created by", "Probably" or "Possibly". Without a record it says "No agent record found".
-- **Merged:** a branch is merged when all of its commits are in a local branch, or when a squash or rebase brought the same changes there. The app uses the remote branches as your last `git fetch` left them. It never fetches.
+- **Merged:** a branch is merged when all of its commits are in a local branch, or when a squash or rebase brought the same changes there. When only the reflog has the commits of a branch, the to-do list tells you.
+- **Pushed:** the app uses the remote branches as your last `git fetch` or `git push` left them. It never contacts the server, so a branch that was deleted there is "pushed" until your next fetch.
+- **Not known:** when the app cannot read a repository or a folder, it says so. It does not call it clean or merged.
 
 ### What each agent stores
 
@@ -82,7 +84,7 @@ The app shows "not recorded" or "not available" when an agent does not store a v
 ## Data and privacy
 
 - The app stores its settings and its search index in `%LOCALAPPDATA%\AgentRepos`. The index contains the text of your chats. Delete the folder to remove everything.
-- The app does not open files with passwords or keys of the agents. It hides text that looks like a key or a login in commands of the agents. Your own messages stay as you wrote them.
+- The app does not open files with passwords or keys of the agents. Before it stores a text, it hides what looks like a key, a password or an e-mail address. This works with patterns, so it cannot find all of them.
 
 | Environment variable | Effect |
 |---|---|
@@ -90,7 +92,7 @@ The app shows "not recorded" or "not available" when an agent does not store a v
 | `AGENTREPOS_DEMO=1` | Invented data |
 | `AGENTREPOS_NO_TOAST=1` | No Windows pop-ups. The messages in the window stay. |
 
-The program has two options for a running app: `--hide` moves it to the notification area, and `--exit` closes it.
+The program has two options for a running app: `--hide` moves it to the notification area, and `--exit` closes it. With `--tray` the app starts in the notification area.
 
 ## Projects
 

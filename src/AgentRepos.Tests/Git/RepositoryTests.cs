@@ -25,7 +25,9 @@ public sealed class RepositoryTests : IDisposable
         Assert.Equal(RepoState.NotAGitRepository, await State(_dir["broken"]));
         Assert.Equal(RepoState.NotAGitRepository, await State("not/absolute"));
         Assert.Equal(RepoState.Missing, (await reader.IdentifyAsync(_dir["gone"], Ct)).State);
-        Assert.Equal(RepoState.NotAGitRepository, (await reader.IdentifyAsync(_dir["broken"], Ct)).State);
+        // The test folder can be inside of a clone. Then the answer is the clone, but never this folder.
+        var broken = await reader.IdentifyAsync(_dir["broken"], Ct);
+        Assert.True(broken.State == RepoState.NotAGitRepository || PathNorm.Key(broken.MainPath) != PathNorm.Key(_dir["broken"]));
     }
 
     [Fact]

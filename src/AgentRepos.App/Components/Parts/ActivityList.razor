@@ -1,0 +1,47 @@
+@inherits LiveComponent
+@if (_items.Count == 0) { <div class="empty"><h3>No activity yet</h3><p>New branches and worktrees, new commits and uncommitted work appear here when they happen.</p></div> }
+@foreach (var day in _items.GroupBy(x => Format.Day(x.At)))
+{
+    <div class="grouphead"><h2>@day.Key</h2></div>
+    <div class="card">
+        @foreach (var e in day)
+        {
+            var repo = Engine.GetRepo(e.RepoId);
+            <button class="line" style="padding:8px 14px" @key="e.Id" @onclick="() => Open(e)">
+                <span class="faint" style="width:40px;flex:none">@Format.Time(e.At)</span>
+                <AgentIcon Agent="@e.Agent" Level="@e.AgentLevel" Tip="@(e.Agent is null ? "No agent record found" : (e.AgentLevel == ClaimLevel.Certain ? "" : "Probably ") + AgentIds.DisplayName(e.Agent))" />
+                <span class="dim" style="align-self:center;line-height:0"><Icon Name="@IconOf(e.Kind)" /></span>
+                <span class="grow cut">@EventText.Describe(e)@if (e.Detail is not null && e.Kind is not (ActivityKind.BranchUpdated or ActivityKind.BranchRenamed)) { <span class="dim"> · @e.Detail</span> }</span>
+                @if (RepoId is null) { <span class="dim cut" style="max-width:220px">@(repo?.Config.DisplayName ?? "")</span> }
+            </button>
+        }
+    </div>
+}
+@if (_more) { <p style="margin-top:12px"><button class="btn" @onclick="More">Show older entries</button></p> }
+@code {
+    [Parameter] public string? RepoId { get; set; }
+    const int Page = 100;
+    List<ActivityEvent> _items = [];
+    bool _more;
+    int _count = Page;
+
+    protected override void OnInitialized() { base.OnInitialized(); Engine.ActivityChanged += OnActivity; }
+    protected override Task OnParametersSetAsync() => LoadAsync();
+    void OnActivity() => _ = InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+    Task More() { _count += Page; return LoadAsync(); }
+
+    async Task LoadAsync()
+    {
+        var l = await Task.Run(() => Engine.Index.GetActivity(RepoId, _count + 1));
+        _more = l.Count > _count;
+        _items = l.Take(_count).ToList();
+    }
+
+    void Open(ActivityEvent e) => Nav.NavigateTo(EventText.RouteOf(e.RepoId, e.ItemKey));
+    static string IconOf(ActivityKind k) => k switch
+    {
+        ActivityKind.WorktreeCreated or ActivityKind.WorktreeRemoved => "worktree", ActivityKind.WorktreeDirty or ActivityKind.WorktreeClean => "file", ActivityKind.BranchUpdated => "commit",
+        ActivityKind.BranchMerged => "merge", ActivityKind.BranchPushed => "push", ActivityKind.BranchDeleted => "trash", _ => "branch"
+    };
+    public override void Dispose() { Engine.ActivityChanged -= OnActivity; base.Dispose(); }
+}

@@ -1,0 +1,129 @@
+@page "/"
+@inherits LiveComponent
+<div class="head">
+    <div class="grow"><h1 tabindex="-1">Overview</h1></div>
+    <button class="btn" @onclick="Engine.RefreshAll" data-tip="Read all again\nNot necessary in normal use: changes are found automatically."><Icon Name="refresh" />Refresh</button>
+</div>
+<div class="body">
+    @if (Engine.Settings.Current.Repos.Count == 0)
+    {
+        <div class="card empty">
+            <h3>No repositories yet</h3>
+            <p>Add the folders that you want to watch. AgentRepos only reads them.</p>
+            <p style="margin-top:14px"><a class="btn primary" href="settings">Add repositories</a></p>
+        </div>
+    }
+    else
+    {
+        <div class="tiles">
+            <a class="card tile" href="todo" id="tile-risk"><span class="label"><Icon Name="alert" Class="critical" />At risk</span><div class="value">@_risk</div><div class="more">@(_risk == 0 ? "No work is only on this computer" : "Only on this computer, in " + ItemText.Count(_riskRepos, "repository", "repositories"))</div></a>
+            <a class="card tile" href="todo?show=notmerged"><span class="label"><Icon Name="branch" />Not merged</span><div class="value">@_notMerged</div><div class="more">branches with work outside your local branches</div></a>
+            <a class="card tile" href="todo?show=uncommitted"><span class="label"><Icon Name="file" />Uncommitted work</span><div class="value">@_dirty</div><div class="more">@(_dirty == 1 ? "folder" : "folders") with @ItemText.Count(_dirtyFiles, "changed file")</div></a>
+            <a class="card tile" href="settings"><span class="label"><Icon Name="repo" />Repositories</span><div class="value">@_rows.Count</div><div class="more">@ItemText.Count(_rows.Sum(r => r.Branches), "branch", "branches"), @ItemText.Count(_rows.Sum(r => r.Worktrees), "worktree")</div></a>
+        </div>
+    }
+
+    <div class="section"><h2>Agents</h2>
+        <div class="agents">@foreach (var a in Engine.Agents.Where(a => a.Tracked)) { <AgentCard @key="a.Agent" Agent="a" /> }</div>
+        @if (Engine.Agents.All(a => !a.Tracked)) { <p class="dim">All agents are off. <a href="settings">Switch them on in Settings.</a></p> }
+    </div>
+
+    @if (_rows.Count > 0)
+    {
+        <div class="section">
+            <div class="row" style="margin-bottom:8px"><h2 class="grow">Repositories</h2>
+                <div class="search" style="width:260px"><Icon Name="search" /><input type="search" spellcheck="false" data-search placeholder="Find a repository" aria-label="Find a repository" @bind="Ui.RepoFilter" @bind:event="oninput" @bind:after="Read" /></div>
+            </div>
+            <div class="card">
+                <table class="list">
+                    <thead><tr>
+                        @Head("name", "Repository", false) <th class="wide">Local branch</th> @Head("branches", "Branches", true) @Head("worktrees", "Worktrees", true, "Worktrees besides the main folder") @Head("dirty", "Uncommitted", true, "Changed files in all folders of the repository")
+                        @Head("open", "Not merged", true, "Branches with work that is not in your local branches") @Head("unpushed", "Not pushed", true, "Branches with commits that no remote has") <th>Agents</th> @Head("last", "Last activity", true)
+                    </tr></thead>
+                    <tbody>
+                        @foreach (var r in _rows)
+                        {
+                            <tr class="go" @key="r.View.Config.Id" @onclick="@(() => Nav.NavigateTo("repo/" + r.View.Config.Id))">
+                                <td class="fill"><a href="@("repo/" + r.View.Config.Id)" @onclick:stopPropagation="true"><b class="cut" style="color:var(--ink)">@r.View.Config.DisplayName</b></a><div class="faint cut" style="font-size:12px">@r.View.Snapshot.Path</div></td>
+                                @if (r.View.Snapshot.State != RepoState.Ok)
+                                {
+                                    <td colspan="8" style="max-width:0"><div class="cut">@if (r.View.Snapshot.State == RepoState.NotScanned) { <span class="dim row"><span class="spin"></span>Reading</span> } else { <Badge Kind="warning" Icon="warning">@StateText(r.View.Snapshot)</Badge> }</div></td>
+                                }
+                                else
+                                {
+                                    <td class="dim cut wide" style="max-width:130px">@(r.View.Snapshot.LocalBranches.FirstOrDefault() ?? "none")</td>
+                                    <td class="num">@r.Branches</td><td class="num">@Zero(r.Worktrees)</td>
+                                    <td class="num">@if (r.Files > 0) { <Badge Kind="warning" Icon="file" Tip="@r.DirtyTip">@r.Files</Badge> } else { @Zero(0) }</td>
+                                    <td class="num">@Zero(r.Open)</td>
+                                    <td class="num">@if (r.Unpushed > 0) { <Badge Kind="critical" Icon="push" Tip="@(ItemText.Count(r.Unpushed, "branch", "branches") + " with commits that are only on this computer")">@r.Unpushed</Badge> } else { @Zero(0) }</td>
+                                    <td><span class="row" style="gap:3px">@foreach (var (agent, tip) in r.Agents) { <AgentIcon Agent="@agent" Tip="@tip" /> }</span></td>
+                                    <td class="num dim" data-tip="@Format.Date(r.Last)">@(r.Last is null ? "" : Format.Ago(r.Last))</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+    else if (Ui.RepoFilter.Length > 0) { <div class="section"><div class="card empty">No repository has "@Ui.RepoFilter" in its name. <button class="btn small" @onclick='() => { Ui.RepoFilter = ""; Read(); }'>Clear</button></div></div> }
+</div>
+@code {
+    sealed record Row(RepoView View, int Branches, int Worktrees, int Files, string DirtyTip, int Open, int Unpushed, int Risk, DateTimeOffset? Last, List<(string, string)> Agents);
+    List<Row> _rows = [];
+    int _risk, _riskRepos, _notMerged, _dirty, _dirtyFiles;
+
+    protected override void OnInitialized() { base.OnInitialized(); Read(); }
+    protected override void OnData() => Read();
+
+    void Read()
+    {
+        var todo = Engine.Todo.Where(t => t.State == TodoState.Open && t.Urgency == Urgency.AtRisk).ToList();
+        _risk = todo.Count; _riskRepos = todo.Select(t => t.RepoId).Distinct().Count();
+        var perRepo = todo.CountBy(t => t.RepoId).ToDictionary();
+        var tracked = Engine.TrackedAgents;
+        var rows = Engine.Repos.Select(v =>
+        {
+            var s = v.Snapshot;
+            var dirty = s.Worktrees.Where(w => w.Dirty).ToList();
+            var chats = Engine.GetConversationCounts(s.RepoId);
+            var made = s.Branches.Select(b => v.For(b.Key).Creator).OfType<AgentClaim>().Where(c => c.Level >= ClaimLevel.Probable).CountBy(c => c.Agent).ToDictionary();
+            var agents = AgentIds.Trackable.Where(tracked.Contains).Concat(made.Keys.Except(AgentIds.Trackable)).Where(a => chats.ContainsKey(a) || made.ContainsKey(a))
+                .Select(a => (a, AgentIds.DisplayName(a) + "\n" + (chats.TryGetValue(a, out var c) ? ItemText.Count(c.Count, "chat") + ", last " + Format.Ago(c.Last) : "No chats") + (made.TryGetValue(a, out var m) ? "\nCreated " + ItemText.Count(m, "branch", "branches") + " that " + (m == 1 ? "exists" : "exist") + " now" : ""))).ToList();
+            var last = s.Branches.Select(b => b.TipDate).Concat(dirty.Select(w => w.Work!.NewestChange)).Concat(chats.Values.Select(c => c.Last)).Max();
+            return new Row(v, s.Branches.Count, s.Worktrees.Count(w => !w.IsMain), dirty.Sum(w => w.Work!.Total),
+                "Uncommitted work\n" + string.Join("\n", dirty.Take(8).Select(w => $"{(w.IsMain ? "Main folder" : w.Branch ?? w.Id)}: {ItemText.Count(w.Work!.Total, "file")}")) + (dirty.Count > 8 ? $"\nand {dirty.Count - 8} more" : ""),
+                s.Branches.Count(b => b.HasOpenWork), s.Branches.Count(b => b.HasOpenWork && b.Unpushed > 0), perRepo.GetValueOrDefault(s.RepoId), last, agents);
+        }).ToList();
+        _notMerged = rows.Sum(r => r.Open);
+        _dirty = rows.Sum(r => r.View.Snapshot.Worktrees.Count(w => w.Dirty)); _dirtyFiles = rows.Sum(r => r.Files);
+        if (Ui.RepoFilter.Length > 0) rows.RemoveAll(r => !r.View.Config.DisplayName.Contains(Ui.RepoFilter, StringComparison.OrdinalIgnoreCase) && !r.View.Snapshot.Path.Contains(Ui.RepoFilter, StringComparison.OrdinalIgnoreCase));
+        IOrderedEnumerable<Row> By<T>(Func<Row, T> k) => Ui.RepoSortDown ? rows.OrderByDescending(k) : rows.OrderBy(k);
+        _rows = (Ui.RepoSort switch
+        {
+            "name" => Ui.RepoSortDown ? rows.OrderByDescending(r => r.View.Config.DisplayName, StringComparer.OrdinalIgnoreCase) : rows.OrderBy(r => r.View.Config.DisplayName, StringComparer.OrdinalIgnoreCase),
+            "branches" => By(r => r.Branches), "worktrees" => By(r => r.Worktrees), "dirty" => By(r => r.Files), "open" => By(r => r.Open), "unpushed" => By(r => r.Unpushed), "last" => By(r => r.Last ?? DateTimeOffset.MinValue),
+            // The start order: most work at risk first.
+            _ => rows.OrderByDescending(r => r.Risk)
+        }).ThenByDescending(r => r.Last ?? DateTimeOffset.MinValue).ToList();
+    }
+
+    static MarkupString Zero(int n) => new(n == 0 ? "<span class=\"faint\">0</span>" : n.ToString());
+
+    static string StateText(RepoSnapshot s) => s.State switch
+    {
+        RepoState.Missing => "The folder does not exist now", RepoState.NotAGitRepository => "This is not a git repository", RepoState.DubiousOwnership => "Git refuses to read it: another Windows account owns the folder", _ => s.Error ?? "It cannot be read"
+    };
+
+    RenderFragment Head(string key, string text, bool num, string? tip = null) => @<th class="@(num ? "num" : null)" aria-sort="@(Ui.RepoSort == key ? Ui.RepoSortDown ? "descending" : "ascending" : "none")">
+        <button @onclick="() => Sort(key, num)" data-tip="@tip">@text@if (Ui.RepoSort == key) { <Icon Name="@(Ui.RepoSortDown ? "down" : "up")" /> }</button></th>;
+
+    void Sort(string key, bool num)
+    {
+        // Third click: back to the start order.
+        if (Ui.RepoSort != key) (Ui.RepoSort, Ui.RepoSortDown) = (key, num);
+        else if (Ui.RepoSortDown == num) Ui.RepoSortDown = !num;
+        else Ui.RepoSort = "risk";
+        Read();
+    }
+}

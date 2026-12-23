@@ -1,0 +1,189 @@
+@page "/settings"
+@inherits LiveComponent
+<div class="head"><div class="grow"><h1 tabindex="-1">Settings</h1></div></div>
+<div class="body"><div class="settings">
+    <section>
+        <h2 style="margin-bottom:8px">Repositories</h2>
+        <div class="card flush">
+            <div class="toolbar">
+                <button class="btn primary" id="add-folder" @onclick="AddFolderAsync"><Icon Name="plus" />Add a folder</button>
+                <button class="btn" id="find-repos" @onclick="FindAsync" data-tip="Find repositories\nSelect a folder. AgentRepos looks for all repositories in it."><Icon Name="search" />Find in a folder</button>
+                @if (_message is not null) { <span class="dim" role="status">@_message</span> }
+                <span class="grow"></span>
+                @if (S.Repos.Count > 12) { <div class="search" style="width:200px"><Icon Name="search" /><input type="search" spellcheck="false" data-search placeholder="Find" aria-label="Find a repository" @bind="_filter" @bind:event="oninput" /></div> }
+            </div>
+            @if (S.Repos.Count == 0) { <div class="empty"><h3>The list is empty</h3><p>Add a folder with a git repository, or let AgentRepos find the repositories in a folder such as your source folder.</p></div> }
+            else
+            {
+                <table class="list">
+                    <thead><tr><th style="width:80px"><label class="check" data-tip="Switch all on or off"><input type="checkbox" aria-label="Monitor all" checked="@S.Repos.All(r => r.Monitored)" @onchange="e => MonitorAll(e.Value is true)" />Monitor</label></th><th>Repository</th><th style="width:330px" data-tip="Your own branches, separated by commas\nWork that is in none of them counts as not merged. The first one is the main one.">Local branches</th><th style="width:80px"></th></tr></thead>
+                    <tbody>
+                        @foreach (var r in S.Repos.Where(r => _filter.Length == 0 || r.Path.Contains(_filter, StringComparison.OrdinalIgnoreCase)).OrderBy(r => r.DisplayName, StringComparer.OrdinalIgnoreCase))
+                        {
+                            var snap = Engine.GetRepo(r.Id)?.Snapshot;
+                            <tr @key="r.Id" data-repo="@r.Id">
+                                <td><input type="checkbox" checked="@r.Monitored" aria-label="@("Monitor " + r.DisplayName)" @onchange="e => Engine.UpdateRepo(r.Id, x => x with { Monitored = e.Value is true })" /></td>
+                                <td style="max-width:420px"><b class="cut" style="display:block">@r.DisplayName</b><span class="faint cut" style="display:block;font-size:12px">@r.Path</span>
+                                    @if (r.Monitored && snap is { State: not (RepoState.Ok or RepoState.NotScanned) }) { <Badge Kind="warning" Icon="warning">@(snap.State == RepoState.Missing ? "The folder does not exist now" : snap.State == RepoState.DubiousOwnership ? "Another Windows account owns the folder" : "It cannot be read")</Badge> }</td>
+                                <td><input type="text" style="width:100%" list="@("b-" + r.Id)" spellcheck="false" aria-label="@("Local branches of " + r.DisplayName)" value="@string.Join(", ", r.LocalBranches)" placeholder="@("automatic: " + (snap is { LocalBranches: { Count: > 0 } lb } && r.LocalBranches.Count == 0 ? lb[0] : "main"))" @onchange="e => SetBranches(r, (string?)e.Value)" />
+                                    @if (snap is { State: RepoState.Ok }) { <datalist id="@("b-" + r.Id)">@foreach (var b in snap.Branches.OrderBy(b => b.Name.Count(c => c == '/')).ThenByDescending(b => b.TipDate).Take(60)) { <option value="@b.Name"></option> }</datalist> }
+                                    @if (Unknown(r, snap) is { Count: > 0 } u) { <div style="margin-top:4px"><Badge Kind="warning" Icon="warning">No branch with the name @string.Join(", ", u)</Badge></div> }</td>
+                                <td class="num">@if (_remove == r.Id) { <button class="btn small danger" @onclick="() => { _remove = null; Engine.RemoveRepo(r.Id); }" @onblur="() => _remove = null" data-tip="Only the list changes. The files stay.">Remove</button> }
+                                    else { <button class="btn quiet square" aria-label="@("Remove " + r.DisplayName + " from the list")" data-tip="Remove from the list\nThe files stay as they are." @onclick="() => _remove = r.Id"><Icon Name="trash" /></button> }</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+        @if (_suggestions.Count > 0)
+        {
+            <div class="card" style="margin-top:12px">
+                <div class="row" style="margin-bottom:8px"><div class="grow"><h3>Agents also worked in @ItemText.Count(_suggestions.Count, "other repository", "other repositories")</h3><p class="dim">These folders are in the chats of your agents, but not in the list above.</p></div>
+                    <button class="btn" disabled="@(_picked.Count == 0)" @onclick="AddPickedAsync">Add @(_picked.Count == 0 ? "selected" : _picked.Count.ToString())</button></div>
+                <div class="pick" style="max-height:236px">
+                    <label><input type="checkbox" checked="@(_picked.Count == _suggestions.Count)" @onchange="e => _picked = e.Value is true ? _suggestions.Select(s => s.Path).ToHashSet() : []" /><span class="dim">Select all</span></label>
+                    @foreach (var s in _suggestions)
+                    {
+                        <label @key="s.Path"><input type="checkbox" checked="@_picked.Contains(s.Path)" @onchange="e => { if (e.Value is true) _picked.Add(s.Path); else _picked.Remove(s.Path); }" /><span class="grow cut">@s.Path</span>
+                            <span class="row" style="gap:3px">@foreach (var a in s.Agents) { <AgentIcon Agent="@a" /> }</span><span class="dim" style="white-space:nowrap">@ItemText.Count(s.Conversations, "chat"), @Format.Ago(s.LastActive)</span></label>
+                    }
+                </div>
+            </div>
+        }
+    </section>
+
+    <section class="section">
+        <h2>Agents</h2>
+        <div class="card opts">
+            @foreach (var a in Engine.Agents)
+            {
+                <div class="row"><label class="check grow"><input type="checkbox" checked="@a.Tracked" @onchange="e => SetAgent(a.Agent, e.Value is true)" id="@("track-" + a.Agent)" /><AgentIcon Agent="@a.Agent" /><b>@AgentIds.DisplayName(a.Agent)</b><span class="dim cut">@a.Probe.Detail</span></label>
+                    @if (!a.Probe.Found && a.Tracked) { <Badge>not found</Badge> } else if (a.Error is not null) { <Badge Kind="warning" Icon="warning" Tip="@a.Error">read failed</Badge> } else if (a.LastSync is not null) { <span class="dim">read @Format.Ago(a.LastSync)</span> }</div>
+            }
+            <p class="dim">AgentRepos only reads the files of the agents. It does not read passwords or keys and sends nothing to a server.</p>
+        </div>
+    </section>
+
+    <section class="section">
+        <h2>Pop-ups</h2>
+        <div class="card opts">
+            <label class="check"><input type="checkbox" checked="@S.Notifications.Enabled" @onchange="e => Notify(n => n with { Enabled = e.Value is true })" id="notify" /><b>Show a pop-up when something changes</b></label>
+            <div class="row wrap" style="gap:9px 24px;padding-left:24px">
+                @Option("New branch", S.Notifications.BranchCreated, (n, v) => n with { BranchCreated = v })
+                @Option("New worktree", S.Notifications.WorktreeCreated, (n, v) => n with { WorktreeCreated = v })
+                @Option("New commits, push or merge", S.Notifications.BranchUpdated, (n, v) => n with { BranchUpdated = v })
+                @Option("Uncommitted work in a worktree", S.Notifications.WorktreeUpdated, (n, v) => n with { WorktreeUpdated = v })
+                @Option("Branch or worktree removed", S.Notifications.Removed, (n, v) => n with { Removed = v })
+            </div>
+            <p class="dim">Changes of the same repository come in one pop-up. Repeated updates of the same item come at most every 10 minutes.</p>
+            <div class="row"><button class="btn small" @onclick='() => Toasts.Show("AgentRepos", "This is a test.", null, "activity", "test")' disabled="@(Toasts.Problem is not null)">Show a test pop-up</button>@if (Toasts.Problem is { } problem) { <Badge Kind="warning" Icon="warning">@problem</Badge> }</div>
+        </div>
+    </section>
+
+    <section class="section">
+        <h2>Work and window</h2>
+        <div class="card opts">
+            <label class="row">Work counts as left behind when nothing changed for <select @onchange="e => Engine.Settings.Update(s => s with { IdleHours = int.Parse((string)e.Value!) })">@foreach (var (h, t) in IdleTimes) { <option value="@h" selected="@(S.IdleHours == h)">@t</option> }</select></label>
+            <label class="row">Colours <select id="theme" @onchange="e => Engine.Settings.Update(s => s with { Theme = (string)e.Value! })">@foreach (var (k, t) in Themes) { <option value="@k" selected="@(S.Theme == k)">@t</option> }</select></label>
+            <label class="check"><input type="checkbox" checked="@S.CloseToTray" @onchange="e => Engine.Settings.Update(s => s with { CloseToTray = e.Value is true })" />Keep watching in the notification area when the window is closed</label>
+            <label class="check"><input type="checkbox" checked="@S.StartWithWindows" @onchange="e => Engine.Settings.Update(s => s with { StartWithWindows = e.Value is true })" />Start with Windows</label>
+        </div>
+    </section>
+
+    <section class="section">
+        <h2>Status</h2>
+        <div class="card"><dl class="facts2" style="margin:0">
+            <dt>Change detection</dt><dd>@if (Engine.MonitorStatus.Count == 0) { <text>Starts with the first repository</text> } @foreach (var v in Engine.MonitorStatus) { <div>@v.Volume @v.Method@(v.Problem is null ? "" : ": " + v.Problem)</div> }</dd>
+            <dt>Data folder</dt><dd><span class="mono">@AppFolders.Data</span> <button class="btn small" @onclick="() => Desktop.OpenInExplorer(AppFolders.Data)">Open</button></dd>
+            <dt>Version</dt><dd>@typeof(MauiProgram).Assembly.GetName().Version?.ToString(3)</dd>
+        </dl></div>
+    </section>
+</div></div>
+
+<dialog @ref="_findDialog" aria-labelledby="find-title">
+    <div class="dhead" style="padding-bottom:10px"><h2 id="find-title">Repositories in @_findRoot</h2>
+        <p class="dim" role="status">@(_finding ? "Looking for repositories" : _found.Count == 0 ? "No repository was found, or all are in the list already." : ItemText.Count(_found.Count, "repository", "repositories") + " not in the list yet")</p></div>
+    <div class="dbody" style="padding-top:0">
+        @if (_finding) { <span class="spin" style="display:block"></span> }
+        else if (_found.Count > 0)
+        {
+            <div class="pick">
+                <label><input type="checkbox" checked="@(_foundPick.Count == _found.Count)" @onchange="e => _foundPick = e.Value is true ? _found.ToHashSet() : []" /><span class="dim">Select all</span></label>
+                @foreach (var p in _found) { <label @key="p"><input type="checkbox" checked="@_foundPick.Contains(p)" @onchange="e => { if (e.Value is true) _foundPick.Add(p); else _foundPick.Remove(p); }" /><span class="cut">@p</span></label> }
+            </div>
+        }
+    </div>
+    <div class="dfoot"><button class="btn" @onclick="CloseFind">Cancel</button><button class="btn primary" id="add-found" disabled="@(_finding || _foundPick.Count == 0)" @onclick="AddFoundAsync">Add @(_foundPick.Count == 0 ? "" : _foundPick.Count.ToString())</button></div>
+</dialog>
+@code {
+    static readonly (int, string)[] IdleTimes = [(4, "4 hours"), (12, "12 hours"), (24, "1 day"), (72, "3 days"), (168, "1 week")];
+    static readonly (string, string)[] Themes = [("auto", "As in Windows"), ("light", "Light"), ("dark", "Dark")];
+    AppSettings S => Engine.Settings.Current;
+    string _filter = "", _findRoot = "";
+    string? _message, _remove;
+    IReadOnlyList<RepoSuggestion> _suggestions = [];
+    HashSet<string> _picked = [], _foundPick = [];
+    List<string> _found = [];
+    bool _finding;
+    int _lastCount = -1;
+    CancellationTokenSource _find = new();
+    ElementReference _findDialog;
+
+    protected override Task OnInitializedAsync() => LoadSuggestionsAsync();
+    protected override void OnData()
+    {
+        // The first read of the chats finds more folders.
+        int n = Engine.Agents.Sum(a => a.Totals?.Conversations ?? 0);
+        if (n == _lastCount) return;
+        _lastCount = n;
+        _ = InvokeAsync(async () => { await LoadSuggestionsAsync(); if (!Disposed) StateHasChanged(); });
+    }
+
+    async Task LoadSuggestionsAsync()
+    {
+        _suggestions = await Engine.GetSuggestionsAsync();
+        _picked.IntersectWith(_suggestions.Select(s => s.Path));
+    }
+
+    async Task AddAsync(IEnumerable<string> paths)
+    {
+        var r = await Engine.AddReposAsync(paths);
+        _message = r.Problems.Count > 0 ? r.Problems[0] : r.Added == 0 ? "It is in the list already." : ItemText.Count(r.Added, "repository", "repositories") + " added";
+        await LoadSuggestionsAsync();
+    }
+
+    async Task AddFolderAsync() { if (await Desktop.PickFolderAsync() is { } p) await AddAsync([p]); }
+    Task AddPickedAsync() { var l = _picked.ToList(); _picked = []; return AddAsync(l); }
+    async Task AddFoundAsync() { var l = _foundPick.ToList(); await CloseFind(); await AddAsync(l); }
+
+    async Task FindAsync()
+    {
+        if (await Desktop.PickFolderAsync() is not { } root) return;
+        _findRoot = root; _finding = true; _found = []; _foundPick = [];
+        _find = new();
+        StateHasChanged();
+        await RunJsAsync("ui.openDialog", _findDialog);
+        try
+        {
+            var known = S.Repos.Select(r => PathNorm.Key(r.Path)).ToHashSet();
+            var l = await Task.Run(() => Engine.FindRepositoriesAsync(root, _find.Token));
+            _found = l.Where(p => !known.Contains(PathNorm.Key(p))).Order(StringComparer.OrdinalIgnoreCase).ToList();
+            _foundPick = _found.ToHashSet();
+        }
+        catch (OperationCanceledException) { }
+        _finding = false;
+    }
+
+    async Task CloseFind() { await _find.CancelAsync(); await RunJsAsync("ui.closeDialog", _findDialog); }
+
+    void MonitorAll(bool on) => Engine.Settings.Update(s => s with { Repos = [.. s.Repos.Select(r => r.Monitored == on ? r : r with { Monitored = on })] });
+
+    void SetBranches(RepoConfig r, string? text) => Engine.UpdateRepo(r.Id, x => x with { LocalBranches = [.. (text ?? "").Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct()] });
+    static List<string> Unknown(RepoConfig r, RepoSnapshot? s) => s is not { State: RepoState.Ok } ? [] : r.LocalBranches.Where(b => !s.LocalBranches.Contains(b)).ToList();
+
+    void SetAgent(string a, bool on) => Engine.Settings.Update(s => s with { Agents = s.Agents.SetItem(a, on) });
+    void Notify(Func<NotificationSettings, NotificationSettings> change) => Engine.Settings.Update(s => s with { Notifications = change(s.Notifications) });
+    RenderFragment Option(string text, bool on, Func<NotificationSettings, bool, NotificationSettings> set) =>
+        @<label class="check"><input type="checkbox" checked="@on" disabled="@(!S.Notifications.Enabled)" @onchange="e => Notify(n => set(n, e.Value is true))" />@text</label>;
+}

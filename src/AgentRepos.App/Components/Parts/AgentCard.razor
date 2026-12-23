@@ -1,0 +1,36 @@
+<div class="card agentcard" id="@("agent-" + Agent.Agent)">
+    <div class="row">
+        <AgentIcon Agent="@Agent.Agent" Big="true" />
+        <div class="grow"><h3>@AgentIds.DisplayName(Agent.Agent)</h3>
+            @if (Busy > 0) { <div class="live cut" style="font-size:12px" data-tip="@LiveTip"><span class="pulse"></span>@Busy working now</div> }
+            else if (Agent.Live.Count > 0) { <div class="dim cut" style="font-size:12px" data-tip="@LiveTip">@ItemText.Count(Agent.Live.Count, "open session"), idle</div> }
+            else { <div class="dim cut" style="font-size:12px">@(T is { LastActive: { } last } ? "Last active " + Format.Ago(last) : Agent.Probe.Found ? "No activity recorded" : "Not found on this computer")</div> }
+        </div>
+        @if (Agent.Syncing && Agent.Progress is { } p) { <span class="spin" data-tip="@($"Reading\n{p.Stage}{(p.Total > 0 ? $": {p.Done} of {p.Total}" : "")}")"></span> }
+    </div>
+    @if (Agent.Error is not null) { <div class="note warning"><Icon Name="warning" /><span>The last read failed: @Agent.Error</span></div> }
+    @if (T is not null)
+    {
+        <table class="facts" data-tip="@FactsTip">
+            <thead><tr><th></th><th>7 days</th><th>Total</th></tr></thead>
+            <tbody>
+                <tr><th>Chats</th><td>@Format.Number(T.ActiveLast7Days)</td><td>@Format.Number(T.Conversations)</td></tr>
+                <tr><th>Tokens</th>@if (T.Tokens.IsZero) { <td colspan="2" class="faint">not recorded</td> } else { <td>@Format.Short(T.TokensLast7Days.Total)</td><td>@Format.Short(T.Tokens.Total)</td> }</tr>
+            </tbody>
+        </table>
+        @if (Quota.Count == 0) { <div class="dim" style="font-size:12.5px" data-tip="@(T.Quota.Count == 0 ? "This agent does not store its limits on this computer." : "The last reading is from " + Format.Date(T.Quota.Max(q => q.AsOf)) + ". It says nothing about today.")">Remaining quota: not available</div> }
+        @foreach (var q in Quota) { <QuotaMeter @key="q.Window" Quota="q" /> }
+    }
+    else if (Agent.Probe.Found) { <div class="dim">Reading the chats.</div> }
+</div>
+@code {
+    [Parameter, EditorRequired] public AgentStatus Agent { get; set; } = null!;
+    AgentTotals? T => Agent.Totals;
+    /// <summary>A window that was reset long ago tells nothing about now.</summary>
+    List<QuotaReading> Quota => T!.Quota.Where(q => q.ResetsAt is { } r ? r > DateTimeOffset.Now.AddHours(-12) : q.AsOf > DateTimeOffset.Now.AddDays(-7)).ToList();
+    int Busy => Agent.Live.Count(l => l.Busy);
+    string LiveTip => (Busy > 0 ? $"{Busy} working, {Agent.Live.Count - Busy} open and idle" : "Open sessions") + "\n" + string.Join("\n", Agent.Live.OrderByDescending(l => l.Busy).ThenByDescending(l => l.UpdatedAt).Take(8).Select(l => (l.Busy ? "● " : "") + (l.Title ?? "Chat without a title") + (l.Folder is null ? "" : " – " + l.Folder))) + (Agent.Live.Count > 8 ? $"\nand {Agent.Live.Count - 8} more" : "");
+    string FactsTip => T is null ? "" : "Chats and tokens" + (T.Subagents > 0 ? $"\n{Format.Number(T.Subagents)} subagent runs are not counted as chats" : "")
+        + (T.Tokens.IsZero ? $"\n{AgentIds.DisplayName(Agent.Agent)} does not record tokens on this computer" : $"\nTokens in 7 days: {Split(T.TokensLast7Days)}\nTokens in total: {Split(T.Tokens)}" + (T.TokensNotRecorded > 0 ? $"\n{Format.Number(T.TokensNotRecorded)} chats have no token record" : ""));
+    static string Split(TokenSum t) => $"{Format.Short(t.Output)} output, {Format.Short(t.Input)} new input, {Format.Short(t.CacheWrite)} written to cache, {Format.Short(t.CacheRead)} read from cache";
+}

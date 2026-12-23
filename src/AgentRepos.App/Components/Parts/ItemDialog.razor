@@ -1,0 +1,211 @@
+@inherits LiveComponent
+@* One dialog for branch, worktree, stash and snapshot. A branch and its worktree are shown together. *@
+<dialog @ref="_dialog" class="tall" aria-labelledby="item-title">
+    @if (_ref is not null)
+    {
+        <div class="dhead">
+            <div class="row" style="align-items:flex-start">
+                @if (_d is { Stash: null, Branch: not { IsLocalBranch: true } }) { <AgentIcon Agent="@(_d.Attribution.Creator?.Agent ?? _d.Attribution.Contributors.FirstOrDefault()?.Agent)" Level="@(_d.Attribution.Creator?.Level ?? ClaimLevel.Possible)" Big="true" /> }
+                <div class="grow"><h2 id="item-title" tabindex="-1" autofocus style="font-size:17px;overflow-wrap:anywhere">@Title</h2><div class="dim">@Engine.GetRepo(_ref.RepoId)?.Config.DisplayName@(_d is null ? "" : " · " + What)</div></div>
+                <button class="btn quiet square" aria-label="Close" @onclick="Close"><Icon Name="close" /></button>
+            </div>
+            <div class="tabs" role="tablist">
+                @Tab("overview", "Summary", null)
+                @if (_d is not null)
+                {
+                    @if (_d.Commits.Count > 0) { @Tab("commits", "Commits", _d.CommitsCut ? _d.Commits.Count + "+" : _d.Commits.Count.ToString()) }
+                    @if (_d.Worktree is { Dirty: true, Work: { } w }) { @Tab("files", "Uncommitted files", w.Total.ToString()) }
+                    @if (_d.Conversations.Count > 0) { @Tab("chats", "Chats", _d.Conversations.Count.ToString()) }
+                    @if (_d.Attribution.Evidence.Count > 0) { @Tab("evidence", "Evidence", _d.Attribution.Evidence.Count.ToString()) }
+                }
+            </div>
+        </div>
+        <div class="dbody" style="flex:1">
+            @if (_d is null) { <div class="empty">@if (_gone) { <h3>This item does not exist any more.</h3><p>It was removed or renamed since then.</p> } else { <span class="spin" style="display:inline-block"></span> } </div> }
+            else if (_tab == "commits") { @Commits }
+            else if (_tab == "files") { @Files }
+            else if (_tab == "chats") { @Chats }
+            else if (_tab == "evidence") { @Evidence }
+            else { @Summary }
+        </div>
+    }
+</dialog>
+@code {
+    ElementReference _dialog;
+    DotNetObjectReference<ItemDialog>? _self;
+    UiState.ItemRef? _ref;
+    ItemDetails? _d;
+    bool _gone, _sync;
+    string _tab = "overview";
+    CancellationTokenSource _load = new();
+    RepoSnapshot? _shown;
+
+    protected override void OnInitialized() { base.OnInitialized(); Ui.ItemChanged += OnItem; }
+    void OnItem() => _ = InvokeAsync(OpenAsync);
+
+    async Task OpenAsync()
+    {
+        _ref = Ui.Item; _tab = _ref?.Tab ?? "overview"; _d = null; _gone = false; _sync = true;
+        StateHasChanged();
+        if (_ref is not null) await LoadAsync();
+    }
+
+    async Task LoadAsync()
+    {
+        await _load.CancelAsync();
+        _load = new();
+        var token = _load.Token; var item = _ref!;
+        try
+        {
+            _shown = Engine.GetRepo(item.RepoId)?.Snapshot;
+            var d = await Engine.GetDetailsAsync(item.RepoId, item.ItemKey, token);
+            if (token.IsCancellationRequested) return;
+            _d = d; _gone = d is null;
+        }
+        catch (OperationCanceledException) { return; }
+        catch (Exception e) { AppLog.Error("details", e); _gone = true; }
+        StateHasChanged();
+    }
+
+    protected override void OnData() { if (_ref is not null && _d is not null && !ReferenceEquals(Engine.GetRepo(_ref.RepoId)?.Snapshot, _shown)) _ = LoadAsync(); }
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (first) { _self = DotNetObjectReference.Create(this); await RunJsAsync("ui.watchDialog", _dialog, _self); }
+        if (_sync) { _sync = false; await RunJsAsync(_ref is null ? "ui.closeDialog" : "ui.openDialog", _dialog); }
+    }
+
+    [JSInvokable] public void OnDialogClosed() => Ui.CloseItem();
+    void Close() => Ui.CloseItem();
+
+    string Title => _d is null ? _ref!.ItemKey[(_ref.ItemKey.IndexOf(':') + 1)..] : _d.Branch?.Name ?? (_d.Worktree is { } w ? w.IsMain ? "Main folder" : ItemText.WorktreeTitles(_d.Repo.Snapshot).GetValueOrDefault(w.Id, w.Id) : _d.Stash?.Message ?? _d.Hidden!.Subject);
+    string What => _d!.Stash is not null ? "stash" : _d.Hidden is not null ? "hidden snapshot of Codex" : _d.Branch is null ? "worktree without a branch" : _d.Worktree is null ? "branch" : _d.Worktree.IsMain ? "branch in the main folder" : "branch with a worktree";
+    string? Local => _d?.Repo.Snapshot.LocalBranches.FirstOrDefault();
+
+    RenderFragment Tab(string key, string text, string? count) => @<button role="tab" id="@("item-" + key)" aria-selected="@(_tab == key ? "true" : "false")" @onclick="() => _tab = key">@text@if (count is not null) { <span class="faint">@count</span> }</button>;
+
+    // ---------- summary ----------
+
+    RenderFragment Summary => @<div style="display:grid;gap:14px">
+        @{ var a = _d!.Attribution; var b = _d.Branch; var w = _d.Worktree; }
+        @if (Risk is { } risk) { <div class="note @risk.Kind"><Icon Name="alert" /><div><b>@risk.Title</b><p>@risk.Text</p></div></div> }
+        @if (_d.DeletionRisk is { } del && w is { Exists: true }) { <div class="note warning"><Icon Name="clock" /><div><b>The agent application can delete this folder by itself after @Format.Date(del).</b><p>The chat is archived. Commit or copy what you need before that date.</p></div></div> }
+        @if (_d.Problem is not null) { <div class="note"><Icon Name="info" /><span>The commits were not read: @_d.Problem</span></div> }
+        <dl class="facts2" style="margin:0">
+            @if (b is not { IsLocalBranch: true } && _d.Stash is null)
+            {
+                <dt>Created by</dt>
+                <dd>@(a.Creator is null ? a.Contributors.Count > 0 ? "Not known" : ItemText.NoRecord : a.Creator.Level == ClaimLevel.Certain && a.RunnerUp is null ? AgentIds.DisplayName(a.Creator.Agent) : ItemText.Creator(a))
+                    @if (a.Creator is { ConversationId: { } cid }) { <text>, in the chat </text><a href="@ChatLink(cid)" @onclick="Close">@(a.Creator.ConversationTitle ?? "without a title")</a> }</dd>
+                @if (a.Contributors.Count > 0) { <dt>Worked on it</dt><dd>@foreach (var c in a.Contributors.Take(8)) { <div class="row wrap" style="gap:6px"><AgentIcon Agent="@c.Agent" />@ItemText.Contribution(c)@if (c.Last is not null) { <span class="dim">last @Format.Ago(c.Last)</span> }</div> }</dd> }
+            }
+            @if (b is not null)
+            {
+                <dt>Branch</dt><dd>@(b.IsLocalBranch ? "Your local branch. Other work is compared with it." : ItemText.BranchState(b, Local))@if (b is { IsLocalBranch: false, HasOpenWork: true }) { <text> </text><button class="btn small" data-tip="Use as a local branch\nFor your own main branch, for example 'dev'. Other work is then compared with it too. You can change this in Settings." @onclick="() => MakeLocal(b.Name)">This is my own main branch</button> }@if (b.MergedCommit is { } mc) { <text> in commit </text><span class="mono">@mc[..Math.Min(9, mc.Length)]</span> }</dd>
+                @if (!b.IsLocalBranch) { <dt>Branch created</dt><dd>@Format.Date(b.CreatedAt) <span class="dim">(@Format.DateSourceText(b.CreatedSource))@(b.CreatedFrom is null ? "" : ", from " + b.CreatedFrom)</span></dd> }
+                @if (b.FormerNames.Count > 0) { <dt>Earlier names</dt><dd>@string.Join(", ", b.FormerNames)</dd> }
+                <dt>Last commit</dt><dd>@Format.Date(b.TipDate) <span class="dim">by @b.TipAuthor</span><div>@b.TipSubject</div></dd>
+                <dt>Remote</dt><dd>@(b.Upstream is null ? "No remote branch is set" : b.UpstreamGone ? b.Upstream + " was deleted on the server" : b.Upstream)</dd>
+                @if (b.HasOpenWork) { <dt>Compared</dt><dd>@ItemText.Count(b.Ahead, "commit") ahead of @Local, @b.Behind behind</dd> }
+            }
+            @if (w is not null)
+            {
+                <dt>Folder</dt><dd><div class="row wrap"><span class="mono" style="overflow-wrap:anywhere">@w.Path</span>
+                    @if (w.Exists) { <button class="btn small" @onclick="() => Desktop.OpenInExplorer(w.Path)"><Icon Name="folder" />Open</button> } <button class="btn small" @onclick="() => Copy(w.Path)"><Icon Name="copy" />Copy path</button></div></dd>
+                @if (!w.IsMain) { <dt>Folder created</dt><dd>@Format.Date(w.CreatedAt) <span class="dim">(@Format.DateSourceText(w.CreatedSource))</span></dd> }
+                <dt>Files</dt><dd>@(!w.Exists ? "The folder is gone. Git still lists the worktree." : ItemText.WorkState(w.Work))@if (w.Work is { IsDirty: true, NewestChange: { } nc }) { <span class="dim">, last change @Format.Ago(nc)</span> }@if (w.Operation != GitOperation.None) { <div>@ItemText.Operation(w.Operation)</div> }</dd>
+            }
+            @if (_d.Stash is { } st) { <dt>Stashed</dt><dd>@Format.Date(st.At)@(st.Branch is null ? "" : " on " + st.Branch)</dd> }
+            @if (_d.Hidden is { } hi) { <dt>Saved</dt><dd>@Format.Date(hi.At)</dd><dt>Reference</dt><dd class="mono">@hi.Ref</dd> }
+            @if (_d.PullRequests.Count > 0) { <dt>Pull request</dt><dd>@foreach (var p in _d.PullRequests) { <div><button class="btn small" @onclick="() => Desktop.OpenUrl(p.Url)"><Icon Name="external" />#@p.Number@(p.State is null ? "" : " " + p.State.ToLowerInvariant())</button></div> }</dd> }
+        </dl>
+        @if (Commands.Count > 0)
+        {
+            <div><h3 style="margin-bottom:6px">Commands to copy</h3><p class="dim" style="margin-bottom:8px">AgentRepos never changes a repository. Run these in a terminal if you want to.</p>
+                @foreach (var (text, cmd) in Commands) { <div class="cmd"><div class="grow"><div>@text</div><code>@cmd</code></div><button class="btn small" @onclick="() => Copy(cmd)"><Icon Name="@(_copied == cmd ? "check" : "copy")" />@(_copied == cmd ? "Copied" : "Copy")</button></div> }
+            </div>
+        }
+    </div>;
+
+    (string Kind, string Title, string Text)? Risk
+    {
+        get
+        {
+            var b = _d!.Branch; var w = _d.Worktree;
+            int local = b is { HasOpenWork: true } ? ItemText.OwnUnpushed(b) : 0;
+            if (w is { Dirty: true, IsMain: false, Work: { } work })
+                return ("critical", ItemText.Count(work.Total, "file") + (work.Total == 1 ? " is" : " are") + " not committed", (b?.IsMerged == true ? "The branch is merged, but these changes are not part of it. " : "") + "Only this folder has them. When the folder is deleted, git cannot restore them." + (local > 0 ? $" The branch also has {ItemText.Count(local, "commit")} that {(local == 1 ? "is" : "are")} only on this computer." : ""));
+            if (w is { UniqueCommits: > 0, Branch: null }) return ("critical", ItemText.Count(w.UniqueCommits, "commit") + " on no branch", "Git deletes them some time after this worktree is removed or another commit is checked out.");
+            if (_d.Hidden is not null) return ("critical", "This work is on no branch", "Codex saved it before it changed the repository. Normal git tools do not show it.");
+            if (local > 0) return ("critical", ItemText.Count(local, "commit") + " only on this computer", "The branch is not merged into " + (Local ?? "a local branch") + " and " + (local == b!.Ahead ? "is not pushed." : "is pushed only in part."));
+            if (b is { HasOpenWork: true, Merge: not MergeState.Checking }) return ("warning", "Not merged into " + (Local ?? "a local branch"), "All commits are pushed, thus a copy is on the server.");
+            return null;
+        }
+    }
+
+    List<(string, string)> Commands
+    {
+        get
+        {
+            var l = new List<(string, string)>();
+            var main = _d!.Repo.Snapshot.Path; var b = _d.Branch; var w = _d.Worktree;
+            if (_d.Stash is { } s) { l.Add(("Show the stash", GitCommands.ShowStash(main, s.Index))); return l; }
+            if (_d.Hidden is { } h) { l.Add(("Make a branch from it", GitCommands.BranchFromCommit(main, "rescue/" + h.Oid[..8], h.Oid))); return l; }
+            if (w is { Dirty: true }) l.Add(("See the uncommitted files", GitCommands.Status(w.Path)));
+            if (w is { Detached: true, UniqueCommits: > 0 }) l.Add(("Keep the commits on a branch", GitCommands.BranchFromCommit(main, "rescue/" + w.Head[..8], w.Head)));
+            if (b is { HasOpenWork: true } && Local is not null) { l.Add(("See what the branch adds", GitCommands.Diff(main, Local, b.Name))); if (ItemText.OwnUnpushed(b) > 0 && _d.Repo.Snapshot.RemoteUrl is not null) l.Add(("Push the branch", GitCommands.Push(w is { Exists: true } ? w.Path : main, b.Name))); }
+            if (w is { Exists: false }) l.Add(("Remove the entries of missing folders", GitCommands.PruneWorktrees(main)));
+            if (b is { IsMerged: true } or { Merge: MergeState.NoCommits })
+            {
+                if (w is { Exists: true, IsMain: false, Dirty: false }) l.Add(("Remove the worktree", GitCommands.RemoveWorktree(main, w.Path)));
+                if (w is not { Dirty: true } and not { IsMain: true }) l.Add(("Delete the branch", b.Merge is MergeState.Merged or MergeState.NoCommits ? GitCommands.DeleteBranch(main, b.Name) : GitCommands.ForceDeleteBranch(main, b.Name)));
+            }
+            return l;
+        }
+    }
+
+    void MakeLocal(string branch) { var now = _d!.Repo.Snapshot.LocalBranches; Engine.UpdateRepo(_ref!.RepoId, r => r with { LocalBranches = [branch, .. now.Where(n => n != branch)] }); }
+
+    string? _copied;
+    async Task Copy(string text) { await Clipboard.Default.SetTextAsync(text); _copied = text; }
+    static string ChatLink(long id) => "chats?chat=" + id;
+
+    // ---------- other tabs ----------
+
+    RenderFragment Commits => @<div>
+        <p class="dim" style="margin-bottom:6px">Commits that are not in your local branches, newest first.</p>
+        @foreach (var c in _d!.Commits)
+        {
+            <div class="line">@if (_d.CommitAgents.TryGetValue(c.Oid, out var agent)) { <AgentIcon Agent="@agent" Tip="@($"{AgentIds.DisplayName(agent)} made this commit\nIts own record has the commit number.")" /> } else { <AgentIcon Tip="No agent record for this commit" /> }
+                <span class="mono faint">@c.Oid[..8]</span><span class="grow" style="overflow-wrap:anywhere">@c.Subject</span><span class="dim cut" style="max-width:150px">@c.Author</span><span class="dim" style="white-space:nowrap" data-tip="@Format.Date(c.AuthoredAt)">@Format.Ago(c.AuthoredAt)</span></div>
+        }
+        @if (_d.CommitsCut) { <p class="dim" style="margin-top:8px">Older commits are not shown.</p> }
+    </div>;
+
+    RenderFragment Files => @<div>
+        @foreach (var f in _d!.Worktree!.Work!.Files)
+        {
+            <div class="line"><span class="status @(f.Status == '?' ? "new" : f.Status.ToString())">@(f.Status == '?' ? "+" : f.Status)</span>
+                @if (_d.FileAgents.TryGetValue(f.Path, out var agent)) { <AgentIcon Agent="@agent" Tip="@(AgentIds.DisplayName(agent) + " edited this file last")" /> } else { <AgentIcon Tip="No agent edit recorded for this file" /> }
+                <span class="grow mono" style="overflow-wrap:anywhere">@f.Path</span><span class="dim" style="white-space:nowrap" data-tip="@Format.Date(f.WrittenAt)">@(f.WrittenAt is null ? "" : Format.Ago(f.WrittenAt))</span></div>
+        }
+        @if (_d.Worktree.Work.Total > _d.Worktree.Work.Files.Count) { <p class="dim" style="margin-top:8px">and @(_d.Worktree.Work.Total - _d.Worktree.Work.Files.Count) more files</p> }
+    </div>;
+
+    RenderFragment Chats => @<div>
+        @foreach (var c in _d!.Conversations)
+        {
+            <button class="line" @onclick="() => { Close(); Nav.NavigateTo(ChatLink(c.Row.Id)); }"><AgentIcon Agent="@c.Row.Agent" /><span class="grow"><b>@(c.Row.Title ?? "Chat without a title")</b><span class="dim" style="display:block">@c.Relation</span></span><span class="dim" style="white-space:nowrap">@Format.Ago(c.Row.LastActiveAt)</span></button>
+        }
+    </div>;
+
+    RenderFragment Evidence => @<div>
+        <p class="dim" style="margin-bottom:6px">What AgentRepos found in the records of git and of the agents, strongest first.</p>
+        @foreach (var e in _d!.Attribution.Evidence)
+        {
+            <div class="line"><AgentIcon Agent="@e.Agent" /><span class="grow" style="overflow-wrap:anywhere">@e.Text @if (e.ConversationId is { } id) { <a href="@ChatLink(id)" @onclick="Close">Open the chat</a> }</span><span class="dim" style="white-space:nowrap">@(e.At is null ? "" : Format.Date(e.At))</span></div>
+        }
+    </div>;
+
+    public override void Dispose() { Ui.ItemChanged -= OnItem; _load.Cancel(); _self?.Dispose(); base.Dispose(); }
+}

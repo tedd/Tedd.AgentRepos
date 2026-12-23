@@ -1,0 +1,7 @@
+<div class="card fail" role="alert">
+    <h1>AgentRepos cannot start</h1>
+    <p class="dim" style="margin:10px 0">@MauiProgram.StartupError?.Message</p>
+    <p>The data folder is <span class="mono">@AppFolders.Data</span>. The log file is in its folder <span class="mono">logs</span>.
+       If the index is damaged, exit the app and delete <span class="mono">index.db</span>. The app then reads the agent data again. Your settings stay.</p>
+    <p style="margin-top:14px"><button class="btn" @onclick="() => Desktop.OpenInExplorer(AppFolders.Data)">Open the data folder</button> <button class="btn" @onclick="Desktop.Exit">Exit</button></p>
+</div>

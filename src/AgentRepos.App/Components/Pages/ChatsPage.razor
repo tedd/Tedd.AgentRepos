@@ -1,0 +1,4 @@
+@page "/chats"
+<div class="head" style="padding-bottom:10px"><div class="grow"><h1 tabindex="-1">Chats</h1></div></div>
+<div class="body fixed"><ChatBrowser ChatId="@Chat" /></div>
+@code { [SupplyParameterFromQuery(Name = "chat")] public long? Chat { get; set; } }

@@ -1,0 +1,210 @@
+@inherits LiveComponent
+@* Left: chats of all agents, or search hits. Right: the messages of one chat. *@
+<div class="filters">
+    <div class="search grow" style="max-width:460px"><Icon Name="search" /><input type="search" spellcheck="false" data-search id="chat-search" placeholder="@(RepoId is null ? "Search the text of all chats" : "Search the chats of this repository")" aria-label="Search the text of the chats" @bind="_text" @bind:event="oninput" @bind:after="OnText" /></div>
+    <AgentPicker Agents="Tracked" Selected="_pick" SelectedChanged="async p => { _pick = p; await ReloadAsync(); }" />
+    @if (RepoId is null)
+    {
+        <select aria-label="Repository" @bind="_repo" @bind:after="ReloadAsync"><option value="">All repositories</option>@foreach (var r in Engine.Repos.OrderBy(r => r.Config.DisplayName, StringComparer.OrdinalIgnoreCase)) { <option value="@r.Config.Id">@r.Config.DisplayName</option> }</select>
+    }
+</div>
+<div class="chats">
+    <div class="card pane">
+        <div class="scroll" @ref="_list" id="chat-list">
+            @if (Searching)
+            {
+                <div class="dim" style="padding:8px 12px;font-size:12px;border-bottom:1px solid var(--line)" role="status">@(_busy ? "Searching" : _hits.Count == 0 ? "No message has these words" : _hits.Count >= MaxHits ? $"The newest {MaxHits} hits" : ItemText.Count(_hits.Count, "hit"))</div>
+                @foreach (var h in _hits)
+                {
+                    <button class="chatrow @(h.MessageId == _hit ? "sel" : null)" @key="h.MessageId" @onclick="() => OpenHitAsync(h)">
+                        <AgentIcon Agent="@h.Agent" /><span class="row"><b class="cut grow">@(h.Title ?? "Chat without a title")</b><span class="second">@Format.Ago(h.At)</span></span>
+                        <span></span><span class="snippet"><b>@(h.Role == MessageRole.User ? "You: " : "")</b>@Markdown.Snippet(h.Snippet)</span>
+                    </button>
+                }
+                @if (!_busy && _hits.Count == 0) { <div class="empty" style="padding:20px"><p>All words must be in one message. Put words in quotation marks to find an exact phrase.</p></div> }
+            }
+            else
+            {
+                @if (_loaded && _rows.Count == 0) { <div class="empty"><h3>No chats</h3><p>@(Engine.Agents.Any(a => a.Syncing) ? "The chats are still read." : "No agent worked here, or the agent is off in Settings.")</p></div> }
+                <Virtualize Items="_rows" ItemSize="56" Context="c">
+                    <button class="chatrow @(c.Id == _chat?.Id ? "sel" : null)" @key="c.Id" @onclick="() => OpenChatAsync(c.Id, null)" data-chat="@c.Id">
+                        <AgentIcon Agent="@c.Agent" /><span class="row"><b class="cut grow">@(c.Title ?? "Chat without a title")</b><span class="second" style="white-space:nowrap">@Format.Ago(c.LastActiveAt)</span></span>
+                        <span></span><span class="second cut">@ItemText.Count(c.UserMessages + c.AssistantMessages, "message")@(c.Branch is null ? "" : " · " + c.Branch)@(c.Archived ? " · archived" : "")</span>
+                    </button>
+                </Virtualize>
+                @if (_rows.Count >= _limit) { <p style="padding:10px"><button class="btn small" @onclick="MoreChats">Show older chats</button></p> }
+            }
+        </div>
+    </div>
+    <div class="card pane">
+        @if (_chat is null) { <div class="empty"><h3>Select a chat</h3><p>Or search for words in the messages of all agents.</p></div> }
+        else
+        {
+            <div class="chathead">
+                <div class="row"><AgentIcon Agent="@_chat.Agent" /><h2 class="grow cut" id="chat-title">@(_chat.Title ?? "Chat without a title")</h2>
+                    <label class="check dim" style="font-size:12.5px"><input type="checkbox" checked="@Ui.ShowTools" @onchange="ToggleToolsAsync" />Show tool calls</label>
+                    @if (_chat.SourcePath is { } src) { <button class="btn quiet square" aria-label="Show the file of the agent" data-tip="@("Show the file of the agent\n" + src)" @onclick="() => Desktop.OpenInExplorer(src)"><Icon Name="external" /></button> }</div>
+                <div class="row wrap dim" style="font-size:12.5px;gap:3px 14px">
+                    <span data-tip="@($"First message {Format.Date(_chat.StartedAt)}\nLast message {Format.Date(_chat.LastActiveAt)}")">@Format.Date(_chat.StartedAt)</span>
+                    @if (_chat.Model is not null) { <span>@_chat.Model</span> }
+                    @if (_chat.Subagents > 0) { <span>@ItemText.Count(_chat.Subagents, "subagent")</span> }
+                    <span data-tip="@TokenTip">@(_chat.Tokens.IsZero ? "Tokens not recorded" : Format.Short(_chat.Tokens.Total) + " tokens")</span>
+                    @if (_chat.Folder is { } f) { <span class="cut" data-tip="@("Working folder\n" + f)" style="max-width:420px">@f</span> }
+                </div>
+                @if (_chat.Note is not null) { <div class="note" style="padding:6px 10px"><Icon Name="info" /><span>@_chat.Note</span></div> }
+            </div>
+            <div class="scroll" @ref="_view" id="chat-view">
+                <div class="msgs">
+                    @if (_from > 0) { <div><button class="btn small" @onclick="EarlierAsync">Show @Math.Min(Page, _from) earlier messages</button> <span class="dim">@_from before this</span></div> }
+                    @foreach (var m in _msgs)
+                    {
+                        @if (m.Role is MessageRole.Tool or MessageRole.Notice) { <div class="msg @(m.Role == MessageRole.Tool ? "tool" : "notice")" @key="m.Id" id="@("m" + m.Id)" data-tip="@m.Text">@m.Text</div> }
+                        else
+                        {
+                            <div class="msg @(m.Role == MessageRole.User ? "user" : null) @(m.Id == _hit ? "hit" : null)" @key="m.Id" id="@("m" + m.Id)">
+                                <div class="who"><b>@(m.Role == MessageRole.User ? "You" : AgentIds.DisplayName(_chat.Agent))</b>@(m.At is null ? "" : Format.Date(m.At))</div>
+                                <div class="md @(IsClipped(m) ? "clip" : null)">@Html(m)</div>
+                                @if (IsClipped(m)) { <button class="btn quiet small" @onclick="() => _full.Add(m.Id)">Show the whole message</button> }
+                            </div>
+                        }
+                    }
+                    @if (_from + _msgs.Count < _count) { <div><button class="btn small" @onclick="LaterAsync">Show @Math.Min(Page, _count - _from - _msgs.Count) later messages</button> <span class="dim">@(_count - _from - _msgs.Count) after this</span></div> }
+                    else if (_count == 0) { <div class="dim">This chat has no readable messages.</div> }
+                </div>
+            </div>
+        }
+    </div>
+</div>
+@code {
+    [Parameter] public string? RepoId { get; set; }
+    [Parameter] public long? ChatId { get; set; }
+    const int Page = 80, MaxHits = 200, ClipAt = 6000;
+    string _text = "", _repo = "";
+    IReadOnlySet<string> _pick = new HashSet<string>();
+    List<ConversationRow> _rows = [];
+    List<SearchHit> _hits = [];
+    ConversationRow? _chat;
+    List<MessageRow> _msgs = [];
+    readonly HashSet<long> _full = [];
+    readonly Dictionary<long, (string Text, MarkupString Html)> _html = [];
+    int _from, _count, _limit = 500;
+    long? _hit, _lastChat;
+    string? _scroll;
+    bool _busy, _loaded, _mark;
+    long _seen;
+    DateTimeOffset _lastLoad;
+    CancellationTokenSource _typing = new();
+    ElementReference _list, _view;
+
+    IReadOnlyList<string> Tracked => AgentIds.Trackable.Where(Engine.TrackedAgents.Contains).ToList();
+    bool Searching => _text.Trim().Length > 1;
+    ConversationFilter Filter => new(RepoId ?? (_repo.Length > 0 ? _repo : null), _pick.Count > 0 ? _pick.ToList() : Tracked.ToList());
+    string TokenTip => _chat!.Tokens.IsZero ? "The agent does not store token counts for this chat." : $"Tokens, with subagents\nOutput: {Format.Number(_chat.Tokens.Output)}\nNew input: {Format.Number(_chat.Tokens.Input)}\nWritten to cache: {Format.Number(_chat.Tokens.CacheWrite)}\nRead from cache: {Format.Number(_chat.Tokens.CacheRead)}";
+
+    protected override async Task OnInitializedAsync() { await LoadListAsync(); if (ChatId is null && _rows.Count > 0) await OpenChatAsync(_rows[0].Id, null); }
+    protected override async Task OnParametersSetAsync() { if (ChatId is { } id && id != _lastChat) { _lastChat = id; await OpenChatAsync(id, null); } }
+
+    // New messages arrive all the time while an agent works. The list is read again at most every 3 seconds.
+    protected override void OnData()
+    {
+        if (Engine.Index.Version == _seen || DateTimeOffset.UtcNow - _lastLoad < TimeSpan.FromSeconds(3)) return;
+        _ = InvokeAsync(async () => { await LoadListAsync(); await FollowAsync(); if (!Disposed) StateHasChanged(); });
+    }
+
+    async Task LoadListAsync()
+    {
+        _seen = Engine.Index.Version; _lastLoad = DateTimeOffset.UtcNow;
+        var f = Filter; int n = _limit;
+        _rows = [.. await Task.Run(() => Engine.Index.GetConversations(f, 0, n))];
+        _loaded = true;
+    }
+
+    Task MoreChats() { _limit += 1000; return LoadListAsync(); }
+    async Task ReloadAsync() { await LoadListAsync(); if (Searching) await SearchAsync(CancellationToken.None); }
+
+    async Task OnText()
+    {
+        await _typing.CancelAsync();
+        _typing = new();
+        var token = _typing.Token;
+        if (!Searching) { _hits = []; _hit = null; _mark = true; return; }
+        _busy = true;
+        try { await Task.Delay(220, token); await SearchAsync(token); } catch (OperationCanceledException) { }
+    }
+
+    async Task SearchAsync(CancellationToken token)
+    {
+        _busy = true;
+        var f = Filter; var t = _text;
+        var hits = await Task.Run(() => Engine.Index.Search(t, f, MaxHits));
+        if (token.IsCancellationRequested) return;
+        _hits = [.. hits]; _busy = false;
+        StateHasChanged();
+    }
+
+    async Task OpenHitAsync(SearchHit h) => await OpenChatAsync(h.ConversationId, h.MessageId);
+
+    async Task OpenChatAsync(long id, long? message)
+    {
+        bool tools = Ui.ShowTools;
+        var (chat, count, from, msgs) = await Task.Run(() =>
+        {
+            var c = Engine.Index.GetConversation(id);
+            int n = Engine.Index.CountMessages(id, tools);
+            // At a hit: some messages before it. Else the end, as in a chat program.
+            int start = message is { } m ? Math.Max(0, Engine.Index.GetMessagePosition(m, tools) - 12) : Math.Max(0, n - Page);
+            return (c, n, start, Engine.Index.GetMessages(id, tools, start, Page));
+        });
+        _chat = chat; _count = count; _from = from; _msgs = [.. msgs]; _hit = message; _full.Clear(); _html.Clear();
+        _scroll = message is null ? "end" : "m" + message;
+        _mark = true;
+        StateHasChanged();
+    }
+
+    /// <summary>Adds messages that came while the end of the chat is open.</summary>
+    async Task FollowAsync()
+    {
+        if (_chat is null || _from + _msgs.Count < _count) return;
+        long id = _chat.Id; int have = _from + _msgs.Count; bool tools = Ui.ShowTools;
+        var (n, more) = await Task.Run(() => { int c = Engine.Index.CountMessages(id, tools); return (c, c > have ? Engine.Index.GetMessages(id, tools, have, Page) : []); });
+        if (_chat?.Id != id || n == _count) return;
+        _count = n; _msgs.AddRange(more);
+    }
+
+    async Task EarlierAsync()
+    {
+        int start = Math.Max(0, _from - Page), n = _from - start; long id = _chat!.Id; bool tools = Ui.ShowTools;
+        var l = await Task.Run(() => Engine.Index.GetMessages(id, tools, start, n));
+        await RunJsAsync("ui.holdPosition", _view);
+        _msgs.InsertRange(0, l); _from = start; _mark = true; _scroll = "hold";
+    }
+
+    async Task LaterAsync()
+    {
+        int have = _from + _msgs.Count; long id = _chat!.Id; bool tools = Ui.ShowTools;
+        _msgs.AddRange(await Task.Run(() => Engine.Index.GetMessages(id, tools, have, Page)));
+        _mark = true;
+    }
+
+    async Task ToggleToolsAsync(ChangeEventArgs e) { Ui.ShowTools = e.Value is true; if (_chat is not null) await OpenChatAsync(_chat.Id, _hit); }
+
+    bool IsClipped(MessageRow m) => m.Text.Length > ClipAt && !_full.Contains(m.Id) && m.Id != _hit;
+
+    MarkupString Html(MessageRow m)
+    {
+        if (_html.TryGetValue(m.Id, out var v) && ReferenceEquals(v.Text, m.Text)) return v.Html;
+        var h = Markdown.ToHtml(m.Text);
+        _html[m.Id] = (m.Text, h);
+        return h;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (_mark && _chat is not null) { _mark = false; await RunJsAsync("ui.highlight", _view, Searching ? _text.Replace("\"", " ").Split(' ', StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>()); }
+        if (_scroll is not { } to) return;
+        _scroll = null;
+        await (to switch { "end" => RunJsAsync("ui.scrollBottom", _view), "hold" => RunJsAsync("ui.restorePosition", _view), _ => RunJsAsync("ui.scrollTo", to, "center") });
+    }
+
+    public override void Dispose() { _typing.Cancel(); base.Dispose(); }
+}

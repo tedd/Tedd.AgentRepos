@@ -1,0 +1,137 @@
+@page "/todo"
+@inherits LiveComponent
+<div class="head">
+    <div class="grow"><h1 tabindex="-1">To-do</h1><p class="sub">Branches, worktrees and stashes with work that is not in your local branches.</p></div>
+</div>
+<div class="body">
+    <div class="filters">
+        <select aria-label="Repository" @bind="_repo" @bind:after="Build"><option value="">All repositories</option>@foreach (var r in _repos) { <option value="@r.Name">@r.Name (@r.Count)</option> }</select>
+        <select id="todo-kind" aria-label="Kind" value="@(Show ?? "")" @onchange='e => Nav.NavigateTo(e.Value is string { Length: > 0 } v ? "todo?show=" + v : "todo", replace: true)'>@foreach (var (key, text) in Kinds) { <option value="@key" selected="@((Show ?? "") == key)">@text</option> }</select>
+        <AgentPicker Agents="_agents" Selected="_pick" SelectedChanged="p => { _pick = p; Build(); }" />
+        <div class="search" style="width:240px"><Icon Name="search" /><input type="search" spellcheck="false" data-search placeholder="Find" aria-label="Find in the to-do list" @bind="_text" @bind:event="oninput" @bind:after="Build" /></div>
+        <label class="check"><input type="checkbox" @bind="_closed" @bind:after="Build" />Show done and snoozed@(_hidden > 0 && !_closed ? $" ({_hidden})" : "")</label>
+    </div>
+    @if (_groups.Count == 0)
+    {
+        <div class="card empty"><h3>@(_any ? "Nothing fits the filter" : "Nothing to do")</h3><p>@(_any ? "Change the filter to see the other items." : Engine.ScansRunning > 0 ? "The repositories are still read." : "All work is in your local branches and all folders are clean.")</p></div>
+    }
+    @foreach (var (urgency, items) in _groups)
+    {
+        var open = urgency != Urgency.Cleanup || _openCleanup || _text.Length > 0;
+        <section id="@("group-" + urgency)">
+            <div class="grouphead">
+                @if (urgency == Urgency.Cleanup) { <button class="twisty @(open ? "open" : null)" style="align-self:center" aria-label="Show the cleanup items" aria-expanded="@(open ? "true" : "false")" @onclick="() => _openCleanup = !_openCleanup"><Icon Name="chevron" /></button> }
+                <Icon Name="@(urgency switch { Urgency.AtRisk => "alert", Urgency.NotMerged => "branch", _ => "broom" })" />
+                <h2>@(urgency switch { Urgency.AtRisk => "At risk", Urgency.NotMerged => "Not merged", _ => "Cleanup" }) <span class="faint">@items.Count</span></h2>
+                <p>@(urgency switch { Urgency.AtRisk => "The only copy is on this computer, and nobody works on it now.", Urgency.NotMerged => "Pushed to a server, or an agent works on it now.", _ => "Already merged or empty. No work is lost when you remove it." })</p>
+            </div>
+            @if (open)
+            {
+                <div class="card">
+                    @foreach (var line in Lines(items).Take(_limit))
+                    {
+                        @if (line.Folders is { } folders)
+                        {
+                            var name = folders[0].RepoName; var shown = _openFolders.Contains(name);
+                            <div class="todo" @key="@("folders:" + name)" role="button" tabindex="0" aria-expanded="@(shown ? "true" : "false")" @onclick="() => ToggleFolders(name)" @onkeydown='e => { if (e.Key == "Enter") ToggleFolders(name); }'>
+                                <span class="twisty @(shown ? "open" : null)"><Icon Name="chevron" /></span>
+                                <div style="min-width:0">
+                                    <div class="row wrap" style="gap:3px 8px"><b>@folders.Count folders that no repository lists</b><Badge>@name</Badge><span class="row" style="gap:3px">@foreach (var a in folders.Select(AgentOf).OfType<string>().Distinct()) { <AgentIcon Agent="@a" /> }</span></div>
+                                    <div class="why">Agents made these worktrees, but the repository does not know them any more. Git tools do not show the files in them. Look at them before you delete them.</div>
+                                </div>
+                                <div class="acts" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+                                    <span class="dim" style="margin-right:8px;white-space:nowrap">@Format.Ago(folders.Max(f => f.LastActivity))</span>
+                                    <button class="btn quiet square" aria-label="Mark all as done" data-tip="Mark all as done" @onclick="() => MarkAll(folders, TodoState.Done)"><Icon Name="check" /></button>
+                                </div>
+                            </div>
+                        }
+                        else { @Row(line.Item!, line.Inside) }
+                    }
+                </div>
+                @if (items.Count > _limit) { <p style="margin-top:8px"><button class="btn" @onclick="() => _limit += 200">Show @(Math.Min(200, items.Count - _limit)) more</button></p> }
+            }
+        </section>
+    }
+</div>
+@code {
+    [SupplyParameterFromQuery(Name = "show")] public string? Show { get; set; }
+    List<(Urgency, List<TodoItem>)> _groups = [];
+    static readonly (string, string)[] Kinds = [("", "All kinds"), ("uncommitted", "Uncommitted files"), ("notmerged", "Branches"), ("nobranch", "Commits without a branch, stashes"), ("folders", "Folders without a repository"), ("main", "Main folders")];
+    List<(string Name, int Count)> _repos = [];
+    List<string> _agents = [];
+    IReadOnlySet<string> _pick = new HashSet<string>();
+    string _repo = "", _text = "";
+    bool _closed, _openCleanup, _any;
+    int _hidden, _limit = 200;
+
+    protected override void OnParametersSet() => Build();
+    protected override void OnData() => Build();
+
+    void Build()
+    {
+        var all = Engine.Todo;
+        _any = all.Count > 0;
+        _hidden = all.Count(t => t.State != TodoState.Open);
+        var l = all.Where(t => _closed || t.State == TodoState.Open).ToList();
+        _repos = l.CountBy(t => t.RepoName).Where(g => g.Key.Length > 0).Select(g => (g.Key, g.Value)).OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase).ToList();
+        var seen = l.Select(AgentOf).OfType<string>().ToHashSet();
+        _agents = AgentIds.Trackable.Concat(seen.Order()).Distinct().Where(seen.Contains).ToList();
+        _groups = l.Where(t => (_repo.Length == 0 || t.RepoName == _repo) && (_pick.Count == 0 || AgentOf(t) is { } a && _pick.Contains(a))
+                && (_text.Length == 0 || t.Title.Contains(_text, StringComparison.OrdinalIgnoreCase) || t.RepoName.Contains(_text, StringComparison.OrdinalIgnoreCase) || t.Path?.Contains(_text, StringComparison.OrdinalIgnoreCase) == true)
+                && Show switch { "uncommitted" => t.Kind is TodoKind.WorktreeUncommitted or TodoKind.MainUncommitted, "notmerged" => t.Kind is TodoKind.BranchUnpushed or TodoKind.BranchNotMerged || t.Kind is TodoKind.WorktreeUncommitted && t.Commits > 0,
+                    "nobranch" => t.Kind is TodoKind.DetachedCommits or TodoKind.HiddenSnapshot or TodoKind.Stash, "folders" => t.Kind == TodoKind.OrphanFolder, "main" => t.Kind == TodoKind.MainUncommitted, _ => true })
+            .GroupBy(t => t.Urgency).OrderBy(g => g.Key).Select(g => (g.Key, g.ToList())).ToList();
+    }
+
+    static string? AgentOf(TodoItem t) => t.Attribution.Creator?.Agent ?? t.Attribution.Contributors.FirstOrDefault()?.Agent;
+
+    sealed record Line(TodoItem? Item, List<TodoItem>? Folders, bool Inside);
+    readonly HashSet<string> _openFolders = [];
+    void ToggleFolders(string repo) { if (!_openFolders.Remove(repo)) _openFolders.Add(repo); }
+
+    /// <summary>An agent can leave dozens of folders of a repository that is gone. They are one line until the user opens it.</summary>
+    IEnumerable<Line> Lines(List<TodoItem> items)
+    {
+        var many = items.Where(t => t.Kind == TodoKind.OrphanFolder).GroupBy(t => t.RepoName).Where(g => g.Count() > 3).ToDictionary(g => g.Key, g => g.ToList());
+        var told = new HashSet<string>();
+        foreach (var t in items)
+        {
+            if (t.Kind != TodoKind.OrphanFolder || !many.TryGetValue(t.RepoName, out var l)) { yield return new(t, null, false); continue; }
+            if (!told.Add(t.RepoName)) continue;
+            yield return new(null, l, false);
+            if (_openFolders.Contains(t.RepoName)) foreach (var x in l) yield return new(x, null, true);
+        }
+    }
+
+    RenderFragment Row(TodoItem t, bool inside) => @<div class="todo @(t.State == TodoState.Open ? null : "closed") @(inside ? "inside" : null)" @key="t.Key" role="button" tabindex="0" @onclick="() => Open(t)" @onkeydown='e => { if (e.Key == "Enter") Open(t); }'>
+            <AgentIcon Agent="@(t.Attribution.Creator?.Agent ?? t.Attribution.Contributors.FirstOrDefault()?.Agent)" Level="@(t.Attribution.Creator?.Level ?? ClaimLevel.Certain)" Tip="@ItemText.CreatorTooltip(t.Attribution)" />
+            <div style="min-width:0">
+                <div class="row wrap" style="gap:3px 8px"><b style="overflow-wrap:anywhere">@t.Title</b><Badge>@t.RepoName</Badge>
+                    @if (t.InProgress) { <Badge Kind="good" Tip="Changed a short time ago, or an agent session is open there"><span class="pulse"></span>in progress</Badge> }
+                    @if (t.DeletionRisk is { } del) { <Badge Kind="warning" Icon="clock" Tip="@($"The agent application can delete this folder by itself after {Format.Date(del)}.")">can be deleted after @Format.Date(del)</Badge> }
+                    @if (t.State == TodoState.Done) { <Badge Icon="check">done</Badge> } else if (t.State == TodoState.Snoozed) { <Badge Icon="clock">snoozed until @Format.Date(t.SnoozedUntil)</Badge> }
+                </div>
+                <div class="why">@t.Why</div>
+            </div>
+            <div class="acts" @onclick:stopPropagation="true" @onkeydown:stopPropagation="true">
+                <span class="dim" style="margin-right:8px;white-space:nowrap" data-tip="@("Last change\n" + Format.Date(t.LastActivity))">@(t.LastActivity is null ? "" : Format.Ago(t.LastActivity))</span>
+                @if (t.Path is { } path && t.Kind != TodoKind.CleanupMissingFolder) { <button class="btn quiet square" aria-label="Open folder" data-tip="@("Open folder\n" + path)" @onclick="() => Desktop.OpenInExplorer(path)"><Icon Name="folder" /></button> }
+                @if (t.State == TodoState.Open)
+                {
+                    <button class="btn quiet square" aria-label="Remind me in a week" data-tip="Remind me in a week\nThe item comes back earlier if it changes." @onclick="() => Mark(t, TodoState.Snoozed)"><Icon Name="clock" /></button>
+                    <button class="btn quiet square" aria-label="Mark as done" data-tip="Mark as done\nThe item comes back if it changes." @onclick="() => Mark(t, TodoState.Done)"><Icon Name="check" /></button>
+                }
+                else { <button class="btn small" @onclick="() => Mark(t, TodoState.Open)">Open again</button> }
+            </div>
+        </div>;
+
+    void MarkAll(List<TodoItem> l, TodoState s) { foreach (var t in l) Engine.MarkTodo(t, s); Build(); }
+    void Mark(TodoItem t, TodoState s) { Engine.MarkTodo(t, s, s == TodoState.Snoozed ? DateTimeOffset.Now.AddDays(7) : null); Build(); }
+
+    void Open(TodoItem t)
+    {
+        // A folder that no repository lists has no details. Its content is all that there is.
+        if (t.Kind == TodoKind.OrphanFolder) { if (t.Path is not null) Desktop.OpenInExplorer(t.Path); }
+        else Ui.Open(t.RepoId, t.ItemKey);
+    }
+}

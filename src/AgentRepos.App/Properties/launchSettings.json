@@ -1,0 +1,6 @@
+{
+  "profiles": {
+    "AgentRepos": { "commandName": "Project" },
+    "AgentRepos (demo data)": { "commandName": "Project", "environmentVariables": { "AGENTREPOS_DEMO": "1" } }
+  }
+}

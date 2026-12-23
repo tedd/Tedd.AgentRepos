@@ -207,13 +207,16 @@ static class Desktop
         return (await p.PickSingleFolderAsync())?.Path;
     }
 
+    /// <summary>With its path, because Windows searches the current folder first, and that can be a repository.</summary>
+    static readonly string Explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+
     /// <summary>Opens a folder in Explorer, or selects a file. Returns false when the path is gone.</summary>
     public static bool OpenInExplorer(string path)
     {
         try
         {
-            if (Directory.Exists(path)) Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { path } })?.Dispose();
-            else if (File.Exists(path)) Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + path + "\""))?.Dispose();
+            if (Directory.Exists(path)) Process.Start(new ProcessStartInfo(Explorer) { ArgumentList = { path } })?.Dispose();
+            else if (File.Exists(path)) Process.Start(new ProcessStartInfo(Explorer, "/select,\"" + path + "\""))?.Dispose();
             else return false;
             return true;
         }

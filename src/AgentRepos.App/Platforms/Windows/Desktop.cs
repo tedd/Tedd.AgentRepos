@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using AgentRepos.AppParts;
 using AgentRepos.Core;
 using AgentRepos.Core.Storage;
 using Microsoft.UI.Dispatching;

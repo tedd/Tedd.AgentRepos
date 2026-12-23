@@ -1,11 +1,12 @@
 using System.Runtime.InteropServices;
 
-namespace AgentRepos.App.WinUI;
+namespace AgentRepos.AppParts;
 
 /// <summary>Icon in the notification area. Create and dispose it on the UI thread: its hidden window needs that message loop.</summary>
 sealed unsafe class TrayIcon : IDisposable
 {
-    const uint WM_TRAY = 0x8001, WM_LBUTTONUP = 0x0202, WM_CONTEXTMENU = 0x007B, NIN_SELECT = 0x0400;
+    const uint WM_TRAY = 0x8001, WM_LBUTTONUP = 0x0202, WM_CONTEXTMENU = 0x007B, WM_TIMER = 0x0113, NIN_SELECT = 0x0400, NIN_KEYSELECT = 0x0401;
+    const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIM_SETVERSION = 4;
     readonly Win32.WndProc _proc;            // keep alive: native code holds the pointer
     readonly nint _hwnd, _icon;
     string _tip;
@@ -14,10 +15,16 @@ sealed unsafe class TrayIcon : IDisposable
     readonly uint _taskbarCreated;
     public bool Added { get; private set; }
     public int LastError { get; private set; }
+    public nint Handle => _hwnd;
+    /// <summary>Shell_NotifyIcon. Tests use another one.</summary>
+    public delegate bool Shell(uint msg, Win32.NOTIFYICONDATAW* d);
+    readonly Shell _shell;
+    /// <summary>The icon was added, now or after some attempts.</summary>
+    public Action? Appeared { get; init; }
 
-    public TrayIcon(string tip, string icoPath, Action open, (string, Action)[] menu)
+    public TrayIcon(string tip, string icoPath, Action open, (string, Action)[] menu, Shell? shell = null)
     {
-        _tip = tip; _open = open; _menu = menu; _proc = WndProc;
+        _tip = tip; _open = open; _menu = menu; _proc = WndProc; _shell = shell ?? Win32.Shell_NotifyIconW;
         var hinst = Win32.GetModuleHandleW(null);
         var cls = "AgentReposTray" + Environment.ProcessId;
         fixed (char* pc = cls)
@@ -44,24 +51,29 @@ sealed unsafe class TrayIcon : IDisposable
         if (tip == _tip) return;
         _tip = tip;
         var d = Data();
-        if (Added) Win32.Shell_NotifyIconW(1, &d); // NIM_MODIFY
+        if (Added && !_shell(NIM_MODIFY, &d)) Add();
     }
 
     void Add()
     {
         var d = Data();
-        Added = Win32.Shell_NotifyIconW(0, &d);
-        if (!Added) { LastError = Marshal.GetLastPInvokeError(); return; }
-        Win32.Shell_NotifyIconW(4, &d); // NIM_SETVERSION 4
+        // The icon can exist: Windows sends TaskbarCreated also after a change of the display scale. Then NIM_ADD fails.
+        _shell(NIM_DELETE, &d);
+        Added = _shell(NIM_ADD, &d);
+        // Explorer can be too busy, for example while Windows starts.
+        if (!Added) { LastError = Marshal.GetLastPInvokeError(); Win32.SetTimer(_hwnd, 1, 5000, 0); return; }
+        Win32.KillTimer(_hwnd, 1);
+        _shell(NIM_SETVERSION, &d);
+        Appeared?.Invoke();
     }
 
     nint WndProc(nint h, uint msg, nint w, nint l)
     {
-        if (msg == _taskbarCreated) { Add(); return 0; }
+        if (msg == _taskbarCreated || msg == WM_TIMER) { Add(); return 0; }
         if (msg == WM_TRAY)
         {
             var ev = (uint)(l & 0xFFFF);
-            if (ev is NIN_SELECT) _open();
+            if (ev is NIN_SELECT or NIN_KEYSELECT) _open();
             else if (ev == WM_CONTEXTMENU) ShowMenu();
             return 0;
         }
@@ -82,8 +94,9 @@ sealed unsafe class TrayIcon : IDisposable
     public void Dispose()
     {
         var d = Data();
-        Win32.Shell_NotifyIconW(2, &d);
+        _shell(NIM_DELETE, &d);
         Win32.DestroyWindow(_hwnd);
+        Win32.UnregisterClassW("AgentReposTray" + Environment.ProcessId, Win32.GetModuleHandleW(null));
         Win32.DestroyIcon(_icon);
     }
 }

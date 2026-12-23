@@ -22,6 +22,8 @@
   <!-- Parts of the app without types of MAUI or WinUI. The app itself has no test project. -->
   <ItemGroup>
     <Compile Include="..\AgentRepos.App\MarkdownHtml.cs" LinkBase="AppParts\Linked" />
+    <Compile Include="..\AgentRepos.App\Platforms\Windows\TrayIcon.cs" LinkBase="AppParts\Linked" />
+    <Compile Include="..\AgentRepos.App\Platforms\Windows\Win32.cs" LinkBase="AppParts\Linked" />
   </ItemGroup>
 
   <ItemGroup>

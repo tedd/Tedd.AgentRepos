@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace AgentRepos.App.WinUI;
+namespace AgentRepos.AppParts;
 
 static unsafe partial class Win32
 {
@@ -23,11 +23,15 @@ static unsafe partial class Win32
     [LibraryImport("user32.dll", SetLastError = true)] public static partial ushort RegisterClassExW(WNDCLASSEXW* wc);
     [LibraryImport("user32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)] public static partial nint CreateWindowExW(uint ex, string cls, string name, uint style, int x, int y, int w, int h, nint parent, nint menu, nint inst, nint p);
     [LibraryImport("user32.dll")] public static partial nint DefWindowProcW(nint h, uint msg, nint w, nint l);
+    [LibraryImport("user32.dll")] public static partial nint SendMessageW(nint h, uint msg, nint w, nint l);
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool UnregisterClassW(string cls, nint inst);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool DestroyWindow(nint h);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool DestroyIcon(nint h);
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)] public static partial uint RegisterWindowMessageW(string s);
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)] public static partial nint LoadImageW(nint inst, string name, uint type, int cx, int cy, uint flags);
     [LibraryImport("user32.dll")] public static partial int GetSystemMetrics(int i);
+    [LibraryImport("user32.dll")] public static partial nuint SetTimer(nint h, nuint id, uint ms, nint proc);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool KillTimer(nint h, nuint id);
     [LibraryImport("user32.dll")] public static partial nint CreatePopupMenu();
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool AppendMenuW(nint m, uint flags, nuint id, string text);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool DestroyMenu(nint m);

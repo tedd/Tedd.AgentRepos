@@ -84,6 +84,21 @@ public sealed class StatusTests : IDisposable
         Assert.Equal((34, WorkingState.MaxIgnored), (m.Work!.IgnoredTotal, m.Work.Ignored.Count));
     }
 
+    [Theory] [InlineData("2")] [InlineData("4")]
+    public async Task Changed_files_that_git_does_not_look_at(string version)
+    {
+        string[] files = ["conf/a.json", "conf/b.json", "conf/gone.json", "conf/same.json", "conf/ünï.json", "z.txt"];
+        _repo.Commit("files", [.. files.Select(f => (f, "1"))]);
+        _repo.Run("update-index", "--index-version", version);
+        _repo.Run("update-index", "--skip-worktree", "conf/a.json", "conf/gone.json", "conf/same.json"); _repo.Run("update-index", "--assume-unchanged", "conf/b.json", "conf/ünï.json");
+        Assert.Equal(0, (await Main()).Work!.IgnoredTotal);
+        foreach (var f in (string[])["conf/a.json", "conf/b.json", "conf/ünï.json"]) _repo.Write(f, "changed");
+        File.Delete(Path.Combine(_repo.Path, "conf/gone.json"));
+        var w = (await Main()).Work!;
+        Assert.Equal((0, 3), (w.Total, w.IgnoredTotal));                                               // git sees nothing
+        Assert.Equal(["conf/a.json", "conf/b.json", "conf/ünï.json"], w.Ignored);
+    }
+
     [Theory]
     [InlineData("src/App/bin/", true)] [InlineData("bin/readme.txt", true)] [InlineData("a/x.LOG", true)] [InlineData(".claude/settings.local.json", true)]
     [InlineData(".env", false)] [InlineData("out/", false)] [InlineData("log", false)] [InlineData("binary/", false)] [InlineData(".log", false)] [InlineData("results.json", false)]

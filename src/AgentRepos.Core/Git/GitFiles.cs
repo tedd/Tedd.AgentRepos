@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -485,6 +486,45 @@ internal static partial class GitFiles
             catch (DirectoryNotFoundException) { }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return true; }
         return false;
+    }
+
+    /// <summary>
+    /// Files that the user or an agent marked with "git update-index --skip-worktree" or "--assume-unchanged", with their size and write time at the last
+    /// check. git status leaves out their changes. Reads the index file, because "git ls-files -v" would be one more process for each worktree.
+    /// </summary>
+    public static List<(string Path, uint Size, uint WrittenAt)> ReadUnchecked(string indexFile, int oidBytes)
+    {
+        var res = new List<(string, uint, uint)>();
+        try
+        {
+            using var fs = new FileStream(indexFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1); // git replaces the file at any time
+            var bytes = new byte[fs.Length]; fs.ReadExactly(bytes);
+            ReadOnlySpan<byte> all = bytes;
+            static uint Int(ReadOnlySpan<byte> s) => BinaryPrimitives.ReadUInt32BigEndian(s);
+            var version = Int(all[4..]);
+            if (!all.StartsWith("DIRC"u8) || version is < 2 or > 4) return res;
+            var name = new List<byte>(); // version 4 stores only the difference to the name before
+            int at = 12;
+            for (uint n = Int(all[8..]); n > 0; n--)
+            {
+                var e = all[at..]; int size = 40 + oidBytes;
+                int flags = BinaryPrimitives.ReadUInt16BigEndian(e[size..]); size += 2;
+                int more = (flags & 0x4000) != 0 ? BinaryPrimitives.ReadUInt16BigEndian(e[size..]) : 0; if ((flags & 0x4000) != 0) size += 2;
+                if (version == 4)
+                {
+                    int b = e[size++], cut = b & 127;
+                    while ((b & 128) != 0) { b = e[size++]; cut = ((cut + 1) << 7) | (b & 127); }
+                    name.RemoveRange(name.Count - cut, cut);
+                }
+                int length = e[size..].IndexOf((byte)0);
+                bool marked = (flags & 0x8000) != 0 || (more & 0x4000) != 0;
+                if (version == 4) name.AddRange(e.Slice(size, length));
+                if (marked) res.Add((Encoding.UTF8.GetString(version == 4 ? CollectionsMarshal.AsSpan(name) : e.Slice(size, length)), Int(e[36..]), Int(e[8..])));
+                at += version == 4 ? size + length + 1 : (size + length + 8) & ~7;
+            }
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException or IndexOutOfRangeException) { }
+        return res;
     }
 
     /// <summary>Null when the file does not exist.</summary>

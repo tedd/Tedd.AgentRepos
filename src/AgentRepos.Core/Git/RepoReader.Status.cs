@@ -60,10 +60,26 @@ public sealed partial class RepoReader
         {
             var r = await _git.RunAsync(w.Path, args, env: env, background: background, lowIntegrity: split, ct: ct).ConfigureAwait(false);
             if (!r.Ok) throw GitFailedException.Of(args, r);
-            var work = ParseStatus(r.Out, w.Path, nested);
+            var work = AddUnchecked(ParseStatus(r.Out, w.Path, nested), w, at.GitDir);
             return (work, GapIn(r.Err) ?? (filters.Count > 0 && work.Modified > 0 ? "the repository names its own filter programs. AgentRepos does not start them, so a file can be in the list that has no change." : null));
         }
         finally { if (Directory.Exists(lfs)) MergeDetector.Delete(lfs); }
+    }
+
+    readonly ConcurrentDictionary<string, (DateTime, long, List<(string Path, uint Size, uint WrittenAt)> Files)> _unchecked = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>A sparse checkout marks each file that is not in the folder. More than this are not looked at.</summary>
+    const int MaxUnchecked = 1000;
+
+    /// <summary>Adds changed files that git does not look at to the ignored ones: "git worktree remove" deletes both without a question.</summary>
+    WorkingState AddUnchecked(WorkingState work, WorktreeInfo w, string gitDir)
+    {
+        var index = new FileInfo(Path.Combine(gitDir, "index"));
+        if (!index.Exists) return work;
+        if (!_unchecked.TryGetValue(gitDir, out var known) || (known.Item1, known.Item2) != (index.LastWriteTimeUtc, index.Length))
+            _unchecked[gitDir] = known = (index.LastWriteTimeUtc, index.Length, GitFiles.ReadUnchecked(index.FullName, w.Head.Length == 64 ? 32 : 20));
+        var changed = known.Files.Take(MaxUnchecked).Where(f => new FileInfo(Path.Combine(w.Path, f.Path)) is { Exists: true } now
+            && ((uint)now.Length != f.Size || (uint)new DateTimeOffset(now.LastWriteTimeUtc).ToUnixTimeSeconds() != f.WrittenAt)).Select(f => f.Path).ToList();
+        return changed.Count == 0 ? work : work with { Ignored = [.. changed.Concat(work.Ignored).Take(WorkingState.MaxIgnored)], IgnoredTotal = work.IgnoredTotal + changed.Count };
     }
 
     static string? GapIn(string warnings)

@@ -331,7 +331,7 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
     void CleanUp()
     {
         if (Interlocked.Exchange(ref _cleaned, 1) != 0 || !Directory.Exists(scratchFolder)) return;
-        foreach (var d in Directory.EnumerateDirectories(scratchFolder, "*-*").ToList())
+        foreach (var d in Directory.EnumerateDirectories(scratchFolder, "merge-*").Concat(Directory.EnumerateDirectories(scratchFolder, "lfs-*")).ToList())
             if (Directory.GetCreationTimeUtc(d) < DateTime.UtcNow.AddDays(-1)) Delete(d);
     }
 

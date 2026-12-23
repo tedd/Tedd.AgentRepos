@@ -76,11 +76,13 @@ public sealed partial class RepoReader
         return res;
     }
 
-    /// <summary>Null: the folder is a good worktree, or a submodule.</summary>
+    /// <summary>Null: the folder is a good worktree, or a submodule, or its repository is in WSL or on another computer and so not known.</summary>
     static string? OrphanReason(string folder, string dotGitFile, out string? target)
     {
-        target = GitFiles.TargetOf(dotGitFile) is { } t ? PathNorm.Native(t) : null;
+        target = GitFiles.TargetOf(dotGitFile);
         if (target is null) return "The .git file is damaged.";
+        if (target[0] == '/' || GitFiles.IsElsewhere(target, folder)) return null;
+        target = PathNorm.Native(target);
         var admins = Path.GetDirectoryName(target);
         bool isWorktree = Path.GetFileName(admins) == "worktrees";
         if (!Directory.Exists(target))
@@ -90,7 +92,8 @@ public sealed partial class RepoReader
         }
         if (GitFiles.WorktreeOf(target) is not { } listed) return isWorktree ? $"The entry in the repository {MainOf(Path.GetDirectoryName(admins)!)} is damaged." : null;
         // Two folders can name the same entry, for example after a copy. git knows only the one that the entry names.
-        return PathNorm.Key(listed) == PathNorm.Key(folder) || PathNorm.Key(GitFiles.FinalPath(listed)) == PathNorm.Key(GitFiles.FinalPath(folder)) ? null
+        bool canLook = listed[0] != '/' && !GitFiles.IsElsewhere(listed, folder);
+        return PathNorm.Key(listed) == PathNorm.Key(folder) || canLook && PathNorm.Key(GitFiles.FinalPath(listed)) == PathNorm.Key(GitFiles.FinalPath(folder)) ? null
             : $"The repository {MainOf(Path.GetDirectoryName(admins)!)} lists {listed} for this worktree, not this folder.";
     }
 

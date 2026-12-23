@@ -43,6 +43,8 @@ public sealed class FolderTests : IDisposable
         Move("root/id3/moved", "root/id3/new-name");
         foreach (var f in Directory.EnumerateFiles(_dir["gone"], "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
         Directory.Delete(_dir["gone"], true);
+        // Not known, because the app does not look there
+        _dir.Write("root/id7/.git", "gitdir: //server.invalid/share/repo/.git/worktrees/x"); _dir.Write("root/id8/.git", "gitdir: /home/person/repo/.git/worktrees/x");
         _dir.Write("root/id5/.codex-worktree-name", ""); _dir.Write("root/id6/x/.git", "no text of git"); _dir.Write("root/1/2/3/4/.git", "gitdir: D:/nothing/.git/worktrees/x");
         _ = new GitRepo(_dir, "root/repo"); _dir.Write("root/repo/sub/.git", "gitdir: D:/nothing/.git/worktrees/x");
         var time = new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc); File.SetLastWriteTimeUtc(_dir["root/id2/pruned/a.txt"], time);
@@ -97,6 +99,7 @@ public sealed class ReadOnlyTests : IDisposable
         foreach (var n in (string[])["squash", "open", "conflict"]) { r.Run("switch", "-q", "-c", n, "main"); r.Commit(n + "1", (n == "conflict" ? "a.txt" : n + ".txt", n)); r.Commit(n + "2", (n + "2.txt", n)); }
         r.Run("switch", "-q", "main"); r.Run("merge", "-q", "--squash", "squash"); r.Commit("squash", ("a.txt", "0\n"));
         r.Run("worktree", "add", "-q", "-b", "wt", "../wt"); r.Run("worktree", "add", "-q", "--detach", "../det"); r.CommitIn(_dir["det"], "d", ("d.txt", "1"));
+        r.CommitIn(_dir["wt"], "lost", ("lost.txt", "1")); r.RunIn(_dir["wt"], "reset", "-q", "--hard", "main");
         r.Write("b.txt", "2\n"); r.Run("stash", "-q"); r.Write("b.txt", "3\n"); r.Write("new/n.txt", "1");
         // The index has other times now. A plain "git status" would write the index.
         foreach (var f in (string[])[Path.Combine(r.Path, "a.txt"), _dir["wt/a.txt"]]) File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddSeconds(-30));
@@ -118,6 +121,7 @@ public sealed class ReadOnlyTests : IDisposable
         s = await reader.ResolveMergesAsync(config, s, cache, Ct);
         s = await reader.ReadAsync(config, s, RefreshScope.Everything, cache, Ct);
         Assert.Equal([MergeState.NotMerged, MergeState.NotMerged, MergeState.MergedBySquash], new[] { "conflict", "open", "squash" }.Select(n => s.Branches.Single(b => b.Name == n).Merge));
+        Assert.Equal(1, s.Branches.Single(b => b.Name == "wt").DroppedCommits);
         await reader.ReadOpenCommitsAsync(s, Ct); await reader.ReadCommitsAsync(s, s.Branches[0].Tip, 10, Ct);
         await reader.FindRepositoriesAsync(_dir.Path, 3, Ct); await reader.FindTrackedNoiseAsync(r.Path, NoiseFolders.Default, Ct); reader.FindOrphans([(_dir.Path, null)], Ct);
         Assert.Contains("merge-tree", calls); Assert.Contains("status", calls);

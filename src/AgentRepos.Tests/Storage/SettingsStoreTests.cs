@@ -148,4 +148,25 @@ public sealed class SettingsStoreTests : IDisposable
         File.WriteAllText(_file, "");
         Assert.Equal(2, new SettingsStore(_file).Current.Repos.Count);
     }
+
+    // ---------- the end of the app ----------
+
+    [Fact]
+    public void The_end_of_the_app_saves_a_change_that_waits()
+    {
+        var s = new SettingsStore(_file, TimeSpan.FromHours(1));
+        s.Update(x => x with { IdleHours = 72 });
+        using (new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            s.Update(Dark);
+            // Still locked: the end of the app does not wait long
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            s.Flush();
+            Assert.InRange(clock.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(10));
+            Assert.NotNull(s.SaveProblem);
+        }
+        s.Flush();
+        Assert.Null(s.SaveProblem);
+        Assert.Equal("dark", new SettingsStore(_file).Current.Theme);
+    }
 }

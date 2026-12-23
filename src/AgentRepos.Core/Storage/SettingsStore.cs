@@ -147,4 +147,15 @@ public sealed class SettingsStore
         }
         Changed?.Invoke(now, now);
     }
+
+    /// <summary>For the end of the app: tries for about one second to save a change that still waits.</summary>
+    public void Flush()
+    {
+        lock (_lock)
+        {
+            if (_saveProblem is null) return;
+            Save(tries: 25);
+            if (_saveProblem is not null) AppLog.Warn("settings", "The app ends, and the last change of the settings is not saved.");
+        }
+    }
 }

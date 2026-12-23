@@ -171,6 +171,18 @@ public sealed class TrackerEngineTests : IDisposable
     }
 
     [Fact]
+    public async Task A_repository_that_was_added_while_the_file_was_locked_is_still_there_after_the_end_of_the_app()
+    {
+        await using (var e = Create())
+        {
+            using (new FileStream(_dir["settings.json"], FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                Assert.Equal(1, (await e.AddReposAsync([@"D:\Code\new-one"], TestContext.Current.CancellationToken)).Added);
+            Assert.NotNull(e.Settings.SaveProblem);
+        }
+        Assert.Contains(new SettingsStore(_dir["settings.json"]).Current.Repos, r => r.Path == @"D:\Code\new-one");
+    }
+
+    [Fact]
     public async Task Details_join_the_branch_and_its_worktree()
     {
         await using var e = Create();

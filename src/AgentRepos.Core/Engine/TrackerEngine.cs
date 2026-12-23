@@ -168,6 +168,7 @@ public sealed partial class TrackerEngine : IAsyncDisposable
         if (_stop.IsCancellationRequested) return;
         Settings.Changed -= OnSettingsChanged;
         Index.ConversationsChanged -= OnConversationsChanged;
+        Try("settings", Settings.Flush); // first, because nothing else can give them again
         Try("save", () => SaveState(force: true));
         await _stop.CancelAsync();
         try { await _monitor.DisposeAsync(); } catch (Exception e) { AppLog.Error("stop", e); }

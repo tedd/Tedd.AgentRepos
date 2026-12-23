@@ -128,6 +128,9 @@ sealed class EngineHarness : IDisposable
     };
     static TimeSpan Ms(int n) => TimeSpan.FromMilliseconds(n);
 
+    /// <summary>Instead of the folders of the user, which no test may read.</summary>
+    public static AgentPaths Home(TestFolder dir) => new(dir["home"], dir["home/roaming"], dir["home/local"]);
+
     public readonly TestFolder Dir = new();
     public FakeMonitor Monitor = new();
     public readonly FakeReader Git = new();
@@ -141,7 +144,7 @@ sealed class EngineHarness : IDisposable
     {
         var settings = new SettingsStore(Dir["data/settings.json"]);
         if (settings.Current.Repos.Count == 0) settings.Update(s => s with { Repos = [.. Git.Disk.Values.OrderBy(d => d.RepoId).Select(d => new RepoConfig { Id = d.RepoId, Path = d.Path })] });
-        var e = new TrackerEngine(settings, new IndexStore(Dir["data/index.db"]), Git, Monitor, Attributor, Sources, times ?? Quick);
+        var e = new TrackerEngine(settings, new IndexStore(Dir["data/index.db"]), Git, Monitor, Attributor, Sources, times ?? Quick, Home(Dir));
         e.NoticeRaised += Notices.Enqueue;
         return e;
     }

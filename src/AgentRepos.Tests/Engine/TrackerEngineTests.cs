@@ -50,7 +50,7 @@ public sealed class TrackerEngineTests : IDisposable
     {
         var settings = new SettingsStore(_dir["settings.json"]);
         if (settings.Current.Repos.Count == 0) settings.Update(_ => DemoData.Settings);
-        return new(settings, new IndexStore(_dir["index.db"]), _git, _monitor, new Attributor(), DemoData.Sources, EngineHarness.Quick);
+        return new(settings, new IndexStore(_dir["index.db"]), _git, _monitor, new Attributor(), DemoData.Sources, EngineHarness.Quick, EngineHarness.Home(_dir));
     }
 
     static async Task Until(Func<bool> done, string what)

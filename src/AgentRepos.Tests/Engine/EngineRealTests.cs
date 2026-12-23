@@ -22,7 +22,7 @@ public sealed class EngineRealTests : IDisposable
         var settings = new SettingsStore(_dir["data/settings.json"]);
         if (settings.Current.Repos.Count == 0) settings.Update(s => s with { Repos = [.. repos] });
         var index = new IndexStore(_dir["data/index.db"]);
-        var e = new TrackerEngine(settings, index, GitRepo.Reader(_dir), new ChangeMonitor(index), new Attributor(), [], Quick with { Notice = TimeSpan.FromSeconds(1), CatchUp = TimeSpan.FromSeconds(6) });
+        var e = new TrackerEngine(settings, index, GitRepo.Reader(_dir), new ChangeMonitor(index), new Attributor(), [], Quick with { Notice = TimeSpan.FromSeconds(1), CatchUp = TimeSpan.FromSeconds(6) }, Home(_dir));
         e.NoticeRaised += _notices.Enqueue;
         return e;
     }

@@ -25,6 +25,7 @@ public sealed partial class TrackerEngine : IAsyncDisposable
     readonly IChangeMonitor _monitor;
     readonly IAttributor _attributor;
     readonly EngineTimes _times;
+    readonly AgentPaths _paths;
     readonly CancellationTokenSource _stop = new();
     readonly ConcurrentDictionary<string, RepoEntry> _repos = new();
     readonly SemaphoreSlim _scanGate = new(3), _resolveGate = new(1), _targetsGate = new(1);
@@ -81,11 +82,11 @@ public sealed partial class TrackerEngine : IAsyncDisposable
     sealed record CachedRepo(int Version, DateTimeOffset LastFull, RepoSnapshot Snapshot, Dictionary<string, ItemAttribution> Attribution);
 
     public TrackerEngine(SettingsStore settings, IndexStore index, IRepoReader git, IChangeMonitor monitor, IAttributor attributor, IReadOnlyList<IAgentSource> sources)
-        : this(settings, index, git, monitor, attributor, sources, new()) { }
+        : this(settings, index, git, monitor, attributor, sources, new(), AgentPaths.Current) { }
 
-    internal TrackerEngine(SettingsStore settings, IndexStore index, IRepoReader git, IChangeMonitor monitor, IAttributor attributor, IReadOnlyList<IAgentSource> sources, EngineTimes times)
+    internal TrackerEngine(SettingsStore settings, IndexStore index, IRepoReader git, IChangeMonitor monitor, IAttributor attributor, IReadOnlyList<IAgentSource> sources, EngineTimes times, AgentPaths paths)
     {
-        Settings = settings; Index = index; _git = git; _monitor = monitor; _attributor = attributor; _times = times; _retry = new(times.Retry);
+        Settings = settings; Index = index; _git = git; _monitor = monitor; _attributor = attributor; _times = times; _paths = paths; _retry = new(times.Retry);
         _raise = new("ui", TimeSpan.FromMilliseconds(120), () => { Changed?.Invoke(); return Task.CompletedTask; }, _stop.Token);
         _targets = new("monitor", TimeSpan.FromMilliseconds(400), UpdateTargetsAsync, _stop.Token);
         _todoRun = new("todo", TimeSpan.FromMilliseconds(250), () => { BuildTodo(); return Task.CompletedTask; }, _stop.Token);
@@ -563,12 +564,11 @@ public sealed partial class TrackerEngine : IAsyncDisposable
 
     void FindOrphans()
     {
-        var p = AgentPaths.Current;
         var roots = new List<(string, string?)>
         {
-            (Path.Combine(p.UserProfile, ".codex", "worktrees"), AgentIds.Codex),
-            (Path.Combine(p.UserProfile, ".cursor", "worktrees"), AgentIds.Cursor),
-            (Path.Combine(p.UserProfile, ".gemini", "antigravity", "worktrees"), AgentIds.Antigravity)
+            (Path.Combine(_paths.UserProfile, ".codex", "worktrees"), AgentIds.Codex),
+            (Path.Combine(_paths.UserProfile, ".cursor", "worktrees"), AgentIds.Cursor),
+            (Path.Combine(_paths.UserProfile, ".gemini", "antigravity", "worktrees"), AgentIds.Antigravity)
         };
         foreach (var e in Active()) if (HasData(e.View.Snapshot)) roots.Add((Path.Combine(e.View.Snapshot.Path, ".claude", "worktrees"), AgentIds.Claude));
         _orphans = _git.FindOrphans(roots, _stop.Token);

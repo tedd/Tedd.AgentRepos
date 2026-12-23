@@ -350,6 +350,7 @@ public sealed class EngineScanTests : IDisposable
     {
         await using var e = await _h.StartAsync();
         await Until(() => _h.Git.OrphanRoots.Count == 1, "first search");
+        Assert.All(_h.Git.OrphanRoots.Last(), r => Assert.StartsWith(_h.Dir.Path, r)); // no test reads the folders of the user
         await QuietAsync();
         Assert.Single(_h.Git.OrphanRoots);
         _h.Add("r1");

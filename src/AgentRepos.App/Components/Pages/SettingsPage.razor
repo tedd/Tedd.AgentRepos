@@ -77,7 +77,7 @@
                 @Option("New branch", S.Notifications.BranchCreated, (n, v) => n with { BranchCreated = v })
                 @Option("New worktree", S.Notifications.WorktreeCreated, (n, v) => n with { WorktreeCreated = v })
                 @Option("New commits, push or merge", S.Notifications.BranchUpdated, (n, v) => n with { BranchUpdated = v })
-                @Option("Uncommitted work in a worktree", S.Notifications.WorktreeUpdated, (n, v) => n with { WorktreeUpdated = v })
+                @Option("Uncommitted files, or commits without a branch, in a worktree", S.Notifications.WorktreeUpdated, (n, v) => n with { WorktreeUpdated = v })
                 @Option("Branch or worktree removed", S.Notifications.Removed, (n, v) => n with { Removed = v })
             </div>
             <p class="dim">Changes of the same repository come in one pop-up. Repeated updates of the same item come at most every 10 minutes.</p>

@@ -239,7 +239,8 @@ public sealed class SnapshotDifferTests
     public void Removed_item_tells_how_to_find_commits_that_only_its_log_had()
     {
         const string tip = "0123456789abcdef";
-        Assert.Equal("BranchDeleted x (No own commits, a reset removed 2 commits, last of them 0123456789)", Show(Diff(S([B("x", merge: MergeState.NoCommits) with { DroppedTip = tip, DroppedCommits = 2 }]), S([]))));
+        Assert.Equal("BranchDeleted x (No own commits, a reset removed 2 commits, last removed commit 0123456789)", Show(Diff(S([B("x", merge: MergeState.NoCommits) with { DroppedTip = tip, DroppedCommits = 2 }]), S([]))));
+        Assert.Equal("BranchDeleted x (last commit fedcba9876, last removed commit 0123456789)", Show(Diff(S([B("x", "fedcba9876543210", MergeState.Checking, 1, 1) with { DroppedTip = tip }]), S([]))));
         Assert.Equal("WorktreeRemoved w (no branch, it moved away from 2 commits, last commit 0123456789)", Show(Diff(S([], W("w", null) with { DroppedTip = tip, DroppedCommits = 2 }), S([]))));
     }
 

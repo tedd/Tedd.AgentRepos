@@ -113,10 +113,19 @@ public static class SnapshotDiffer
             foreach (var g in gone.Values) Deleted(g);
         }
 
-        void Deleted(BranchInfo b) =>
-            Add(ActivityKind.BranchDeleted, b.Key, b.Name, b.IsLocalBranch ? LocalBranch : b.Merge == MergeState.Checking ? null
+        void Deleted(BranchInfo b)
+        {
+            var parts = new List<string>();
+            if (b.IsLocalBranch) parts.Add(LocalBranch);
+            else
+            {
+                if (b.Merge != MergeState.Checking) parts.Add(ItemText.BranchState(b));
                 // The short id is all that is needed to get the commits back.
-                : ItemText.BranchState(b) + (b.Merge is MergeState.NotMerged or MergeState.Unrelated && ItemText.OwnUnpushed(b) > 0 ? ", last commit " + ItemText.ShortId(b.Tip) : "") + (b.DroppedTip is { } lost ? ", last of them " + ItemText.ShortId(lost) : ""), null, b.Key);
+                if (b.Merge is MergeState.NotMerged or MergeState.Unrelated or MergeState.Checking && ItemText.OwnUnpushed(b) > 0) parts.Add("last commit " + ItemText.ShortId(b.Tip));
+                if (b.DroppedTip is { } lost) parts.Add("last removed commit " + ItemText.ShortId(lost));
+            }
+            Add(ActivityKind.BranchDeleted, b.Key, b.Name, parts.Count == 0 ? null : string.Join(", ", parts), null, b.Key);
+        }
 
         static string Lost(int count, string last) => ItemText.Count(Math.Max(1, count), "commit") + ", last commit " + ItemText.ShortId(last);
 

@@ -1,0 +1,294 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using AgentRepos.Core.Model;
+
+namespace AgentRepos.Core.Git;
+
+public sealed partial class RepoReader
+{
+    const string Heads = "refs/heads/", Origin = "refs/remotes/origin/", Snapshots = "refs/codex/snapshots/";
+
+    /// <summary>One local branch of the user: its name and the tips of refs/heads/X and refs/remotes/origin/X that exist.</summary>
+    sealed record LocalBranch(string Name, string? Head, string? Remote)
+    {
+        public IEnumerable<string> Tips => new[] { Head, Remote }.OfType<string>().Distinct();
+    }
+
+    /// <param name="Oids">All branches, remote branches and tags: full name to object id.</param>
+    /// <param name="Text">The raw answer of git. The same text means that no ref moved.</param>
+    sealed record RefList(Dictionary<string, string> Oids, List<BranchInfo> Branches, List<HiddenWork> Snapshots, string? OriginHead, string Text);
+
+    /// <summary>Numbers that need a walk through the history. They stay valid while no ref moves.</summary>
+    /// <param name="AheadBehind">Branch name to (ahead, behind) for each tip of the local branches.</param>
+    sealed record RefFacts(string Key, Dictionary<string, Dictionary<string, (int Ahead, int Behind)>> AheadBehind, Dictionary<string, int> Unpushed, Dictionary<string, int> Unique);
+
+    readonly ConcurrentDictionary<string, RefFacts> _facts = new();
+
+    /// <summary>One process for all refs. Never --all or all refs: Codex keeps thousands of its own below refs/codex.</summary>
+    async Task<RefList> ReadRefsAsync(GitLayout at, CancellationToken ct)
+    {
+        const string format = "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(symref)%00%(committerdate:unix)%00%(upstream)%00%(authorname)%00%(authoremail:trim)%00%(contents:subject)";
+        var text = await _git.ReadAsync(WorkDir(at), ["for-each-ref", format, "refs/heads", "refs/remotes", "refs/tags", "refs/codex/snapshots"], ct: ct).ConfigureAwait(false);
+        var oids = new Dictionary<string, string>(StringComparer.Ordinal);
+        var branches = new List<BranchInfo>(); var snapshots = new List<HiddenWork>(); string? originHead = null;
+        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var f = line.Split('\0');
+            if (f.Length < 9) continue;
+            var (name, oid) = (f[0], f[1]);
+            if (name.StartsWith(Snapshots, StringComparison.Ordinal))
+            {
+                if (f[2] == "commit") snapshots.Add(new(name, oid, GitFiles.Unix(f[4]), f[8], 0)); // others can be trees
+                continue;
+            }
+            if (f[3].Length > 0 && name.StartsWith("refs/remotes/", StringComparison.Ordinal)) { if (name == Origin + "HEAD") originHead = f[3]; continue; }
+            oids[name] = oid;
+            if (name.StartsWith(Heads, StringComparison.Ordinal))
+                branches.Add(new() { Name = name[Heads.Length..], Tip = oid, TipDate = GitFiles.Unix(f[4]), Upstream = f[5].Length == 0 ? null : f[5], TipAuthor = f[6], TipAuthorEmail = f[7], TipSubject = f[8] });
+        }
+        // git prints the upstream also when it is gone. %(upstream:track) would tell, but it counts commits for each branch.
+        for (int i = 0; i < branches.Count; i++)
+            if (branches[i].Upstream is { } u && !oids.ContainsKey(u)) branches[i] = branches[i] with { UpstreamGone = true };
+        return new(oids, branches.Select(b => b.Upstream is null ? b : b with { Upstream = ShortName(b.Upstream) }).ToList(), snapshots, originHead, text);
+    }
+
+    static string ShortName(string name) => name.StartsWith("refs/remotes/", StringComparison.Ordinal) ? name[13..] : name.StartsWith(Heads, StringComparison.Ordinal) ? name[Heads.Length..] : name;
+
+    /// <summary>For a repository that git refuses to read.</summary>
+    static RefList RefsFromFiles(GitLayout at)
+    {
+        var oids = GitFiles.ReadRefs(at.CommonDir, "refs/");
+        var branches = oids.Where(r => r.Key.StartsWith(Heads, StringComparison.Ordinal)).OrderBy(r => r.Key, StringComparer.Ordinal).Select(r => new BranchInfo { Name = r.Key[Heads.Length..], Tip = r.Value }).ToList();
+        return new(oids, branches, [], GitFiles.SymbolicRef(at.CommonDir, Origin + "HEAD"), "");
+    }
+
+    /// <summary>main, else the default branch of origin, else master, else the branch of the main checkout. Null: the repository has no commits.</summary>
+    static string? AutomaticLocalBranch(Dictionary<string, string> oids, string? originHead, string? mainCheckout)
+    {
+        var byOrigin = originHead is not null && originHead.StartsWith(Origin, StringComparison.Ordinal) ? originHead[Origin.Length..] : null;
+        return new[] { "main", byOrigin, "master", mainCheckout }.FirstOrDefault(n => n is not null && RefsOf(n).Any(oids.ContainsKey));
+    }
+
+    /// <summary>The configured names that exist, else the automatic one.</summary>
+    static List<LocalBranch> LocalBranchesOf(IEnumerable<string> configured, RefList refs, string? mainCheckout)
+    {
+        LocalBranch? Find(string? n) => n is null ? null : new LocalBranch(n, refs.Oids.GetValueOrDefault(Heads + n), refs.Oids.GetValueOrDefault(Origin + n)) is var l && l.Tips.Any() ? l : null;
+        var list = configured.Select(n => n.Trim()).Distinct().Select(Find).OfType<LocalBranch>().ToList();
+        if (list.Count == 0 && Find(AutomaticLocalBranch(refs.Oids, refs.OriginHead, mainCheckout)) is { } auto) list.Add(auto);
+        return list;
+    }
+
+    async Task<RepoSnapshot> ReadStructureAsync(RepoConfig repo, RepoSnapshot old, GitLayout at, bool readRefs, IMergeCache cache, CancellationToken ct)
+    {
+        var trees = await ReadWorktreesAsync(at, ct).ConfigureAwait(false);
+        // A new worktree usually comes with a new branch, and a detached HEAD needs a count of its commits
+        var known = old.Branches.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
+        var counted = old.Worktrees.Where(w => w.Branch is null).Select(w => w.Head).ToHashSet(StringComparer.Ordinal);
+        readRefs |= trees.Any(t => t.Branch is not null ? !known.Contains(t.Branch) : t.HeadOid is not null && !counted.Contains(t.HeadOid));
+
+        var branches = old.Branches; var local = old.LocalBranches; var hidden = old.Hidden; RefFacts? facts = null; Dictionary<string, BranchBirth>? births = null;
+        if (readRefs)
+        {
+            var refs = await ReadRefsAsync(at, ct).ConfigureAwait(false);
+            var locals = LocalBranchesOf(repo.LocalBranches, refs, trees.FirstOrDefault(t => t.Id.Length == 0)?.Branch);
+            facts = await ReadFactsAsync(at, refs, locals, trees.Select(t => t.HeadOid).OfType<string>(), ct).ConfigureAwait(false);
+            births = await ReadBirthsAsync(at, refs.Branches, ct).ConfigureAwait(false);
+            var before = old.Branches.ToDictionary(b => b.Name, StringComparer.Ordinal);
+            branches = refs.Branches.Select(b => Describe(b, locals, facts, births.GetValueOrDefault(b.Name), before.GetValueOrDefault(b.Name))).ToList();
+            branches = await ApplyVerdictsAsync(at, branches, Targets(locals, facts), cache, ct).ConfigureAwait(false);
+            hidden = refs.Snapshots.Select(h => h with { UniqueCommits = facts.Unique.GetValueOrDefault(h.Oid) }).Where(h => h.UniqueCommits > 0).ToList();
+            local = locals.Select(l => l.Name).ToList();
+        }
+        var worktrees = MakeWorktrees(trees, branches, old, facts);
+        if (births is not null) branches = DateByWorktree(branches, worktrees, births);
+        return old with
+        {
+            RemoteUrl = await RemoteUrlAsync(at, ct).ConfigureAwait(false), RemoteStateAsOf = LastFetch(at, trees),
+            LocalBranches = local, Branches = Attach(branches, worktrees), Worktrees = worktrees, Hidden = hidden
+        };
+    }
+
+    static List<WorktreeInfo> MakeWorktrees(List<WorktreeFiles> trees, IReadOnlyList<BranchInfo> branches, RepoSnapshot old, RefFacts? facts)
+    {
+        var tips = branches.ToDictionary(b => b.Name, b => b.Tip, StringComparer.Ordinal);
+        var before = old.Worktrees.ToDictionary(w => w.Id, StringComparer.OrdinalIgnoreCase);
+        return trees.Select(t =>
+        {
+            var head = t.HeadOid ?? (t.Branch is null ? "" : tips.GetValueOrDefault(t.Branch, ""));
+            // git uses the id again after a removal. The creation time tells the two apart.
+            var same = before.GetValueOrDefault(t.Id) is { } o && o.CreatedAt == t.CreatedAt ? o : null;
+            return new WorktreeInfo
+            {
+                Id = t.Id, Path = t.Path, IsMain = t.Id.Length == 0, Branch = t.Branch, Head = head, Exists = t.Exists, Locked = t.Locked, LockReason = t.LockReason, Operation = t.Operation,
+                CreatedAt = t.CreatedAt, CreatedSource = t.CreatedSource, Work = t.Exists ? same?.Work : null, CodexThreadId = t.CodexThreadId, ClaudeDesktopMark = t.ClaudeDesktopMark,
+                UniqueCommits = t.HeadOid is null ? 0 : facts is not null ? facts.Unique.GetValueOrDefault(t.HeadOid) : old.Worktrees.FirstOrDefault(w => w.Branch is null && w.Head == t.HeadOid)?.UniqueCommits ?? 0,
+            };
+        }).ToList();
+    }
+
+    /// <summary>A branch without a creation line is as old as its worktree, if the rest of its log does not start earlier.</summary>
+    static List<BranchInfo> DateByWorktree(IReadOnlyList<BranchInfo> branches, List<WorktreeInfo> worktrees, Dictionary<string, BranchBirth> births)
+    {
+        var created = worktrees.Where(w => w is { IsMain: false, Branch: not null, CreatedAt: not null }).DistinctBy(w => w.Branch).ToDictionary(w => w.Branch!, w => w.CreatedAt!.Value, StringComparer.Ordinal);
+        return branches.Select(b => b.CreatedAt is null && created.TryGetValue(b.Name, out var t) && !(births.GetValueOrDefault(b.Name)?.FirstEntry < t.AddSeconds(-5))
+            ? b with { CreatedAt = t, CreatedSource = DateSource.WorktreeFolder } : b).ToList();
+    }
+
+    /// <summary>Connects branches with worktrees.</summary>
+    static List<BranchInfo> Attach(IReadOnlyList<BranchInfo> branches, IReadOnlyList<WorktreeInfo> worktrees)
+    {
+        // A branch can be in two worktrees when the user forced it. One with a folder is more useful.
+        var byBranch = worktrees.Where(w => w.Branch is not null).OrderByDescending(w => w.Exists).DistinctBy(w => w.Branch).ToDictionary(w => w.Branch!, StringComparer.Ordinal);
+        return branches.Select(b => b.WorktreeId == byBranch.GetValueOrDefault(b.Name)?.Id ? b : b with { WorktreeId = byBranch.GetValueOrDefault(b.Name)?.Id }).ToList();
+    }
+
+    static BranchInfo Describe(BranchInfo b, List<LocalBranch> locals, RefFacts facts, BranchBirth? birth, BranchInfo? before)
+    {
+        var counts = facts.AheadBehind.GetValueOrDefault(b.Name);
+        (int Ahead, int Behind) To(string tip) => counts is not null && counts.TryGetValue(tip, out var c) ? c : default;
+        b = b with
+        {
+            Unpushed = facts.Unpushed.GetValueOrDefault(b.Tip), CreatedAt = birth?.At, CreatedSource = birth?.At is null ? DateSource.Unknown : DateSource.Reflog,
+            CreatedFrom = birth?.From, FormerNames = birth?.FormerNames ?? []
+        };
+        // gc removes creation lines. What an earlier scan saw is still true.
+        if (b.CreatedAt is null && before is { CreatedAt: not null, CreatedSource: DateSource.Reflog }) b = b with { CreatedAt = before.CreatedAt, CreatedSource = before.CreatedSource, CreatedFrom = before.CreatedFrom, FormerNames = before.FormerNames };
+        if (locals.Count == 0) return b with { Merge = MergeState.NotMerged };
+        // The primary can be local, remote or both. A commit in one of them is in the primary, so take the smaller number.
+        var primary = locals[0].Tips.Select(To).OrderBy(c => c.Ahead).ThenByDescending(c => c.Behind).First();
+        b = b with { Ahead = primary.Ahead, Behind = primary.Behind };
+        if (locals.Any(l => l.Name == b.Name)) return b with { Merge = MergeState.Integration };
+        if (locals.FirstOrDefault(l => l.Tips.Any(t => counts is not null && To(t).Ahead == 0)) is not { } home) return b with { Merge = MergeState.Checking };
+        return JudgeContained(b, birth, home.Name);
+    }
+
+    /// <summary>The branch has nothing that the local branch lacks: it is new and empty, or it is merged. "New" needs a creation line.</summary>
+    static BranchInfo JudgeContained(BranchInfo b, BranchBirth? birth, string home) => birth is { At: not null, HadCommits: false, StartsWithForeignWork: false }
+        ? b with { Merge = MergeState.NoCommits } : b with { Merge = MergeState.Merged, MergedInto = home };
+
+    /// <summary>Two processes, and none when no ref and no detached HEAD moved since the last call.</summary>
+    async Task<RefFacts> ReadFactsAsync(GitLayout at, RefList refs, List<LocalBranch> locals, IEnumerable<string> detached, CancellationToken ct)
+    {
+        var loose = detached.Concat(refs.Snapshots.Select(s => s.Oid)).Distinct().Order(StringComparer.Ordinal).ToList();
+        var bases = locals.SelectMany(l => l.Tips).Distinct().ToList();
+        var shallow = GitFiles.WriteTime(Path.Combine(at.CommonDir, "shallow"))?.UtcTicks;
+        var key = Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes($"{refs.Text}\n{string.Join(' ', loose)}\n{string.Join(' ', bases)}\n{shallow}".AsSpan())));
+        var id = PathNorm.Key(at.CommonDir);
+        if (_facts.TryGetValue(id, out var known) && known.Key == key) return known;
+        var behind = ReadAheadBehindAsync(at, bases, ct);
+        var counts = ReadCountsAsync(at, refs, bases, loose, ct);
+        var (unpushed, unique) = await counts.ConfigureAwait(false);
+        return _facts[id] = new(key, await behind.ConfigureAwait(false), unpushed, unique);
+    }
+
+    async Task<Dictionary<string, Dictionary<string, (int, int)>>> ReadAheadBehindAsync(GitLayout at, List<string> bases, CancellationToken ct)
+    {
+        var res = new Dictionary<string, Dictionary<string, (int, int)>>(StringComparer.Ordinal);
+        if (bases.Count == 0) return res;
+        // Object ids, not names: a name that does not exist makes the whole command fail
+        var o = await _git.ReadAsync(WorkDir(at), ["for-each-ref", "--format=%(refname)" + string.Concat(bases.Select(b => "%00%(ahead-behind:" + b + ")")), "refs/heads"], ct: ct).ConfigureAwait(false);
+        foreach (var line in o.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var f = line.Split('\0');
+            var counts = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
+            for (int i = 0; i < bases.Count && i + 1 < f.Length; i++)
+                if (f[i + 1].Split(' ') is [var a, var b] && int.TryParse(a, CultureInfo.InvariantCulture, out int ahead) && int.TryParse(b, CultureInfo.InvariantCulture, out int back)) counts[bases[i]] = (ahead, back);
+            res[f[0][Heads.Length..]] = counts;
+        }
+        return res;
+    }
+
+    /// <summary>
+    /// Unpushed commits per branch tip, and commits of detached HEADs and snapshots that no branch, remote or tag has.
+    /// One rev-list, then the counting in memory: one process per branch took minutes.
+    /// </summary>
+    async Task<(Dictionary<string, int> Unpushed, Dictionary<string, int> Unique)> ReadCountsAsync(GitLayout at, RefList refs, List<string> bases, List<string> loose, CancellationToken ct)
+    {
+        // Without a remote nothing is pushed. Then only the commits that are on no local branch are of interest.
+        bool hasRemote = refs.Oids.Keys.Any(r => r.StartsWith("refs/remotes/", StringComparison.Ordinal)) || GitFiles.RemoteUrl(at.CommonDir, out _) is not null;
+        var tips = refs.Branches.Select(b => b.Tip).ToList();
+        if (tips.Count == 0 && loose.Count == 0) return ([], []);
+        string[] exclude = hasRemote ? ["--remotes"] : [.. bases];
+        var o = await _git.ReadAsync(WorkDir(at), ["rev-list", "--parents", "--ignore-missing", "--stdin", "--branches", "--tags", "--not", .. exclude, "--"], string.Concat(loose.Select(l => l + "\n")), ct: ct).ConfigureAwait(false);
+        var graph = new CommitGraph(o);
+        var unpushed = tips.Distinct().ToDictionary(t => t, t => graph.Count(t), StringComparer.Ordinal);
+        graph.Remove(tips.Concat(refs.Oids.Where(r => r.Key.StartsWith("refs/tags/", StringComparison.Ordinal)).Select(r => r.Value)));
+        return (unpushed, loose.ToDictionary(l => l, l => graph.Count(l), StringComparer.Ordinal));
+    }
+
+    /// <summary>The answer of "rev-list --parents" with numbers in place of object ids.</summary>
+    sealed class CommitGraph
+    {
+        readonly Dictionary<string, int> _index = new(StringComparer.Ordinal);
+        readonly List<string[]> _parents = [];
+        readonly int[] _seen;
+        readonly Stack<int> _todo = new();
+        int _walk;
+        const int Removed = int.MaxValue;
+
+        public CommitGraph(string text)
+        {
+            foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var x = line.Split(' ');
+                if (_index.TryAdd(x[0], _parents.Count)) _parents.Add(x[1..]);
+            }
+            _seen = new int[_parents.Count];
+        }
+
+        public int Count(string tip) => Walk([tip], ++_walk);
+        public void Remove(IEnumerable<string> tips) => Walk(tips, Removed);
+
+        int Walk(IEnumerable<string> tips, int mark)
+        {
+            int n = 0;
+            void Visit(string oid) { if (_index.TryGetValue(oid, out int i) && _seen[i] != mark && _seen[i] != Removed) { _seen[i] = mark; n++; _todo.Push(i); } }
+            foreach (var t in tips) Visit(t);
+            while (_todo.TryPop(out int c)) foreach (var p in _parents[c]) Visit(p);
+            return n;
+        }
+    }
+
+    async Task<Dictionary<string, BranchBirth>> ReadBirthsAsync(GitLayout at, List<BranchInfo> branches, CancellationToken ct)
+    {
+        if (!at.IsReftable) return branches.ToDictionary(b => b.Name, b => GitFiles.BirthOf(b.Name, GitFiles.ReadBranchLog(at.CommonDir, b.Name)), StringComparer.Ordinal);
+        var logs = new Dictionary<string, List<ReflogEntry>>(StringComparer.Ordinal);
+        var r = await _git.RunAsync(WorkDir(at), ["log", "-g", "--date=unix", "--format=%gD%x00%gs%x00%H", "--branches", "--"], ct: ct).ConfigureAwait(false);
+        foreach (var line in r.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries).Reverse()) // now oldest first
+        {
+            var f = line.Split('\0'); int i = f[0].LastIndexOf("@{", StringComparison.Ordinal);
+            if (f.Length != 3 || i <= 0 || GitFiles.Unix(f[0][(i + 2)..^1]) is not { } t) continue;
+            var name = f[0][..i]; if (name.StartsWith(Heads, StringComparison.Ordinal)) name = name[Heads.Length..];
+            if (!logs.TryGetValue(name, out var log)) logs[name] = log = [];
+            // git does not print the old id here, so the text of the oldest line must tell whether it is the creation
+            bool creation = f[1].StartsWith("branch: Created from", StringComparison.Ordinal) || f[1].StartsWith("commit (initial)", StringComparison.Ordinal) || f[1].StartsWith("clone:", StringComparison.Ordinal) || f[1].EndsWith("storing head", StringComparison.Ordinal);
+            log.Add(new(log.Count > 0 ? log[^1].NewOid : creation ? "0" : "", f[2], t, f[1]));
+        }
+        return logs.ToDictionary(l => l.Key, l => GitFiles.BirthOf(l.Key, l.Value), StringComparer.Ordinal);
+    }
+
+    /// <summary>Branches, creation times and worktrees of a repository that git refuses to read. The merge state stays unknown.</summary>
+    static RepoSnapshot ReadFromFiles(RepoConfig repo, RepoSnapshot snapshot, GitLayout at, string error)
+    {
+        var refs = RefsFromFiles(at);
+        var trees = GitFiles.ReadWorktrees(at);
+        var locals = LocalBranchesOf(repo.LocalBranches, refs, trees.FirstOrDefault(t => t.Id.Length == 0)?.Branch);
+        var branches = refs.Branches.Select(b =>
+        {
+            var birth = GitFiles.BirthOf(b.Name, GitFiles.ReadBranchLog(at.CommonDir, b.Name));
+            b = b with { CreatedAt = birth.At, CreatedSource = birth.At is null ? DateSource.Unknown : DateSource.Reflog, CreatedFrom = birth.From, FormerNames = birth.FormerNames, Merge = MergeState.Checking };
+            if (locals.Any(l => l.Name == b.Name)) return b with { Merge = MergeState.Integration };
+            // Without the history only equal tips can be judged
+            return locals.FirstOrDefault(l => l.Tips.Contains(b.Tip)) is { } home ? JudgeContained(b, birth, home.Name) : b;
+        }).ToList();
+        var worktrees = MakeWorktrees(trees, branches, snapshot with { Worktrees = [] }, null);
+        return snapshot with
+        {
+            State = RepoState.DubiousOwnership, Error = error, LocalBranches = locals.Select(l => l.Name).ToList(), Branches = Attach(branches, worktrees), Worktrees = worktrees, Hidden = [],
+            RemoteUrl = GitFiles.RemoteUrl(at.CommonDir, out _), RemoteStateAsOf = LastFetch(at, trees),
+            Stashes = GitFiles.ReadReflog(Path.Combine(at.CommonDir, "logs", "refs", "stash")).AsEnumerable().Reverse().Select((e, i) => Stash(i, e.NewOid, e.At, e.Message)).ToList()
+        };
+    }
+}

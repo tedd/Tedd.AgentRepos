@@ -1,0 +1,126 @@
+using AgentRepos.Core.Model;
+
+namespace AgentRepos.Core.Git;
+
+public sealed partial class RepoReader
+{
+    /// <summary>A commit to test against, and the name of the local branch that it belongs to.</summary>
+    sealed record MergeTarget(string Name, string Tip);
+
+    /// <summary>The tips of the local branches. When one of refs/heads/X and refs/remotes/origin/X contains the other, only the newer one is needed.</summary>
+    static List<MergeTarget> Targets(List<LocalBranch> locals, RefFacts facts)
+    {
+        var list = new List<MergeTarget>();
+        foreach (var l in locals)
+        {
+            if (l is { Head: { } head, Remote: { } remote } && head != remote && facts.AheadBehind.GetValueOrDefault(l.Name) is { } counts && counts.TryGetValue(remote, out var c))
+            {
+                if (c.Ahead > 0) list.Add(new(l.Name, head));
+                if (c.Behind > 0) list.Add(new(l.Name, remote));
+            }
+            else foreach (var t in l.Tips) list.Add(new(l.Name, t));
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// The key has the name of the local branch. So the cache can tell where the work went, and a verdict for a branch
+    /// that is not a local branch any more does not count.
+    /// </summary>
+    static string CacheKey(string commonKey, string localBranch) => commonKey + "|" + localBranch;
+
+    static bool IsMerged(MergeVerdict? v) => v?.State is MergeState.Merged or MergeState.MergedByRebase or MergeState.MergedBySquash or MergeState.MergedEarlier;
+
+    static BranchInfo Merged(BranchInfo b, MergeVerdict v, string into) => b with
+    {
+        Merge = v.State, MergedInto = into, MergedCommit = v.State is MergeState.MergedBySquash or MergeState.MergedEarlier ? MergeDetector.ExactCommitOf(v) : null, Conflicts = null
+    };
+
+    /// <summary>Settles the branches in state Checking for which the cache has an answer.</summary>
+    async Task<IReadOnlyList<BranchInfo>> ApplyVerdictsAsync(GitLayout at, IReadOnlyList<BranchInfo> branches, List<MergeTarget> targets, IMergeCache cache, CancellationToken ct)
+    {
+        if (targets.Count == 0) return branches;
+        var common = PathNorm.Key(GitFiles.FinalPath(at.CommonDir));
+        var res = branches.ToList();
+        var earlier = new List<(int Index, MergeTarget Target, MergeVerdict Verdict)>();
+        for (int i = 0; i < res.Count; i++)
+        {
+            if (res[i].Merge != MergeState.Checking) continue;
+            var verdicts = targets.Select(t => cache.Get(CacheKey(common, t.Name), res[i].Tip, t.Tip)).ToList();
+            int into = verdicts.FindIndex(IsMerged);
+            if (into >= 0) res[i] = Merged(res[i], verdicts[into]!, targets[into].Name);
+            else if (!verdicts.Contains(null)) res[i] = res[i] with { Merge = verdicts.All(v => v!.State == MergeState.Unrelated) ? MergeState.Unrelated : MergeState.NotMerged, Conflicts = verdicts[0]!.Conflicts };
+            else foreach (var t in targets.DistinctBy(t => t.Name)) if (cache.GetMergedBefore(CacheKey(common, t.Name), res[i].Tip) is { } v) earlier.Add((i, t, v));
+        }
+        // Merged work stays merged while the local branch only moves forward. After a reset the merge can be gone.
+        foreach (var group in earlier.GroupBy(e => e.Target.Name))
+        {
+            var proofs = group.Select(e => MergeDetector.ProofOf(e.Verdict)).OfType<string>().Distinct().ToList();
+            HashSet<string>? lost = [];
+            if (proofs.Count > 0)
+            {
+                var r = await _git.RunAsync(WorkDir(at), ["rev-list", "--stdin", "--not", .. targets.Where(t => t.Name == group.Key).Select(t => t.Tip), "--"], string.Concat(proofs.Select(p => p + "\n")), ct: ct).ConfigureAwait(false);
+                lost = r.Ok ? r.Out.Split('\n').ToHashSet() : null; // fails when a commit does not exist any more: then test again
+            }
+            foreach (var (i, target, v) in group)
+            {
+                var proof = MergeDetector.ProofOf(v);
+                if (res[i].Merge != MergeState.Checking || proof is not null && (lost is null || lost.Contains(proof))) continue;
+                cache.Set(CacheKey(common, target.Name), res[i].Tip, target.Tip, v);
+                res[i] = Merged(res[i], v, target.Name);
+            }
+        }
+        return res;
+    }
+
+    public Task<RepoSnapshot> ResolveMergesAsync(RepoConfig repo, RepoSnapshot snapshot, IMergeCache cache, CancellationToken ct) => Task.Run(async () =>
+    {
+        if (snapshot.State != RepoState.Ok || !snapshot.Branches.Any(b => b.Merge == MergeState.Checking) || GitFiles.Find(snapshot.Path, up: false) is not { } at) return snapshot;
+        try
+        {
+            // The tips again, because a verdict belongs to an exact pair of commits. Costs one process when nothing moved.
+            var refs = await ReadRefsAsync(at, ct).ConfigureAwait(false);
+            var locals = LocalBranchesOf(snapshot.LocalBranches, refs, null);
+            var facts = await ReadFactsAsync(at, refs, locals, snapshot.Worktrees.Where(w => w.Branch is null && w.Head.Length > 0).Select(w => w.Head), ct).ConfigureAwait(false);
+            var targets = Targets(locals, facts);
+            var common = PathNorm.Key(GitFiles.FinalPath(at.CommonDir));
+            var results = new RunCache(cache);
+            var branches = await ApplyVerdictsAsync(at, snapshot.Branches, targets, results, ct).ConfigureAwait(false);
+            foreach (var target in targets)
+            {
+                var key = CacheKey(common, target.Name);
+                var todo = new List<(string Tip, int Ahead)>();
+                foreach (var b in branches.Where(b => b.Merge == MergeState.Checking && results.Get(key, b.Tip, target.Tip) is null).DistinctBy(b => b.Tip))
+                {
+                    int ahead = refs.Oids.GetValueOrDefault(Heads + b.Name) == b.Tip && facts.AheadBehind.GetValueOrDefault(b.Name) is { } c && c.TryGetValue(target.Tip, out var n) ? n.Ahead : Math.Max(1, b.Ahead);
+                    if (ahead == 0) results.SetForThisRun(key, b.Tip, target.Tip, new(MergeState.Merged, null, null)); // merged since the snapshot
+                    else todo.Add((b.Tip, ahead));
+                }
+                await _detector.DetectAsync(WorkDir(at), at.CommonDir, target.Tip, todo, (tip, verdict, store) =>
+                {
+                    if (store) results.Set(key, tip, target.Tip, verdict); else results.SetForThisRun(key, tip, target.Tip, verdict);
+                }, ct).ConfigureAwait(false);
+                // A branch that is in one local branch needs no test against the others
+                branches = await ApplyVerdictsAsync(at, branches, targets, results, ct).ConfigureAwait(false);
+            }
+            return snapshot with { Branches = branches };
+        }
+        catch (Exception x) when (x is not OperationCanceledException)
+        {
+            // The branches stay in state Checking. The next run goes on with what is in the cache.
+            return snapshot with { Error = "The merge test failed: " + Explain(x).Error };
+        }
+    }, ct);
+
+    /// <summary>The cache of the app, and in front of it the results that must not be stored because a test failed.</summary>
+    sealed class RunCache(IMergeCache store) : IMergeCache
+    {
+        readonly Dictionary<(string, string, string), MergeVerdict> _run = [];
+        readonly Lock _lock = new();
+
+        public MergeVerdict? Get(string key, string tip, string baseTip) { lock (_lock) return _run.TryGetValue((key, tip, baseTip), out var v) ? v : store.Get(key, tip, baseTip); }
+        public void Set(string key, string tip, string baseTip, MergeVerdict verdict) { lock (_lock) store.Set(key, tip, baseTip, verdict); }
+        public MergeVerdict? GetMergedBefore(string key, string tip) { lock (_lock) return store.GetMergedBefore(key, tip); }
+        public void SetForThisRun(string key, string tip, string baseTip, MergeVerdict verdict) { lock (_lock) _run[(key, tip, baseTip)] = verdict; }
+    }
+}

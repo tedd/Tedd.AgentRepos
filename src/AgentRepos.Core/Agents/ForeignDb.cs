@@ -4,10 +4,15 @@ using Microsoft.Data.Sqlite;
 namespace AgentRepos.Core.Agents;
 
 /// <summary>
-/// Opens SQLite databases of other programs without a trace. A plain read-only open of a WAL database creates
-/// "-wal" and "-shm" files beside it. With immutable=1 nothing is created, but data in a live WAL is not seen.
-/// Thus: immutable when the WAL is missing or empty and the owner does not run, else read-only.
+/// Opens SQLite databases of other programs. The database and its "-wal" are never changed, and no file is created or deleted.
+/// A plain read-only open of a WAL database creates "-wal" and "-shm" files beside it. With immutable=1 nothing is created, but
+/// data in a live WAL is not seen. Thus: immutable when the WAL is missing or empty and the owner does not run, else read-only.
 /// </summary>
+/// <remarks>
+/// An existing "-shm" can change: every reader of a WAL marks its position there, and after a crash of the owner the first reader
+/// builds it again from "-wal". It has no data, and the owner does the same at its next start. A private copy would avoid this,
+/// but some of these databases have several gigabytes.
+/// </remarks>
 public static class ForeignDb
 {
     /// <param name="ownerRunning">True when the program that owns the database runs. Then its WAL can fill at any time.</param>

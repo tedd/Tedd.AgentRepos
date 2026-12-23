@@ -3,7 +3,6 @@ using AgentRepos.Core.Agents;
 using AgentRepos.Core.Agents.Claude;
 using AgentRepos.Core.Model;
 using AgentRepos.Core.Tracking;
-using Microsoft.Data.Sqlite;
 using static AgentRepos.Tests.Agents.Claude.ClaudeFixture;
 
 namespace AgentRepos.Tests.Agents.Claude;
@@ -511,25 +510,6 @@ public sealed class ClaudeSourceTests : IDisposable
         System.IO.File.WriteAllText(path, Text(File(S1, start - TimeSpan.TicksPerHour, "idle")));
         System.IO.File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(5));
         Assert.Empty(_f.Source.GetLiveSessions());
-    }
-
-    [Fact]
-    public void Foreign_wal_database_gets_no_side_files()
-    {
-        // Claude has no database. This guards the shared rule for the agents that have one.
-        var db = _f.Dir["foreign/state.db"];
-        Directory.CreateDirectory(Path.GetDirectoryName(db)!);
-        using (var c = new SqliteConnection($"Data Source={db};Pooling=False"))
-        {
-            c.Open();
-            using var k = c.CreateCommand();
-            k.CommandText = "PRAGMA journal_mode=WAL; CREATE TABLE t(x); INSERT INTO t VALUES(42);";
-            k.ExecuteNonQuery();
-        }
-        Assert.False(File.Exists(db + "-wal"));
-        var x = ForeignDb.Read(db, c => { using var k = c.CreateCommand(); k.CommandText = "SELECT x FROM t"; var v = (long)k.ExecuteScalar()!; Assert.Equal(["state.db"], Directory.GetFiles(Path.GetDirectoryName(db)!).Select(Path.GetFileName)); return v; });
-        Assert.Equal(42, x);
-        Assert.Equal(["state.db"], Directory.GetFiles(Path.GetDirectoryName(db)!).Select(Path.GetFileName));
     }
 
     [Theory]

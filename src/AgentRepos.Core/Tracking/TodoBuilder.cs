@@ -88,7 +88,7 @@ public static class TodoBuilder
                 worktrees.TryAdd(w.Id, w);
                 var b = w.Branch is null ? null : branches.GetValueOrDefault(w.Branch);
                 Worktree(r, w, b, primary, () => (b?.IsLocalBranch == true ? null : w.Branch) ?? (titles ??= ItemText.WorktreeTitles(s)).GetValueOrDefault(w.Id) ?? w.Id);
-                if (w is { Exists: true, Dirty: true, Branch: { } name } && b?.DroppedTip is null) told.Add(name);
+                if (w is { Exists: true, Dirty: true, Branch: { } name }) told.Add(name);
             }
             var tips = s.Branches.ToLookup(b => b.Tip, b => b.Name, StringComparer.Ordinal);
             foreach (var b in s.Branches) if (!told.Contains(b.Name)) Branch(r, b, b.WorktreeId is null ? null : worktrees.GetValueOrDefault(b.WorktreeId), primary, tips[b.Tip].FirstOrDefault(n => n != b.Name));
@@ -129,7 +129,7 @@ public static class TodoBuilder
             void Item(TodoKind kind, string why, int commits = 0, int rank = 0, bool unmerged = false, Urgency? urgency = null)
             {
                 // Bad news that is added to the text must open a done item again.
-                var tip = string.Concat(kind == TodoKind.DroppedCommits ? "" : w.Head, dropped is null ? "" : "|" + dropped, unknown ? "|?" : away ? "|" + w.Missing : "");
+                var tip = string.Concat(kind == TodoKind.DroppedCommits ? "" : w.Head, dropped is null ? "" : "|" + dropped, w.Dirty && b?.DroppedTip is { } reset ? "|" + reset : "", unknown ? "|?" : away ? "|" + w.Missing : "");
                 Add(r, w.Key, kind, w.IsMain ? ItemText.MainCheckout + " (" + (w.Branch ?? "no branch") + ")" : title(), why, tip, w.Work?.Total ?? 0, kind == TodoKind.StatusUnknown ? w.Work?.ReadAt : w.Work?.NewestChange,
                     busy, last, a, rank, w.Branch, w.Path, commits, w.Exists || away ? risk : null, unmerged, urgency);
             }
@@ -159,8 +159,10 @@ public static class TodoBuilder
                 }
                 else if (b.Merge == MergeState.Checking) why.Append(" The app still checks if the branch is merged.");
                 why.Append(left);
+                // A reset without "--hard" puts the work of the commits back into the files, thus this is one item and not two.
+                if (b?.DroppedTip is { } removed) why.Append(" A reset removed ").Append(Lost(b.DroppedCommits, removed, "no other branch", null, " from the branch")).Append(b.DroppedCommits > 1 ? " Their changes can be in these files." : " Its changes can be in these files.");
                 if (live is not null) why.Append(' ').Append(Session(live));
-                Item(w.IsMain ? TodoKind.MainUncommitted : TodoKind.WorktreeUncommitted, why.ToString(), commits, merged ? 1 : 0, open && b!.DroppedTip is null);
+                Item(w.IsMain ? TodoKind.MainUncommitted : TodoKind.WorktreeUncommitted, why.ToString(), commits, merged ? 1 : 0, open);
                 return;
             }
             var status = !unknown ? "" : w.StatusError is null ? " The folder was not read yet, so it is not known if it has uncommitted files."

@@ -251,9 +251,11 @@ public sealed class TodoBuilderTests
         var i = Assert.Single(Build(Repo([b], [Home(), W("w", "x")])));
         Assert.Equal((TodoKind.DroppedCommits, true), (i.Kind, i.Unmerged));
         Assert.StartsWith("A reset removed 1 commit from the branch, and no other branch, remote or tag has it. The last one is 0123456789. Deleting the branch destroys the last trace of it. The branch also has 3 commits that are not merged, 1 of them only on this computer.", i.Why);
-        // The files in its folder are another fact. The branch is counted once.
-        var both = Build(Repo([b], [Home(), W("w", "x", Dirty(4))]));
-        Assert.Equal([(TodoKind.WorktreeUncommitted, false), (TodoKind.DroppedCommits, true)], both.Select(x => (x.Kind, x.Unmerged)));
+        // A reset without "--hard" puts the work into the files, so uncommitted files and removed commits are one item.
+        var both = Assert.Single(Build(Repo([b], [Home(), W("w", "x", Dirty(4))])));
+        Assert.Equal((TodoKind.WorktreeUncommitted, true), (both.Kind, both.Unmerged));
+        Assert.Contains("A reset removed 1 commit from the branch, and no other branch, remote or tag has it. The last one is 0123456789. Git deletes it later. Its changes can be in these files.", both.Why);
+        Assert.NotEqual(both.Fingerprint, Assert.Single(Build(Repo([b with { DroppedTip = null }], [Home(), W("w", "x", Dirty(4))]))).Fingerprint);
         // Done is for these removed commits. The tip counts only as long as it has work of its own.
         string Print(BranchInfo x) => Build(Repo([x], [Home()])).Single().Fingerprint;
         Assert.NotEqual(Print(b), Print(b with { Tip = "other" }));

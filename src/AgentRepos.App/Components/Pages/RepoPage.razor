@@ -13,11 +13,11 @@ else
             <div class="sub row wrap" style="gap:4px 14px">
                 <span class="cut">@s.Path</span>
                 @if (s.LocalBranches.Count > 0) { <span class="row" style="gap:5px" data-tip="Your local branches\nWork that is in none of them counts as not merged. Change them in Settings."><Icon Name="branch" />@string.Join(", ", s.LocalBranches)</span> }
-                @if (s.RemoteUrl is not null) { <span data-tip="AgentRepos does not contact the server. 'Pushed' and 'merged' are correct as of the last fetch.">Last fetch: @(s.RemoteStateAsOf is null ? "unknown" : Format.Ago(s.RemoteStateAsOf))</span> } else if (s.State == RepoState.Ok) { <span>No remote</span> }
+                @if (s.RemoteUrl is not null) { <span data-tip="AgentRepos does not contact the server. 'Pushed' and 'merged' are correct as of the last fetch. 'git fetch --prune' also removes the copies of branches that were deleted on the server.">Last fetch: @(s.RemoteStateAsOf is null ? "unknown" : Format.Ago(s.RemoteStateAsOf))</span> } else if (s.State == RepoState.Ok) { <span>No remote</span> }
             </div>
         </div>
         @if (Engine.IsScanning(Id)) { <span class="spin" style="margin-top:9px" data-tip="Reading the repository"></span> }
-        <button class="btn" @onclick="() => Desktop.OpenInExplorer(s.Path)"><Icon Name="folder" />Open folder</button>
+        <button class="btn" @onclick="() => Ui.OpenPath(s.Path)"><Icon Name="folder" />Open folder</button>
         <button class="btn square" aria-label="Read again" data-tip="Read again" @onclick="() => Engine.Refresh(Id)"><Icon Name="refresh" /></button>
     </div>
     <div class="body fixed">
@@ -35,20 +35,27 @@ else
         }
         else
         {
+            @if (!_view.Config.Monitored) { <div class="note warning gap"><Icon Name="warning" /><span>This repository is not monitored. You see the state of the last read. <a href="settings">Switch it on in Settings.</a></span></div> }
+            @if (s.Error is not null) { <div class="note warning gap"><Icon Name="warning" /><span>The last read was not complete: @s.Error</span></div> }
+            @if (s is { LocalBranchGuessed: true, LocalBranches: [var guess, ..] } && _view.Config.LocalBranches.Count == 0)
+            {
+                <div class="note warning gap"><Icon Name="warning" /><div class="row wrap grow"><span>@Format.Guessed(guess)</span>
+                    <select id="local-branch" aria-label="Your local branch" @onchange="e => TakeLocal(e.Value as string)"><option value="">Select a branch</option>@foreach (var b in s.Branches.OrderBy(b => b.Name.Count(c => c == '/')).ThenByDescending(b => b.TipDate)) { <option @key="b.Name" value="@b.Name">@b.Name</option> }</select></div></div>
+            }
             <div class="filters">
                 <div class="seg" role="group" aria-label="What to show">
-                    <button aria-pressed="@(Ui.ShowAllBranches ? "false" : "true")" @onclick="() => ShowAll(false)" id="show-attention" data-tip="Open work\nBranches that are not merged, uncommitted files, stashes and commits without a branch.">Open work <span class="faint">@_attention</span></button>
+                    <button aria-pressed="@(Ui.ShowAllBranches ? "false" : "true")" @onclick="() => ShowAll(false)" id="show-attention" data-tip="Open work\nBranches that are not merged, uncommitted files, stashes, commits without a branch, and folders that cannot be read.">Open work <span class="faint">@_attention</span></button>
                     <button aria-pressed="@(Ui.ShowAllBranches ? "true" : "false")" @onclick="() => ShowAll(true)" id="show-all">All <span class="faint">@_total</span></button>
                 </div>
                 @if (_agents.Count > 1) { <AgentPicker Agents="_agents" Selected="_pick" SelectedChanged="p => { _pick = p; Build(); }" /> }
                 <div class="search grow" style="max-width:320px"><Icon Name="search" /><input type="search" spellcheck="false" data-search placeholder="Find a branch or folder" aria-label="Find a branch or folder" @bind="_text" @bind:event="oninput" @bind:after="Build" /></div>
             </div>
             <div class="card treebox">
-                <div class="treehead"><span>Branch or worktree</span><span>Uncommitted</span><span data-tip="Commits that are not in your local branches">Not merged</span><span data-tip="Commits that no remote has">Not pushed</span><span>Last change</span><span></span></div>
+                <div class="treehead"><span>Branch or worktree</span><span data-tip="Uncommitted\nFiles that are not in a commit"><Icon Name="file" /><span class="unit">Uncommitted</span></span><span data-tip="Not merged\nCommits that are not in your local branches"><Icon Name="branch" /><span class="unit">Not merged</span></span><span data-tip="Not pushed\nCommits that no remote has"><Icon Name="push" /><span class="unit">Not pushed</span></span><span class="last">Last change</span><span class="last"></span></div>
                 <div class="tree" id="tree">
                     @if (_rows.Count == 0)
                     {
-                        <div class="empty"><h3>@(_text.Length > 0 || _pick.Count > 0 ? "Nothing fits the filter" : "No open work")</h3><p>@(_text.Length > 0 || _pick.Count > 0 ? "Change the search text or the agents." : "All branches are merged and all folders are clean.")</p></div>
+                        <div class="empty"><h3>@(_text.Length > 0 || _pick.Count > 0 ? "Nothing fits the filter" : "No open work")</h3><p>@(_text.Length > 0 || _pick.Count > 0 ? "Change the search text or the agents." : !_view.Config.Monitored ? "The last read found none." : Coverage.Of([_view]).Text ?? "The branches are merged, and the folders are clean.")</p></div>
                     }
                     <Virtualize Items="_rows" ItemSize="46" OverscanCount="8" Context="r"><TreeRowView @key="r.Id" Row="r" View="_view" Titles="_titles" OnToggle="Toggle" /></Virtualize>
                 </div>
@@ -78,6 +85,17 @@ else
         if (Item is not null && Item != _lastItem) Ui.Open(Id, Item);
         _lastItem = Item;
     }
+
+    protected override void OnInitialized() { base.OnInitialized(); Nav.LocationChanged += OnLocation; }
+    public override void Dispose() { Nav.LocationChanged -= OnLocation; base.Dispose(); }
+
+    /// <summary>A second pop-up of the same item goes to the address that is open already. No parameter changes then.</summary>
+    void OnLocation(object? sender, LocationChangedEventArgs e)
+    {
+        if (Item is not null && Item == _lastItem && Ui.Item?.ItemKey != Item && Nav.ToBaseRelativePath(e.Location) == EventText.RouteOf(Id, Item)) Ui.Open(Id, Item);
+    }
+
+    void TakeLocal(string? branch) { if (branch is { Length: > 0 }) Engine.UpdateRepo(Id, r => r with { LocalBranches = [branch] }); }
 
     protected override void OnData() => Build();
     string Sel(string t) => Tab == t ? "true" : "false";

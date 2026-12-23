@@ -439,6 +439,50 @@ public sealed class AttributorTests : IDisposable
     }
 
     [Fact]
+    public void Commit_in_another_worktree_is_not_the_work_of_the_agent()
+    {
+        string a1 = "a1".PadRight(40, '0'), b1 = "b1".PadRight(40, '0');
+        Commit("a1", T);
+        // The agent commits in "one" at the moment when the user commits in "two" or in the main folder.
+        Run(AgentIds.Claude, "git commit -qm x", T.AddSeconds(-1), 3, "D:/work/one");
+        WorktreeInfo one = W("D:/work/one", "one", T.AddDays(-9), "one", b1), two = W("D:/work/two", "two", T.AddDays(-9), "two", a1);
+        Assert.Empty(All([B("two", null, "two", a1)], one, two).Values.SelectMany(a => a.Contributors));
+        Assert.Empty(All([B("two", null, "", a1)], one, M(branch: "two") with { Head = a1 }).Values.SelectMany(a => a.Contributors));
+        // The agent changed to another branch since then, and the commit is in no folder now, or in one that is newer than the commit.
+        Assert.Equal(AgentIds.Claude, One(B("two", null, null, a1), one).Contributors.Single().Agent);
+        Assert.Equal(AgentIds.Claude, All([B("two", null, "two", a1)], one, two with { CreatedAt = T.AddHours(1) })["branch:two"].Contributors.Single().Agent);
+        // A branch that starts on the commit of the agent has it too.
+        Assert.Equal(AgentIds.Claude, All([B("two", null, "two", a1)], one with { Head = a1 }, two)["branch:two"].Contributors.Single().Agent);
+    }
+
+    [Fact]
+    public void Commit_command_with_an_unknown_folder_is_not_compared_with_the_folder_of_the_session()
+    {
+        string a1 = "a1".PadRight(40, '0');
+        Commit("a1", T);
+        Run(AgentIds.Claude, "git -C \"$wt\" commit -qm x", T.AddSeconds(-1), 3);
+        Assert.Equal(AgentIds.Claude, All([B("two", null, "two", a1)], M() with { Head = "m" }, W("D:/work/two", "two", T.AddDays(-9), "two", a1))["branch:two"].Contributors.Single().Agent);
+        // A bare repository has no main folder.
+        Run(AgentIds.Codex, "git commit -qm x", T.AddHours(1), 3);
+        Commit("b1", T.AddHours(1));
+        Assert.Single(new Attributor().Attribute(new() { RepoId = "r", Path = Main, State = RepoState.Ok, Branches = [B("x", tip: "b1".PadRight(40, '0'))] }, _open, _s));
+    }
+
+    [Fact]
+    public void Commit_of_a_deleted_worktree_needs_an_exact_time_when_another_folder_has_it()
+    {
+        string a1 = "a1".PadRight(40, '0');
+        Commit("a1", T);
+        Run(AgentIds.Claude, "git worktree add D:/work/gone -b gone", T.AddHours(-2));
+        Run(AgentIds.Claude, "git commit -qm x", T.AddMinutes(-5), null, "D:/work/gone");
+        ItemAttribution Main() => All([B("x", null, "", a1)], M(branch: "x") with { Head = a1 }).GetValueOrDefault("branch:x") ?? ItemAttribution.None;
+        Assert.Empty(Main().Contributors);
+        // The user removed the worktree and took the branch into the main folder.
+        Run(AgentIds.Claude, "git commit -qm x", T.AddSeconds(-1), 2, "D:/work/gone");
+        Assert.Equal(AgentIds.Claude, Main().Contributors.Single().Agent);
+    }
+
+    [Fact]
     public void Times_far_apart_are_separate_queries() =>
         Assert.Equal([(0, 3_600_000), (86_400_000, 86_400_000)], CommitOwners.Periods([86_400_000, 0, 3_600_000]));
 

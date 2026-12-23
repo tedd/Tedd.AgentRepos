@@ -46,20 +46,23 @@ internal sealed class CommitOwners
                 if (row is { Verb: GitVerb.Commit, Succeeded: not false } && new TimedAction(row, folders) is { Place: Place.Here, Start: not null, IsLong: false } call) calls.Add(call);
         calls.Sort((a, b) => a.Start!.Value.CompareTo(b.Start!.Value));
         if (calls.Count == 0) return;
-        var inWorktree = new Dictionary<string, HashSet<int>>(StringComparer.Ordinal);
-        foreach (var w in snapshot.Worktrees) inWorktree[w.Id] = [.. Reachable(w.Head)];
+        var inWorktree = new Dictionary<string, (long Since, HashSet<int> Commits)>(StringComparer.Ordinal);
+        foreach (var w in snapshot.Worktrees) inWorktree[w.Id] = (w is { CreatedSource: DateSource.Reflog or DateSource.WorktreeFolder, CreatedAt: { } made } ? Ms(made) : 0, [.. Reachable(w.Head)]);
         // Rebase and cherry-pick keep the author time, so it is tested when the commit time gives nothing.
         foreach (int i in open) _owner[i] = ByTime(i, Ms(commits[i].CommittedAt)) ?? ByTime(i, Ms(commits[i].AuthoredAt));
 
         CommitOwner? ByTime(int commit, long t)
         {
-            int best = 0; TimedAction? found = null; bool unclear = false;
+            int best = 0; TimedAction? found = null; bool unclear = false; bool? elsewhere = null;
             for (int k = RepoCommands.FirstAfter(calls, t + 2000) - 1; k >= 0 && calls[k].Start >= t - TimedAction.MaxWindow - 2000; k--)
             {
                 var a = calls[k];
                 if (!a.Spans(t)) continue;
-                // Agents commit in several worktrees at the same time. The worktree that has the commit wins.
-                int rank = a.WorktreeId is not { } w ? 2 : inWorktree.TryGetValue(w, out var set) && set.Contains(commit) ? 3 : 1;
+                // Agents and the user commit in several worktrees at the same time. The worktree that has the commit wins. When it is not the one of this
+                // command, somebody else made the commit. A worktree that is newer than the commit only got it later.
+                bool here = a.WorktreeId is { } w && inWorktree.TryGetValue(w, out var its) && its.Commits.Contains(commit);
+                if (!here && !a.IsFolderUnsure && (a.WorktreeId is not null || a.Row.EndedAt is null) && (elsewhere ??= inWorktree.Values.Any(x => x.Since <= t + 5000 && x.Commits.Contains(commit)))) continue;
+                int rank = here ? 3 : a.WorktreeId is null || a.IsFolderUnsure ? 2 : 1;
                 if (rank > best) { best = rank; found = a; unclear = false; }
                 else if (rank == best && found!.Row.Agent != a.Row.Agent) unclear = true;
             }

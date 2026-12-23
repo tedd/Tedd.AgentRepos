@@ -59,6 +59,8 @@ internal sealed partial class TimedAction
     public readonly Place Place;
     /// <summary>Id of the worktree where the command ran. Null when it is not one of the present worktrees.</summary>
     public readonly string? WorktreeId;
+    /// <summary>"git -C $dir": the command ran in this repository, but perhaps in another one of its folders.</summary>
+    public readonly bool IsFolderUnsure;
     public readonly long? Start;
     public readonly long End;
 
@@ -66,9 +68,10 @@ internal sealed partial class TimedAction
     {
         Row = row;
         Place = folders.PlaceOf(row.FolderKey);
-        if (Place == Place.Here) folders.TryRoot(row.FolderKey, out WorktreeId);
         // "git -C $repo": the reader has stored the folder of the session, but the command ran in another one.
-        else if (Place == Place.Elsewhere && VariableFolder().IsMatch(row.Command)) Place = Place.Unknown;
+        IsFolderUnsure = Place != Place.Unknown && VariableFolder().IsMatch(row.Command);
+        if (Place == Place.Here) folders.TryRoot(row.FolderKey, out WorktreeId);
+        else if (IsFolderUnsure) Place = Place.Unknown;
         // The path of a "worktree add" also tells the repository. A path with a variable was replaced by the folder.
         if (Place != Place.Here && row is { Verb: GitVerb.WorktreeAdd, IsDynamic: false, PathKey: { } p } && folders.TryRoot(p, out _)) Place = Place.Here;
         Start = row.StartedAt?.ToUnixTimeMilliseconds();

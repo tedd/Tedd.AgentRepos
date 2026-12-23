@@ -36,12 +36,13 @@ public sealed class TodoRealDataTests(ITestOutputHelper output)
         foreach (var g in items.GroupBy(i => (i.Urgency, i.Kind))) output.WriteLine($"{g.Key.Urgency} {g.Key.Kind}: {g.Count()}, in progress {g.Count(i => i.InProgress)}, longest text {g.Max(i => i.Why.Length)}");
 
         Assert.Equal(items.Count, items.Select(i => i.Key).Distinct().Count());
-        Assert.All(items, i => Assert.False(string.IsNullOrWhiteSpace(i.Title)));
+        // Plain true or false: a message of the test must not show names from this computer.
+        Assert.True(items.All(i => i.Title.Length > 0));
         var keys = items.Select(i => i.Key).ToHashSet();
         foreach (var v in views)
         {
             var dirty = v.Snapshot.Worktrees.Where(w => w.Dirty).ToList();
-            Assert.All(dirty, w => Assert.Contains(v.Config.Id + "|" + w.Key, keys));
+            Assert.True(dirty.All(w => keys.Contains(v.Config.Id + "|" + w.Key)));
             // Each open branch is told exactly once: by its own item or by the item of its folder.
             var told = dirty.Select(w => w.Branch).ToHashSet();
             foreach (var b in v.Snapshot.Branches.Where(b => b.Merge == MergeState.NotMerged)) Assert.True(told.Contains(b.Name) != keys.Contains(v.Config.Id + "|" + b.Key));

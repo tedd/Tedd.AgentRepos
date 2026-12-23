@@ -159,6 +159,18 @@ public sealed class SnapshotDifferTests
     }
 
     [Fact]
+    public void Commits_of_a_removed_detached_worktree_can_still_be_found()
+    {
+        var w = W("w", null, head: "0123456789abcdef") with { UniqueCommits = 2 };
+        const string expected = "WorktreeRemoved w (no branch, it had 2 commits on no branch, last commit 0123456789)";
+        Assert.Equal(expected, Show(Diff(S([], w), S([]))));
+        // The folder was gone before, but only the clean-up of git makes the commits unreachable.
+        Assert.Equal(expected, Show(Diff(S([], w with { Exists = false, Work = null }), S([]))));
+        // The user made a branch of them first.
+        Assert.Equal(["BranchCreated", "WorktreeRemoved (no branch)"], Diff(S([], w), S([B("rescue", "0123456789abcdef")])).Select(e => e.Kind + (e.Kind == ActivityKind.WorktreeRemoved ? " (" + e.Detail + ")" : "")).Order());
+    }
+
+    [Fact]
     public void Id_of_a_worktree_can_be_used_again()
     {
         // Moved: the same item

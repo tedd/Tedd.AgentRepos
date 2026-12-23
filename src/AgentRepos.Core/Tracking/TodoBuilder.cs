@@ -117,7 +117,7 @@ public static class TodoBuilder
                 var why = new StringBuilder(merged ? "Merged" + Into(b!, primary) + ", but has uncommitted changes: " + files + "." : files + (w.IsMain ? " in the main checkout, not committed." : ", not committed."));
                 why.Append(work.NewestChange is { } n ? " The last change was " + ItemText.Age(n, _now) + "." : " The time of the last change is not known.");
                 why.Append(w.IsMain ? " Discarding the changes destroys " : " Deleting the folder destroys ").Append(one ? "it." : "them.");
-                if (w.Operation != GitOperation.None) why.Append(" A ").Append(ItemText.Operation(w.Operation).ToLowerInvariant().Replace(" in progress", "")).Append(" is not finished.");
+                why.Append(Unfinished(w));
                 int commits = 0;
                 if (b is null)
                 {
@@ -139,7 +139,7 @@ public static class TodoBuilder
             {
                 bool one = w.UniqueCommits == 1;
                 Item(TodoKind.DetachedCommits, ItemText.Count(w.UniqueCommits, "commit") + (one ? " that is" : " that are") + " on no branch." + (last is null ? "" : " The last change was " + ItemText.Age(last, _now) + ".")
-                    + " Removing the worktree loses " + (one ? "it." : "them.") + (live is null ? "" : " " + Session(live)), w.UniqueCommits);
+                    + " Removing the worktree loses " + (one ? "it." : "them.") + Unfinished(w) + (live is null ? "" : " " + Session(live)), w.UniqueCommits);
                 return;
             }
             // "Not read yet" is not "clean".
@@ -185,7 +185,7 @@ public static class TodoBuilder
             if (b.UpstreamGone && local > 0) why.Append(" Its branch on the remote was deleted.");
             if (b.Merge == MergeState.Unrelated) why.Append(" It has no common history with ").Append(primary ?? "the local branches").Append('.');
             else if (b.Conflicts == true) why.Append(" Merging it").Append(into).Append(" gives conflicts.");
-            if (w is { Exists: true } && w.Operation != GitOperation.None) why.Append(" A ").Append(ItemText.Operation(w.Operation).ToLowerInvariant().Replace(" in progress", "")).Append(" is not finished.");
+            if (w is { Exists: true }) why.Append(Unfinished(w));
             if (live is not null) why.Append(' ').Append(Session(live));
             // A branch without a worktree is easier to forget, so it goes first.
             Item(local > 0 ? TodoKind.BranchUnpushed : TodoKind.BranchNotMerged, why.ToString(), local > 0 ? local : all, w is { Exists: true } ? 1 : 0);
@@ -245,6 +245,7 @@ public static class TodoBuilder
 
         static string Into(BranchInfo b, string? primary) => (b.MergedInto ?? primary) is { } m ? " into " + m : "";
         static string Session(string agent) => AgentIds.DisplayName(agent) + " has an open session here.";
+        static string Unfinished(WorktreeInfo w) => w.Operation == GitOperation.None ? "" : " A " + ItemText.Operation(w.Operation).ToLowerInvariant().Replace(" in progress", "") + " is not finished.";
         static string Lock(WorktreeInfo w) => !w.Locked ? "" : " It is locked" + (string.IsNullOrWhiteSpace(w.LockReason) ? "." : ": " + ItemText.Cut(w.LockReason.Trim().TrimEnd('.'), 80) + ".");
 
         /// <summary>Wrong dates in the future are left out. They would keep an item "in progress" for years.</summary>

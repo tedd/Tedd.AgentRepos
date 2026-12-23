@@ -126,6 +126,21 @@ public sealed class TodoBuilderTests
     }
 
     [Fact]
+    public void Items_of_the_same_size_start_with_the_oldest() =>
+        Assert.Equal(["old", "new"], Build(Repo([B("new", MergeState.NotMerged, 2, 2, days: 5), B("old", MergeState.NotMerged, 2, 2, days: 90)], [Home()])).Select(i => i.Title));
+
+    [Fact]
+    public void Unfinished_merge_is_told()
+    {
+        // git detaches HEAD during a rebase, and the folder can be clean when it stops.
+        var items = Build(Repo([B("done", MergeState.Merged, worktree: "c"), B("x", MergeState.NotMerged, 1, 1, worktree: "b")],
+        [
+            Home(Dirty(2)) with { Operation = GitOperation.CherryPick }, W("a", null, unique: 2) with { Operation = GitOperation.Rebase }, W("b", "x") with { Operation = GitOperation.Merge }, W("c", "done") with { Operation = GitOperation.Merge }
+        ]));
+        Assert.Equal(["A rebase is not finished.", "A merge is not finished.", "A cherry-pick is not finished."], items.Select(i => i.Why[(i.Why.LastIndexOf(". ", StringComparison.Ordinal) + 2)..]));
+    }
+
+    [Fact]
     public void Checking_is_never_called_not_merged()
     {
         var b = B("feat/x", MergeState.Checking, 3, 3, worktree: "w");

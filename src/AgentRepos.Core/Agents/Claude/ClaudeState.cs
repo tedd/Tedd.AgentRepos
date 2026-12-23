@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -67,14 +68,20 @@ sealed record DesktopSession
 /// <summary>A worktree that the app listed at some time. The app forgets entries, this list does not.</summary>
 sealed record RegisteredWorktree(string Path, long Created, string? Branch, string? SourceBranch, string? Repo, string? Session, bool Pooled, string? RemoteUrl);
 
+/// <param name="Reset">Unix seconds.</param>
+/// <param name="At">Unix ms, the time of the refused request.</param>
+sealed record ModelLimit(long Reset, long At);
+
 sealed record QuotaState
 {
-    /// <summary>Unix seconds, from the last refused request of a weekly limit.</summary>
+    /// <summary>Unix seconds, from the last refused request of the weekly limit for all models.</summary>
     public long WeeklyReset { get; init; }
     /// <summary>Unix ms.</summary>
     public long WeeklyAt { get; init; }
     public long FiveHourReset { get; init; }
     public long FiveHourAt { get; init; }
+    /// <summary>The weekly limits of single models, for example "opus".</summary>
+    public ImmutableDictionary<string, ModelLimit> Models { get; init; } = ImmutableDictionary<string, ModelLimit>.Empty;
 }
 
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault)]

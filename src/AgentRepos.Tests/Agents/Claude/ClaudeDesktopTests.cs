@@ -226,6 +226,50 @@ public sealed class ClaudeDesktopTests : IDisposable
         Assert.True(q["five_hour"].LimitReached);
     }
 
+    static DateTimeOffset Second(DateTimeOffset t) => DateTimeOffset.FromUnixTimeSeconds(t.ToUnixTimeSeconds());
+
+    [Fact]
+    public async Task A_limit_of_one_model_has_its_own_window_and_says_nothing_about_the_week()
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow, at = Second(now.AddDays(-3)), reset = Second(now.AddDays(3)), sample = Second(now.AddMinutes(-5));
+        _f.Main(S1, Prompt(0, "x"), Refused("seven_day_opus", reset, at), Refused("seven_day_sonnet", Second(now.AddDays(-1)), Second(now.AddDays(-4))));
+        UsageFile(sample, 12);
+        await _f.Sync();
+        var q = Quota();
+        Assert.Equal((12d, null, false, sample), (q["weekly"].UsedPercent!.Value, q["weekly"].ResetsAt, q["weekly"].LimitReached, q["weekly"].AsOf));
+        Assert.Equal(("Weekly, Opus", null, reset, true, at), (q["weekly_opus"].Label, q["weekly_opus"].UsedPercent, q["weekly_opus"].ResetsAt!.Value, q["weekly_opus"].LimitReached, q["weekly_opus"].AsOf));
+        Assert.Contains("Opus", q["weekly_opus"].Note);
+        Assert.False(q["weekly_sonnet"].LimitReached);
+    }
+
+    [Theory]
+    [InlineData(12, false)] [InlineData(100, true)]
+    public async Task A_newer_figure_of_the_app_decides_if_the_weekly_limit_is_still_reached(int percent, bool reached)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow, reset = Second(now.AddDays(3)), sample = Second(now.AddMinutes(-5));
+        var path = _f.Main(S1, Prompt(0, "x"), Refused("seven_day", reset, now.AddDays(-3)));
+        await _f.Sync();
+        Assert.True(Quota()["weekly"].LimitReached);
+        UsageFile(sample, percent);
+        await _f.Sync();
+        var q = Quota()["weekly"];
+        Assert.Equal((percent, reset, false, reached, sample), ((int)q.UsedPercent!.Value, q.ResetsAt!.Value, q.ResetIsEstimated, q.LimitReached, q.AsOf));
+        // Refused again after the figure
+        Append(path, Refused("seven_day_overage_included", reset, now.AddMinutes(-1)));
+        await _f.SyncFile(path);
+        Assert.True(Quota()["weekly"].LimitReached);
+    }
+
+    [Fact]
+    public void The_stored_quota_from_before_the_limits_of_models_is_still_valid()
+    {
+        var old = ClaudeJson.Parse("""{"WeeklyReset":1000,"WeeklyAt":5}""", ClaudeJson.Default.QuotaState)!;
+        Assert.Equal((1000, 5, 0), (old.WeeklyReset, old.WeeklyAt, old.Models.Count));
+        var s = old with { Models = old.Models.Add("opus", new(2000, 6)) };
+        var read = ClaudeJson.Parse(System.Text.Json.JsonSerializer.Serialize(s, ClaudeJson.Default.QuotaState), ClaudeJson.Default.QuotaState)!;
+        Assert.Equal((1000, new(2000, 6)), (read.WeeklyReset, read.Models["opus"]));
+    }
+
     [Theory]
     [InlineData(1000, 500, 1000)] [InlineData(1000, 1000, 605800)] [InlineData(1000, 605799, 605800)] [InlineData(1000, 605800, 1210600)]
     public void Next_weekly_reset(long last, long now, long expected) => Assert.Equal(expected, QuotaTracker.NextWeeklyReset(last, now));

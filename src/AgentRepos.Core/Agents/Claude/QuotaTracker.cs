@@ -6,10 +6,11 @@ namespace AgentRepos.Core.Agents.Claude;
 /// <summary>
 /// Quota from two sources: the app's file has a used percentage without a reset time, and a refused request in a transcript has the reset time.
 /// The weekly windows end at the same hour of the week, so the next reset can be projected.
+/// A model can have its own weekly limit. It says nothing about the other models, so it is a window of its own.
 /// </summary>
 sealed class QuotaTracker
 {
-    const string Key = "quota", WrittenKey = "quota.written";
+    const string Key = "quota", WrittenKey = "quota.written", ModelPrefix = "seven_day_";
     const long Week = 7 * 24 * 3600;
     readonly Lock _lock = new();
     QuotaState _s;
@@ -24,7 +25,9 @@ sealed class QuotaTracker
         {
             var s = _s;
             foreach (var (type, reset, at) in rejected)
-                if (type.StartsWith("seven_day", StringComparison.Ordinal)) s = s with { WeeklyReset = Math.Max(s.WeeklyReset, reset), WeeklyAt = Math.Max(s.WeeklyAt, at) };
+                if (type is "seven_day" or "seven_day_overage_included") s = s with { WeeklyReset = Math.Max(s.WeeklyReset, reset), WeeklyAt = Math.Max(s.WeeklyAt, at) };
+                else if (type.StartsWith(ModelPrefix, StringComparison.Ordinal) && type[ModelPrefix.Length..] is { Length: > 0 } model)
+                    s = s with { Models = s.Models.SetItem(model, s.Models.TryGetValue(model, out var m) ? new(Math.Max(m.Reset, reset), Math.Max(m.At, at)) : new(reset, at)) };
                 else if (type == "five_hour") s = s with { FiveHourReset = Math.Max(s.FiveHourReset, reset), FiveHourAt = Math.Max(s.FiveHourAt, at) };
             if (s != _s) batch.State[Key] = JsonSerializer.Serialize(s, ClaudeJson.Default.QuotaState);
             index.Commit(batch);
@@ -42,13 +45,21 @@ sealed class QuotaTracker
         var (percent, sampleAt) = usageFile is null ? (null, 0L) : LastSample(usageFile);
         if (sampleAt > 0 || _s.WeeklyReset > 0)
         {
-            bool reached = _s.WeeklyReset > sec;
+            // A newer figure under 100 % wins: the limit was raised or reset since the refused request.
+            bool reached = _s.WeeklyReset > sec && !(sampleAt > _s.WeeklyAt && percent < 100);
             long next = _s.WeeklyReset == 0 ? 0 : NextWeeklyReset(_s.WeeklyReset, sec);
             // A sample from before the last reset says nothing about this week.
             bool old = sampleAt > 0 && next > 0 && sampleAt / 1000 < next - Week;
-            b.Quota.Add(new("weekly", "Weekly", old ? null : percent, next == 0 ? null : DateTimeOffset.FromUnixTimeSeconds(next), next > 0 && !reached, reached,
+            b.Quota.Add(new("weekly", "Weekly", old ? null : percent, next == 0 ? null : DateTimeOffset.FromUnixTimeSeconds(next), next > _s.WeeklyReset, reached,
                 DateTimeOffset.FromUnixTimeMilliseconds(Math.Max(sampleAt, _s.WeeklyAt)),
                 reached ? "Claude refused a request because a weekly limit was reached." : old ? "No figure since the last reset." : "Figure of the Claude app. Another limit can apply first."));
+        }
+        foreach (var (model, limit) in _s.Models.OrderBy(m => m.Key, StringComparer.Ordinal))
+        {
+            var name = char.ToUpperInvariant(model[0]) + model[1..].Replace('_', ' ');
+            bool reached = limit.Reset > sec;
+            b.Quota.Add(new("weekly_" + model, "Weekly, " + name, null, DateTimeOffset.FromUnixTimeSeconds(limit.Reset), false, reached, DateTimeOffset.FromUnixTimeMilliseconds(limit.At),
+                reached ? $"Claude refused a request because the weekly limit of {name} was reached. Other models can still work." : "Known only when Claude refuses a request."));
         }
         if (_s.FiveHourReset > 0)
         {

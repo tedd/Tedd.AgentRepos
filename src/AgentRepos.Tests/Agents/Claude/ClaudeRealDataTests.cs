@@ -70,6 +70,45 @@ public sealed class ClaudeRealDataTests
         o.WriteLine($"closed index {new FileInfo(path).Length >> 20} MB");
     }
 
+    /// <summary>Copies some transcripts into the test folder in pieces, reads after each piece, and compares with reading at once.</summary>
+    [Fact(Explicit = true)]
+    public async Task Reading_real_files_in_pieces()
+    {
+        using var f = new ClaudeFixture();
+        var random = new Random(7);
+        var root = Path.Combine(AgentPaths.Current.UserProfile, ".claude", "projects");
+        var files = TranscriptFiles.Walk(root, root).Where(x => x.Length is > 100_000 and < 12_000_000).OrderBy(_ => random.Next()).DistinctBy(x => x.SourceId).Take(150).ToList();
+        var parts = files.Select(x =>
+        {
+            using var s = new FileStream(x.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var b = new byte[x.Length];
+            s.ReadExactly(b);
+            var target = f.Dir["home/.claude/projects/" + Path.GetRelativePath(root, x.Path)];
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            return (Target: target, Bytes: b, Cuts: Enumerable.Range(0, 11).Select(_ => random.Next(b.Length)).Append(b.Length).Order().ToArray());
+        }).ToList();
+        for (int i = 0; i < 12; i++)
+        {
+            foreach (var p in parts) { int from = i == 0 ? 0 : p.Cuts[i - 1]; using var w = new FileStream(p.Target, FileMode.Append); w.Write(p.Bytes, from, p.Cuts[i] - from); }
+            await f.Sync();
+        }
+        using var once = new IndexStore(f.Dir["once.db"]);
+        await f.Source.SyncAsync(once.ForAgent(AgentIds.Claude), SyncRequest.Everything, null, Ct);
+        List<string> a = ClaudeFixture.Facts(once), b = ClaudeFixture.Facts(f.Store);
+        static string Kinds(IEnumerable<string> l) => string.Join(", ", l.GroupBy(x => x.Split(' ')[0]).Select(g => $"{g.Key}={g.Count()}"));
+        var missing = Difference(a, b); var extra = Difference(b, a);
+        TestContext.Current.TestOutputHelper!.WriteLine($"files={files.Count} bytes={files.Sum(x => x.Length) / 1e6:F0} MB, facts: {Kinds(a)}; only at once: {Kinds(missing)}; only in pieces: {Kinds(extra)}");
+        Assert.True(missing.Count == 0 && extra.Count == 0);
+
+        static List<string> Difference(List<string> x, List<string> y)
+        {
+            var count = y.GroupBy(v => v).ToDictionary(g => g.Key, g => g.Count());
+            var l = new List<string>();
+            foreach (var v in x) if (count.TryGetValue(v, out var n) && n > 0) count[v] = n - 1; else l.Add(v);
+            return l;
+        }
+    }
+
     /// <summary>The time without the database.</summary>
     [Fact(Explicit = true)]
     public async Task Reading_alone()

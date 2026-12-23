@@ -320,6 +320,41 @@ public sealed class ClaudeSourceTests : IDisposable
         Assert.Equal((7, "me/app"), (pr.Number, pr.Repository));
     }
 
+    [Theory]
+    [InlineData(1)] [InlineData(2)] [InlineData(3)]
+    public async Task Reading_in_pieces_gives_the_same_index_as_reading_at_once(int seed)
+    {
+        string[] lines =
+        [
+            .. Talk(),
+            Call(20, "r1", "REPL", new { code = "x", description = "Two worktrees" }),
+            HostRow(21, new { type = "tool_use", id = "i1", name = "Bash", input = new { } }, "r1"), HostRow(24, new { type = "tool_result", tool_use_id = "i1", content = "x" }, "r1"),
+            Result(30, "r1"),
+            Call(90, "i1", "Bash", new { command = "git worktree add -b feat/a ../a" }, isVirtual: true, ranBy: "r1", message: "v"), Result(90, "i1", "Preparing worktree (new branch 'feat/a')", isVirtual: true),
+            Call(90, "i2", "Bash", new { command = "git worktree add -b feat/b ../b" }, isVirtual: true, ranBy: "r1", message: "v"), Result(90, "i2", isVirtual: true),
+            Call(90, "i3", "Edit", new { file_path = Repo + @"\i.cs" }, isVirtual: true, ranBy: "r1", message: "v"), Result(90, "i3", isVirtual: true),
+            Call(100, "p1", "Bash", new { command = "cd ../a && git commit -m one" }), Call(100, "p2", "Edit", new { file_path = Repo + @"\p.cs" }), Call(101, "p3", "Bash", new { command = "git push origin feat/a" }),
+            Result(105, "p3"), Result(106, "p1", "[feat/a 2b3c4d5] one"), Result(107, "p2"),
+            Answer(110, "text one", "long", 3), Answer(111, "text two", "long", 30), Prompt(120, "last prompt", Repo, "feat/z"),
+        ];
+        var bytes = Encoding.UTF8.GetBytes(string.Concat(lines.Select(l => l + "\n")));
+        var random = new Random(seed);
+        var path = _f.Dir[$"home/.claude/projects/{Slug}/{S1}.jsonl"];
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var cuts = Enumerable.Range(0, 60).Select(_ => random.Next(bytes.Length)).Append(bytes.Length).Order().ToList();
+        int from = 0;
+        foreach (var to in cuts)
+        {
+            using (var w = new FileStream(path, FileMode.Append)) w.Write(bytes, from, to - from);
+            from = to;
+            await _f.SyncFile(path);
+        }
+        using var once = new AgentRepos.Core.Storage.IndexStore(_f.Dir["once.db"]);
+        await _f.Source.SyncAsync(once.ForAgent(AgentIds.Claude), SyncRequest.Everything, null, TestContext.Current.CancellationToken);
+        Assert.Equal(Facts(once), Facts(_f.Store));
+        Assert.Equal(3, _f.Edits(RepoKey));
+    }
+
     [Fact]
     public async Task Cancel_and_large_files_do_not_lose_or_double_records()
     {

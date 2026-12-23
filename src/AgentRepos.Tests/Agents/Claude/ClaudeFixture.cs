@@ -83,6 +83,27 @@ public sealed class ClaudeFixture : IDisposable
 
     public ConversationRow Conversation(string session) => Store.GetConversation(Store.FindConversation(AgentIds.Claude, session)!.Value)!;
     public IReadOnlyList<MessageRow> Messages(string session, bool tools = false) => Store.GetMessages(Conversation(session).Id, tools, 0, 10_000);
+    /// <summary>Everything that the index knows, in a form that can be compared with another index. Row ids are left out.</summary>
+    public static List<string> Facts(IndexStore s)
+    {
+        var l = new List<string>();
+        var names = new Dictionary<long, string>();
+        foreach (var main in s.GetConversations(new(), 0, 100_000))
+            foreach (var c in s.GetSubagents(main.Id).Prepend(main))
+            {
+                names[c.Id] = c.SourceId;
+                l.Add($"conversation {c with { Id = 0, SourcePath = null, Tokens = s.GetConversation(c.Id)!.Tokens }}");
+                foreach (var m in s.GetMessages(c.Id, true, 0, 1_000_000)) l.Add($"message {c.SourceId} {m with { Id = 0 }}");
+            }
+        foreach (var a in s.GetRefActions().Concat(s.GetCommitActions(DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue.AddDays(-2)))) l.Add($"action {names.GetValueOrDefault(a.ConversationId)} {a with { ConversationId = 0 }}");
+        foreach (var b in s.GetBranchLinks()) l.Add($"link {names.GetValueOrDefault(b.ConversationId)} {b with { ConversationId = 0 }}");
+        foreach (var p in s.GetPullRequests()) l.Add($"pull {names.GetValueOrDefault(p.ConversationId)} {p with { ConversationId = 0 }}");
+        foreach (var w in s.GetAgentWorktrees()) l.Add($"worktree {w with { ConversationId = null }}");
+        foreach (var drive in "cd") foreach (var e in s.GetEdits(drive + ":", []).Concat(s.GetSessions(drive + ":", []))) l.Add($"path {names.GetValueOrDefault(e.ConversationId)} {e with { ConversationId = 0 }}");
+        l.Sort(StringComparer.Ordinal);
+        return l;
+    }
+
     public int Edits(string folderKey) => Store.GetEdits(folderKey, []).Sum(e => e.Count);
     public int Uses(string folderKey) => Store.GetSessions(folderKey, []).Sum(e => e.Count);
 }

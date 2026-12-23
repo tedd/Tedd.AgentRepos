@@ -108,6 +108,9 @@ public sealed class CodexRealDataTests(ITestOutputHelper output)
         Print(db, "commit claims, worktrees, pull requests, cursors", "SELECT (SELECT count(*) FROM commit_claim), (SELECT count(*) FROM agent_worktree), (SELECT count(*) FROM pull_request), (SELECT count(*) FROM file_cursor)");
         Print(db, "branch links by relation", "SELECT relation, count(*) FROM branch_link GROUP BY 1");
         Print(db, "token coverage", "SELECT kind, tokens, count(*) FROM conversation GROUP BY 1, 2");
+        // Wrappers that are not known yet would start with a tag or a heading. A pasted text can do this too.
+        Print(db, "user messages that start with a tag, with a heading", "SELECT sum(text GLOB '<[a-z]*'), sum(text GLOB '#* [A-Z]*:*') FROM message WHERE role=0");
+        Print(db, "longest message, messages over 100,000 characters", "SELECT max(length(text)), sum(length(text)>100000) FROM message");
         CompareTokens(db);
         Print(db, "tokens in billions by kind (input, cached, output, total)", "SELECT c.kind, round(sum(input)/1e9,2), round(sum(cache_read)/1e9,2), round(sum(output)/1e9,2), round(sum(input+cache_write+cache_read+output)/1e9,2), count(*) FROM usage u JOIN conversation c ON c.id=u.conversation_id GROUP BY 1");
     }

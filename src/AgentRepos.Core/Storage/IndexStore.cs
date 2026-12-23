@@ -11,6 +11,7 @@ namespace AgentRepos.Core.Storage;
 /// </summary>
 public sealed partial class IndexStore : IDisposable
 {
+    /// <summary>Read the remarks of <see cref="Create"/> before you raise it.</summary>
     const int SchemaVersion = 2;
     readonly string _connectionString;
     readonly Lock _writeLock = new(), _importLock = new();
@@ -47,10 +48,18 @@ public sealed partial class IndexStore : IDisposable
     }
 
     const string CompactKey = "index.compact";
-    /// <summary>What the agents and git cannot give again: the user's marks, when an item was seen first, and what happened.</summary>
+    /// <summary>What nobody can give again: the user's marks, when an item was seen first, and what happened.</summary>
     static readonly string[] Kept = ["todo_mark", "ref_item", "activity"];
 
-    /// <summary>Makes the tables. The index of an older version is not converted, because the agents still have all its data. Only the tables in <see cref="Kept"/> stay.</summary>
+    /// <summary>
+    /// Makes the tables. The index of an older version is not converted: only the tables in <see cref="Kept"/> stay, and the chats are read again.
+    /// This loses what the agents have deleted since then: chats with their git commands and tokens, and entries of their worktree lists. Then a
+    /// branch of such a chat has "No agent record found". No released version had an index of version 1, so this was accepted for version 2.
+    /// </summary>
+    /// <remarks>
+    /// Before <see cref="SchemaVersion"/> is raised again: convert the conversations whose "source_path" does not exist any more, with all rows that have
+    /// their id, all rows of agent_worktree, and the worktree list of Claude in agent_state. Hide the secrets in their texts again.
+    /// </remarks>
     static void Create(SqliteConnection c, bool wasUsed)
     {
         // Name and type of each column. A table that had another shape starts empty.

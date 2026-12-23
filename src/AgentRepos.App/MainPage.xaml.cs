@@ -1,6 +1,8 @@
 using AgentRepos.App.WinUI;
+using AgentRepos.Core;
 using Microsoft.AspNetCore.Components.WebView;
 using Microsoft.AspNetCore.Components.WebView.Maui;
+using Microsoft.Web.WebView2.Core;
 
 namespace AgentRepos.App;
 
@@ -9,6 +11,7 @@ public partial class MainPage : ContentPage
 {
     public static MainPage? Current { get; private set; }
     public Microsoft.UI.Xaml.Controls.WebView2? Browser { get; private set; }
+    DateTime _lastFailure;
 
     public MainPage()
     {
@@ -28,6 +31,7 @@ public partial class MainPage : ContentPage
         v.BlazorWebViewInitialized += (_, e) =>
         {
             Browser = e.WebView;
+            e.WebView.CoreWebView2.ProcessFailed += (_, f) => OnProcessFailed(e.WebView, f);
             e.WebView.DefaultBackgroundColor = Microsoft.UI.Colors.Transparent;
             var s = e.WebView.CoreWebView2.Settings;
             s.AreBrowserAcceleratorKeysEnabled = false;
@@ -47,4 +51,21 @@ public partial class MainPage : ContentPage
         Browser?.Close();   // without this the renderer process stays, and every new browser adds one
         Browser = null;
     }
+
+    /// <summary>WebView2 stays blank when its browser or renderer process ends. The page starts again with its last address.</summary>
+    void OnProcessFailed(Microsoft.UI.Xaml.Controls.WebView2 w, CoreWebView2ProcessFailedEventArgs f)
+    {
+        AppLog.Warn("browser", $"{f.ProcessFailedKind}, {f.Reason}, exit code {f.ExitCode}");
+        if (f.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)) return;
+        Desktop.OnUi(() =>
+        {
+            if (w != Browser) return;
+            CloseBrowser();
+            var wait = _lastFailure.AddSeconds(10) - DateTime.UtcNow;
+            _lastFailure = DateTime.UtcNow;
+            if (wait > TimeSpan.Zero) Dispatcher.DispatchDelayed(wait, Reopen); else Reopen(); // not at once when it ends again and again
+        });
+    }
+
+    void Reopen() { if (Desktop.IsVisible) OpenBrowser(); }
 }

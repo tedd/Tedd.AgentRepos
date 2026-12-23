@@ -68,6 +68,84 @@ public sealed class SettingsStoreTests : IDisposable
         new SettingsStore(_file).Update(Dark);
         using (new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.None)) Assert.ThrowsAny<IOException>(() => new SettingsStore(_file));
         Assert.Equal("dark", new SettingsStore(_file).Current.Theme);
-        Assert.Single(Directory.GetFiles(_dir.Path));
+        Assert.Empty(Damaged);
+    }
+
+    // ---------- a damaged file ----------
+
+    string[] Damaged => Directory.GetFiles(_dir.Path, "*.damaged-*");
+    static AppSettings OneRepo(AppSettings s) => s with { Repos = [new() { Id = "r1", Path = "D:\\src\\app" }], IdleHours = 72 };
+
+    public static readonly TheoryData<string> Damage = new("", "\0\0\0\0\0\0", "null", "{ not json", """{"Repos":[{"Id":"r1","Path":"D:\\src""", """{"Repos":null}""", """{"Repos":[{"Path":"D:\\src\\app"}]}""");
+
+    [Theory, MemberData(nameof(Damage))]
+    public void A_damaged_file_gives_the_last_good_settings_and_tells_it_once(string damage)
+    {
+        new SettingsStore(_file).Update(OneRepo);
+        File.WriteAllText(_file, damage);
+        var s = new SettingsStore(_file);
+        Assert.Equal(("r1", 72), (Assert.Single(s.Current.Repos).Id, s.Current.IdleHours));
+        var kept = Assert.Single(Damaged);
+        Assert.Equal(damage, File.ReadAllText(kept));
+        Assert.Contains(kept, s.LoadProblem);
+        Assert.Null(s.SaveProblem);
+        // The file is good again
+        var next = new SettingsStore(_file);
+        Assert.Equal(("r1", null), (Assert.Single(next.Current.Repos).Id, next.LoadProblem));
+    }
+
+    [Theory, MemberData(nameof(Damage))]
+    public void Without_a_good_copy_each_start_tells_the_damage_until_the_user_changes_something(string damage)
+    {
+        File.WriteAllText(_file, damage);
+        for (int start = 0; start < 2; start++)
+        {
+            var s = new SettingsStore(_file);
+            Assert.Empty(s.Current.Repos);
+            Assert.Contains(Assert.Single(Damaged), s.LoadProblem);
+        }
+        var last = new SettingsStore(_file);
+        last.Update(OneRepo);
+        Assert.Null(last.LoadProblem);
+        Assert.Null(new SettingsStore(_file).LoadProblem);
+        Assert.Equal(damage, File.ReadAllText(Assert.Single(Damaged)));
+    }
+
+    [Fact]
+    public void A_file_that_is_gone_gives_the_last_good_settings()
+    {
+        new SettingsStore(_file).Update(OneRepo);
+        File.Delete(_file);
+        var s = new SettingsStore(_file);
+        Assert.Single(s.Current.Repos);
+        Assert.NotNull(s.LoadProblem);
+        Assert.Null(new SettingsStore(_file).LoadProblem);
+        Assert.Empty(Damaged);
+    }
+
+    [Fact]
+    public void The_first_start_has_no_problem()
+    {
+        var s = new SettingsStore(_file);
+        Assert.Equal((0, null, null), (s.Current.Repos.Count, s.LoadProblem, s.SaveProblem));
+        Assert.Empty(Directory.GetFiles(_dir.Path));
+    }
+
+    [Fact]
+    public void A_small_mistake_of_a_person_is_not_damage_and_the_edit_is_also_in_the_copy()
+    {
+        new SettingsStore(_file).Update(OneRepo);
+        File.WriteAllText(_file, """
+            {
+              // my repositories
+              "Repos": [ { "Id": "r1", "Path": "D:\\src\\app" }, { "Id": "r2", "Path": "D:\\src\\web" }, ],
+              "IdleHours": "48",
+            }
+            """);
+        var s = new SettingsStore(_file);
+        Assert.Equal((2, 48, null), (s.Current.Repos.Count, s.Current.IdleHours, s.LoadProblem));
+        Assert.Empty(Damaged);
+        File.WriteAllText(_file, "");
+        Assert.Equal(2, new SettingsStore(_file).Current.Repos.Count);
     }
 }

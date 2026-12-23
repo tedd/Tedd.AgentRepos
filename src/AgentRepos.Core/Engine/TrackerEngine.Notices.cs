@@ -88,6 +88,13 @@ public sealed partial class TrackerEngine
         return Task.CompletedTask;
     }
 
+    /// <summary>Windows can start the app without its window. Then only a pop-up tells that the settings are not the ones that the user made.</summary>
+    void TellSettingsProblem()
+    {
+        if (Settings.LoadProblem is { } text && Settings.Current.Notifications.Enabled)
+            NoticeRaised?.Invoke(new("", "The settings could not be read", text, null, "settings", DateTimeOffset.UtcNow, []));
+    }
+
     static bool Wanted(NotificationSettings n, RepoEntry e, ActivityEvent x) => x.Kind switch
     {
         ActivityKind.BranchCreated => n.BranchCreated,

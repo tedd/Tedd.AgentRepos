@@ -12,51 +12,82 @@ public static class AppFolders
 }
 
 /// <summary>
-/// Settings in one readable JSON file. A damaged file is kept beside the new one.
+/// Settings in one readable JSON file, with a copy of the last good settings beside it. When the file is damaged, the copy is used and the user is
+/// told: see <see cref="LoadProblem"/>. The damaged file is kept too.
 /// A virus scanner or a backup can hold the file for a moment. Then the change is in use, and the file is written later.
 /// </summary>
 public sealed class SettingsStore
 {
-    static readonly JsonSerializerOptions Json = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, Converters = { new JsonStringEnumConverter() } };
-    readonly string _file;
+    // People edit this file. A comma too much, a comment or a number in quotes is not damage.
+    static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, Converters = { new JsonStringEnumConverter() }, RespectNullableAnnotations = true,
+        AllowTrailingCommas = true, ReadCommentHandling = JsonCommentHandling.Skip, NumberHandling = JsonNumberHandling.AllowReadingFromString
+    };
+    readonly string _file, _copy;
     readonly Lock _lock = new();
     readonly TimeSpan _retryAfter;
     readonly Timer _retry;
-    volatile AppSettings _current;
-    volatile string? _saveProblem;
+    volatile AppSettings _current = new();
+    volatile string? _saveProblem, _loadProblem;
 
     /// <summary>Has the settings before and after. Both are the same when only <see cref="SaveProblem"/> changed.</summary>
     public event Action<AppSettings, AppSettings>? Changed;
     public AppSettings Current => _current;
     /// <summary>The settings are in use, but the file could not be written. Null when it is up to date.</summary>
     public string? SaveProblem => _saveProblem;
+    /// <summary>The settings file was damaged or gone at the start, and what the app uses now. Null when it was good, and after the next change of the user.</summary>
+    public string? LoadProblem => _loadProblem;
 
     /// <exception cref="IOException">The file exists and cannot be read. An empty list of repositories would look like "all is safe".</exception>
     public SettingsStore(string file) : this(file, TimeSpan.FromSeconds(5)) { }
 
     internal SettingsStore(string file, TimeSpan retryAfter)
     {
-        _file = file;
+        (_file, _copy) = (file, file + ".bak");
         _retryAfter = retryAfter;
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
-        _current = Load();
         _retry = new(_ => SaveAgain());
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
+        for (int i = 1; ; i++)
+            try { Load(); break; }
+            catch (Exception e) when (IsLocked(e) && i < 30) { Thread.Sleep(100); }
     }
 
-    AppSettings Load()
+    void Load()
     {
-        for (int i = 1; ; i++)
-            try
-            {
-                if (!File.Exists(_file)) return new();
-                try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_file), Json) ?? new(); }
-                catch (JsonException)
-                {
-                    File.Move(_file, _file + ".damaged-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss"), overwrite: true);
-                    return new();
-                }
-            }
-            catch (Exception e) when (IsLocked(e) && i < 30) { Thread.Sleep(100); }
+        if (Read(_file) is { } good) { _current = good; KeepCopy(); return; }
+        bool damaged = File.Exists(_file);
+        var last = Read(_copy);
+        if (last is null && !damaged) return; // the first start
+        var text = (damaged ? "The settings file was damaged. " : "The settings file was gone. ")
+            + (last is null ? "AgentRepos has no list of repositories now and monitors nothing. Add your repositories again." : "AgentRepos uses the last good settings.");
+        if (damaged)
+        {
+            // Named after the time of the file, so that the next start does not keep the same file again.
+            var kept = _file + ".damaged-" + File.GetLastWriteTimeUtc(_file).ToString("yyyyMMddHHmmss");
+            File.Copy(_file, kept, overwrite: true);
+            text += " The damaged file is " + kept;
+        }
+        AppLog.Warn("settings", text);
+        _loadProblem = text;
+        // Without good settings the damaged file stays until the user changes something. So each start tells it again.
+        if (last is null) return;
+        _current = last;
+        Save(tries: 5);
+    }
+
+    /// <summary>Null when the file does not exist or is damaged.</summary>
+    static AppSettings? Read(string file)
+    {
+        try { return File.Exists(file) ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(file), Json) : null; }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>The settings file is good at this moment.</summary>
+    void KeepCopy()
+    {
+        try { File.Copy(_file, _copy, overwrite: true); }
+        catch (Exception e) when (IsLocked(e)) { AppLog.Warn("settings", "No copy of the settings: " + e.Message); }
     }
 
     static bool IsLocked(Exception e) => e is IOException or UnauthorizedAccessException;
@@ -71,6 +102,7 @@ public sealed class SettingsStore
             next = change(old);
             if (ReferenceEquals(old, next)) return next;
             _current = next;
+            _loadProblem = null;
             Save(tries: _saveProblem is null ? 5 : 1);
         }
         Changed?.Invoke(old, next);
@@ -83,9 +115,14 @@ public sealed class SettingsStore
             try
             {
                 var tmp = _file + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(_current, Json));
+                using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    f.Write(JsonSerializer.SerializeToUtf8Bytes(_current, Json));
+                    f.Flush(flushToDisk: true); // else the file can have only zeros after a power loss
+                }
                 File.Move(tmp, _file, overwrite: true);
                 _saveProblem = null;
+                KeepCopy();
                 return;
             }
             catch (Exception e) when (IsLocked(e))

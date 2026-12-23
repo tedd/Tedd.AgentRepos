@@ -187,6 +187,7 @@ public sealed partial class TrackerEngine : IAsyncDisposable
         var now = DateTimeOffset.UtcNow;
         DateTimeOffset todo = now, daily = now, saved = now, looked = now, live = DateTimeOffset.MinValue;
         bool Due(ref DateTimeOffset last, TimeSpan every) { if (now - last < every) return false; last = now; return true; }
+        bool toldSettings = false;
 
         using var timer = new PeriodicTimer(_times.Tick);
         do
@@ -194,6 +195,8 @@ public sealed partial class TrackerEngine : IAsyncDisposable
             now = DateTimeOffset.UtcNow;
             if (Due(ref live, TimeSpan.FromMinutes(1)) || UiVisible) Try("live sessions", ReadLiveSessions);
             Try("catch-up", () => EndCatchUp(now));
+            // Not at once: Windows shows no pop-up before the app has made its window.
+            if (!toldSettings && now - _startedAt > _times.CatchUp) { toldSettings = true; Try("settings", TellSettingsProblem); }
             Try("retry", () => RetryFailed(now));
             if (Due(ref looked, _times.Look)) Try("missing worktrees", () => FindReturnedWorktrees(now));
             if (Due(ref saved, _times.Save) || _saveSoon) Try("save", () => SaveState(force: false));

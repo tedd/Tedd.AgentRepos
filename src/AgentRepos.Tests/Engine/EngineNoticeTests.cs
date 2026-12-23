@@ -129,6 +129,33 @@ public sealed class EngineNoticeTests : IDisposable
     }
 
     [Fact]
+    public async Task Damaged_settings_are_told_once_and_the_repository_keeps_its_id_and_its_marks()
+    {
+        _h.Add("r1", _h.Tree("one", Dirty(DateTimeOffset.UtcNow.AddDays(-9))));
+        await using (var e = await _h.StartAsync())
+        {
+            await Until(() => e.Todo.Any(t => t.State == TodoState.Open), "to-do list");
+            foreach (var t in e.Todo.ToList()) e.MarkTodo(t, TodoState.Done);
+        }
+        _h.Notices.Clear();
+        File.WriteAllText(_h.Dir["data/settings.json"], "{,}");
+        await using (var e = await _h.StartAsync())
+        {
+            await Until(() => !_h.Notices.IsEmpty, "pop-up");
+            await WatchingAsync(e);
+            await QuietAsync();
+            var n = Assert.Single(_h.Notices);
+            Assert.Equal((e.Settings.LoadProblem, "settings"), (n.Text, n.Route));
+            Assert.Equal(RepoState.Ok, e.GetRepo("r1")!.Snapshot.State);
+            Assert.All(e.Todo, t => Assert.Equal(TodoState.Done, t.State));
+            Assert.NotEmpty(e.Todo);
+        }
+        _h.Notices.Clear();
+        await using (var e = await _h.StartAsync()) { await WatchingAsync(e); await QuietAsync(); }
+        Assert.Empty(_h.Notices);
+    }
+
+    [Fact]
     public async Task A_change_is_not_told_again_after_the_app_stops_without_saving()
     {
         _h.Add("r1");

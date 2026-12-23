@@ -43,6 +43,10 @@ public sealed partial class IndexStore
     void Import(string agent, ImportBatch b)
     {
         if (b.IsEmpty) return;
+        // Before the lock, because it takes longer than the writing of a small batch. Shortened after it: half a password does not look like one.
+        var titles = b.Conversations.ConvertAll(v => v.Title is null ? null : Trim(SecretText.Hide(v.Title), 300));
+        var texts = b.Messages.ConvertAll(m => m.Role == MessageRole.Tool ? Trim(SecretText.Hide(m.Text), 200) : SecretText.Hide(m.Text));
+        var commands = b.GitActions.ConvertAll(g => Trim(SecretText.Hide(g.Command), 200));
         HashSet<long> changedRoots = [];
         bool records = false; // a row that the attribution keeps in memory is new or different
         lock (_writeLock)
@@ -82,8 +86,8 @@ public sealed partial class IndexStore
                           archived=coalesce($11,archived), source_path=coalesce($12,source_path), tokens=coalesce($13,tokens), note=nullif(coalesce($14,note),'')
                         WHERE id=$1
                         """, 14);
-                    foreach (var v in b.Conversations)
-                        up.Run(Id(v.SourceId), v.ParentSourceId, (int)v.Kind, Trim(v.Title, 300), v.Model, v.Folder is null ? null : PathNorm.Native(v.Folder) is { Length: > 0 } n ? n : v.Folder,
+                    foreach (var (v, title) in b.Conversations.Zip(titles))
+                        up.Run(Id(v.SourceId), v.ParentSourceId, (int)v.Kind, title, v.Model, v.Folder is null ? null : PathNorm.Native(v.Folder) is { Length: > 0 } n ? n : v.Folder,
                             v.Branch, v.RemoteUrl, Ms(v.StartedAt), Ms(v.LastActiveAt), v.Archived is { } ar ? (ar ? 1 : 0) : null, v.SourcePath, v.Tokens is { } tk ? (int)tk : null, v.Note);
                     // The root of a subagent is the root of its parent. The parent can arrive later, thus its children are moved too.
                     foreach (var v in b.Conversations)
@@ -105,10 +109,10 @@ public sealed partial class IndexStore
                         ON CONFLICT(conversation_id,key_hash) DO UPDATE SET text=excluded.text, seq=excluded.seq, at_ms=coalesce(excluded.at_ms,at_ms)
                         """, 6);
                     var counted = new HashSet<long>();
-                    foreach (var m in b.Messages)
+                    foreach (var (m, text) in b.Messages.Zip(texts))
                     {
                         long id = Id(m.SourceId); counted.Add(id);
-                        up.Run(id, Hash(m.SourceKey), m.Seq, (int)m.Role, Ms(m.At), m.Role == MessageRole.Tool ? Trim(m.Text, 200) : m.Text);
+                        up.Run(id, Hash(m.SourceKey), m.Seq, (int)m.Role, Ms(m.At), text);
                     }
                     using var count = new Prepared(c, """
                         UPDATE conversation SET (user_count, assistant_count) =
@@ -150,9 +154,9 @@ public sealed partial class IndexStore
                         WHERE (ended_ms, succeeded, confirmed, started_ms) IS NOT
                           (coalesce(excluded.ended_ms,ended_ms), coalesce(excluded.succeeded,succeeded), max(excluded.confirmed,confirmed), min(coalesce(excluded.started_ms,started_ms),coalesce(started_ms,excluded.started_ms)))
                         """, 12);
-                    foreach (var g in b.GitActions)
+                    foreach (var (g, command) in b.GitActions.Zip(commands))
                         records |= up.Run(Id(g.SourceId), Hash(g.SourceKey), (int)g.Verb, g.Branch, NullIfEmpty(PathNorm.Key(g.Path)), NullIfEmpty(PathNorm.Key(g.Folder)), Ms(g.StartedAt), Ms(g.EndedAt),
-                            g.Succeeded is { } ok ? (ok ? 1 : 0) : null, g.IsDynamic ? 1 : 0, g.Confirmed ? 1 : 0, Trim(g.Command, 200)) > 0;
+                            g.Succeeded is { } ok ? (ok ? 1 : 0) : null, g.IsDynamic ? 1 : 0, g.Confirmed ? 1 : 0, command) > 0;
                 }
 
                 foreach (var x in b.Commits)
@@ -205,5 +209,5 @@ public sealed partial class IndexStore
     }
 
     static string? NullIfEmpty(string? s) => string.IsNullOrEmpty(s) ? null : s;
-    static string? Trim(string? s, int max) => s is null || s.Length <= max ? s : s[..(max - 1)] + "…";
+    static string Trim(string s, int max) => s.Length <= max ? s : string.Concat(s.AsSpan(0, char.IsHighSurrogate(s[max - 2]) ? max - 2 : max - 1).TrimEnd(), "…");
 }

@@ -81,8 +81,6 @@ internal static partial class CursorTool
 {
     [GeneratedRegex(@"^\*\*\* (?:Add|Update|Delete) File: (?<p>[^\r\n]+)", RegexOptions.Multiline)] internal static partial Regex PatchFile();
     [GeneratedRegex(@"\s+")] private static partial Regex Spaces();
-    [GeneratedRegex(@"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)|(?<=\b(?:Bearer|Basic)\s+)[\w.~+/=-]{8,}|(?<=\b\w*(?:token|password|passwd|pwd|secret|api[_-]?key)[""']?\s*[=:]\s*[""']?)[^\s""';&]{4,}", RegexOptions.IgnoreCase)]
-    private static partial Regex Secret();
     [GeneratedRegex(@"https://github\.com/(?<r>[\w.-]+/[\w.-]+)/pull/(?<n>\d{1,9})")] internal static partial Regex PullRequestUrl();
 
     /// <summary>One name for all versions of a tool, the same as in Cursor's transcripts.</summary>
@@ -107,7 +105,7 @@ internal static partial class CursorTool
         _ => (name, ToolKind.Other)
     };
 
-    /// <summary>"Shell: git status". One line, and without passwords in urls and options.</summary>
+    /// <summary>"Shell: git status". One line. The store makes it shorter, after it has hidden secrets.</summary>
     public static string Line(string name, ToolKind kind, in ToolArgs a)
     {
         var arg = kind switch
@@ -119,9 +117,6 @@ internal static partial class CursorTool
         };
         if (string.IsNullOrWhiteSpace(arg)) return name;
         if (arg.Length > 1000) arg = arg[..1000];
-        arg = Spaces().Replace(arg, " ").Trim();
-        if (kind is ToolKind.Shell or ToolKind.Other) arg = Secret().Replace(arg, "***");
-        var line = name + ": " + arg;
-        return line.Length <= 200 ? line : line[..199] + "…";
+        return name + ": " + Spaces().Replace(arg, " ").Trim();
     }
 }

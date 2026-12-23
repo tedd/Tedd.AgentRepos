@@ -156,6 +156,44 @@ public sealed class IndexStoreTests : IDisposable
         Assert.Equal("Chat x", _s.GetConversations(new(), 0, 10).Single().Title);
     }
 
+    /// <summary>For Claude, Codex, Cursor and Antigravity the same: the store hides, not the reader.</summary>
+    [Fact]
+    public void Secrets_do_not_get_into_the_file_and_the_rest_of_a_record_stays()
+    {
+        const string Key = "sk-proj-AAAAAAAAAAAAAAAAAAAA", Mail = "jane.doe@example.com", Password = "Hunter2secret";
+        var filler = new string('x', 150);
+        foreach (var agent in (string[])[AgentIds.Claude, AgentIds.Codex, AgentIds.Cursor, AgentIds.Antigravity])
+            Commit(agent, b =>
+            {
+                b.Conversations.Add(new() { SourceId = "c", Title = $"Write to {Mail}", Folder = "D:/wt/@me", LastActiveAt = T });
+                b.Messages.Add(new("c", "1", 1, MessageRole.User, $"Use the key {Key} and write to {Mail}, password={Password}. The widget is good.", T));
+                b.Messages.Add(new("c", "2", 2, MessageRole.Tool, $"Shell: {filler} git push https://me:{Password}{filler}@example.com/x", T));
+                b.Messages.Add(new("c", "3", 3, MessageRole.Notice, $"Failed: token={Password}", T));
+                b.GitActions.Add(new("c", "1", GitVerb.WorktreeAdd, "fix/token=abcdef", "D:/wt/jane@example.com", "D:/src/app", T, T, true, false, false, $"git -c user.email={Mail} -C $repo worktree add D:/wt/jane@example.com -b fix/x"));
+                b.GitActions.Add(new("c", "2", GitVerb.BranchCreate, "x", null, "D:/src/app", T, T, true, false, false, $"git branch x https://me:{Password}@example.com/r"));
+            });
+        foreach (var c in _s.GetConversations(new(), 0, 10))
+        {
+            Assert.Equal(("Write to ***", "D:\\wt\\@me"), (c.Title, c.Folder));
+            Assert.Equal(["Use the key *** and write to ***, password=*** The widget is good.", $"Shell: {filler} git push https://***@example.com/x", "Failed: token=***"], _s.GetMessages(c.Id, true, 0, 10).Select(m => m.Text));
+        }
+        Assert.Equal(4, _s.Search("widget good", new(), 10).Count);
+        // The attribution reads names and folders from these
+        var add = _s.GetRefActions().First(a => a.Verb == GitVerb.WorktreeAdd);
+        Assert.Equal(("fix/token=abcdef", "d:/wt/jane@example.com", "git -c user.email=*** -C $repo worktree add D:/wt/*** -b fix/x"), (add.Branch, add.PathKey, add.Command));
+        Assert.Equal("git branch x https://example.com/r", Attributor.ShortCommand(_s.GetRefActions().First(a => a.Verb == GitVerb.BranchCreate).Command));
+        _s.Dispose();
+        var bytes = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(_s.FilePath)).Replace("d:/wt/jane@example.com", "");
+        Assert.All((string[])[Key, Mail, Password, "jane.doe", "hunter2secret"], x => Assert.DoesNotContain(x, bytes));
+    }
+
+    [Fact]
+    public void A_long_tool_line_is_cut_after_a_whole_character()
+    {
+        Commit(AgentIds.Claude, b => b.Messages.Add(new("c", "1", 1, MessageRole.Tool, new string('x', 198) + "\U0001F600" + new string('y', 50), T)));
+        Assert.Equal(new string('x', 198) + "…", _s.GetMessages(1, true, 0, 1)[0].Text);
+    }
+
     [Fact]
     public void Settings_survive_a_damaged_file()
     {

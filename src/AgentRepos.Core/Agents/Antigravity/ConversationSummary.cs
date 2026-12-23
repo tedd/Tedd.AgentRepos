@@ -168,7 +168,7 @@ sealed record ConversationSummary
     {
         if (NullIfBlank(text) is not { } t) return null;
         int n = t.AsSpan().IndexOfAny('\r', '\n');
-        if (n >= 0) t = t[..n];
+        t = SecretText.Hide(n >= 0 ? t.AsSpan(0, n) : t);
         return t.Length <= 120 ? t : t[..119] + "…";
     }
 }

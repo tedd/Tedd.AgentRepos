@@ -544,28 +544,15 @@ public sealed class AntigravitySourceTests : IDisposable
         Assert.Empty(_f.Store.GetEdits(PathNorm.Key(_f.Home(App)), []));
     }
 
-    [Theory]
-    [InlineData("curl -u me@example.com https://example.com", "curl -u [e-mail] https://example.com")]
-    [InlineData("curl -H \"Authorization: Bearer abcdefghijklmnop.qrst\"", "curl -H \"Authorization: Bearer [hidden]\"")]
-    [InlineData("tool --password hunter22 --user me", "tool --password [hidden] --user me")]
-    [InlineData("connect Server=x;Password=hunter22;Pooling=false", "connect Server=x;Password=[hidden];Pooling=false")]
-    [InlineData("git clone https://me:hunter22@example.com/a.git", "git clone https://me:[hidden]@example.com/a.git")]
-    [InlineData("npm i demo@1.2.3 && git clone git@example.com:me/a.git", "npm i demo@1.2.3 && git clone git@example.com:me/a.git")]
-    [InlineData("check the token count and --token-limit $n", "check the token count and --token-limit $n")]
-    public void Secrets_in_command_lines_are_hidden(string command, string shown)
-    {
-        Assert.Equal(shown, Private.Hide(command));
-        Assert.Equal("run_command: " + shown, new ToolArgs(command, command, null, null).Describe("run_command"));
-    }
-
     [Fact]
     public void A_git_command_is_stored_without_an_address()
     {
         _f.Conversation(A).Run(0, "git -c user.email=me@example.com commit -m x", cwd: "D:/wt/@me@example.com");
         _f.Sync();
         var a = Assert.Single(_f.Store.GetCommitActions(T0.AddDays(-1), T0.AddDays(1)));
-        Assert.DoesNotContain("example", a.Command);
+        Assert.Equal("git -c user.email=*** commit -m x", a.Command);
         Assert.Equal("d:/wt/@me@example.com", a.FolderKey);
+        Assert.Contains("run_command: git -c user.email=*** commit -m x", _f.Messages(A).Select(m => m.Text));
     }
 
     // ---------- quota, live sessions, worktrees ----------

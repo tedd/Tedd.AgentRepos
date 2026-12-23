@@ -18,8 +18,6 @@ internal static partial class CodexText
     [GeneratedRegex(@"^## My request(?: for Codex)?:[ \t]*\r?$", RegexOptions.Multiline)] private static partial Regex Request();
     [GeneratedRegex("""\A\s*"?[^"\n]*?\b(?:pwsh|powershell|cmd|bash|zsh|sh)(?:\.exe)?"?\s+(?:-\w+\s+)*(?:/[cC]\s+)?(?<q>['"])(?<c>.*)\k<q>\s*\z""", RegexOptions.Singleline)] private static partial Regex Shell();
 
-    [GeneratedRegex("""(?<=\bhttps?://)[^/\s@'"?#]+@""", RegexOptions.IgnoreCase)] private static partial Regex Login();
-
     static readonly string[] ContextHeaders = ["# Files mentioned by the user:", "# Files pasted by the user:", "# Context from my IDE setup:", "# In app browser:", "## Referenced ChatGPT conversation:"];
 
     /// <param name="hasTranscript">The spoken words of this conversation are stored on their own, so do not repeat them.</param>
@@ -94,14 +92,15 @@ internal static partial class CodexText
         if (string.IsNullOrWhiteSpace(text)) return null;
         foreach (var l in text.AsSpan().EnumerateLines())
         {
-            var t = l.Trim();
-            if (t.Length > 0) return t.Length <= max ? t.ToString() : string.Concat(t[..(max - 1)].TrimEnd(), "…");
+            if (l.Trim() is not { Length: > 0 } line) continue;
+            var t = SecretText.Hide(line);
+            return t.Length <= max ? t : string.Concat(t.AsSpan(0, max - 1).TrimEnd(), "…");
         }
         return null;
     }
 
-    /// <summary>One line with single spaces, at most <paramref name="max"/> characters.</summary>
-    public static string OneLine(string text, int max)
+    /// <summary>The start of a tool call in one line with single spaces. The store makes it shorter, after it has hidden secrets.</summary>
+    public static string OneLine(string text, int max = 1000)
     {
         var sb = new StringBuilder(Math.Min(text.Length, max));
         bool space = false;
@@ -127,9 +126,6 @@ internal static partial class CodexText
         int end = url.IndexOf('/', s + 3), at = url.LastIndexOf('@', end < 0 ? url.Length - 1 : end);
         return at > s ? url[..(s + 3)] + url[(at + 1)..] : url;
     }
-
-    /// <summary>The same for all web addresses in a command.</summary>
-    public static string WithoutLogins(string text) => text.Contains("://", StringComparison.Ordinal) ? Login().Replace(text, "") : text;
 
     public static string? Text(this JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

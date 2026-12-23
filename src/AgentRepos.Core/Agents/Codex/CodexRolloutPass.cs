@@ -173,7 +173,7 @@ internal sealed partial class CodexRolloutPass(ThreadRow row, string storage, in
                 var paths = new List<string>();
                 foreach (var c in changes.EnumerateObject()) { paths.Add(c.Name); if (c.Value.Text("move_path") is { Length: > 0 } moved) paths.Add(moved); }
                 if (paths.Count == 0) break;
-                sink.Message(row.Id, i.Key, i.Seq, MessageRole.Tool, CodexText.OneLine("edit: " + paths[0], 200), i.StartMs);
+                sink.Message(row.Id, i.Key, i.Seq, MessageRole.Tool, CodexText.OneLine("edit: " + paths[0]), i.StartMs);
                 if (p.Get("success").ValueKind != JsonValueKind.False) foreach (var x in paths) sink.Touch(row.Id, x, PathUse.Edit, i.StartMs);
                 break;
         }
@@ -209,10 +209,9 @@ internal sealed partial class CodexRolloutPass(ThreadRow row, string storage, in
                 _ => ""
             };
             if (script.Length == 0) return;
-            script = CodexText.WithoutLogins(script);
             var i = Info("line|" + position, position, at, null);
             folder = string.IsNullOrEmpty(folder) ? state.Folder : folder;
-            sink.Message(row.Id, i.Key, i.Seq, MessageRole.Tool, CodexText.OneLine("shell: " + script, 200), i.StartMs);
+            sink.Message(row.Id, i.Key, i.Seq, MessageRole.Tool, CodexText.OneLine("shell: " + script), i.StartMs);
             sink.Touch(row.Id, folder, PathUse.WorkingFolder, i.StartMs);
             if (id.Length > 0) _open[id] = new(i.Key, i.Seq, script, folder, at);
         }

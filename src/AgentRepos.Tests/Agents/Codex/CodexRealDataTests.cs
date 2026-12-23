@@ -111,7 +111,7 @@ public sealed class CodexRealDataTests(ITestOutputHelper output)
         // Wrappers that are not known yet would start with a tag or a heading. A pasted text can do this too.
         Print(db, "user messages that start with a tag, with a heading", "SELECT sum(text GLOB '<[a-z]*'), sum(text GLOB '#* [A-Z]*:*') FROM message WHERE role=0");
         Print(db, "longest message, messages over 100,000 characters", "SELECT max(length(text)), sum(length(text)>100000) FROM message");
-        int Logins(string sql) => Rows(db, sql).Count(r => CodexText.WithoutLogins((string)r[0]!) != (string)r[0]!);
+        int Logins(string sql) => Rows(db, sql).Count(r => SecretText.Hide((string)r[0]!) != (string)r[0]!);
         Line($"tool texts with a login in a web address {Logins("SELECT text FROM message WHERE role=2 AND text LIKE '%://%@%'")}, git commands {Logins("SELECT command FROM git_action WHERE command LIKE '%://%@%'")}");
         Print(db, "conversations with a note", "SELECT note, count(*) FROM conversation WHERE note IS NOT NULL GROUP BY 1");
         var plain = Directory.EnumerateFiles(new CodexHome(AgentPaths.Current).Sessions, "rollout-*.jsonl", SearchOption.AllDirectories).ToList();

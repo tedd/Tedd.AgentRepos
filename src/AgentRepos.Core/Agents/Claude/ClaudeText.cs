@@ -1,12 +1,11 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using AgentRepos.Core.Model;
 
 namespace AgentRepos.Core.Agents.Claude;
 
 /// <summary>Decides which text a person wrote, and makes the short lines for tool calls.</summary>
-static partial class ClaudeText
+static class ClaudeText
 {
     /// <summary>Elements that Claude Code or the app put into a prompt. A person can also write about them, so only elements at the start or end are removed.</summary>
     static readonly string[] Injected = ["system-reminder", "ci-monitor-event", "side-sessions-event", "create-pr-command", "pr-created", "session-mentions", "recent-project-folders",
@@ -70,7 +69,7 @@ static partial class ClaudeText
         {
             var l = line.Trim().TrimStart("#*- ");
             if (l.Length == 0) continue;
-            var s = Redact(l.Length > 1000 ? l[..1000].ToString() : l.ToString());
+            var s = SecretText.Hide(l);
             return s.Length <= max ? s : Cut(s, max);
         }
         return null;
@@ -85,7 +84,7 @@ static partial class ClaudeText
 
     // ---------- tool calls ----------
 
-    /// <summary>"Bash: git status". The argument is the one that tells most, never the output or the content of a file.</summary>
+    /// <summary>"Bash: git status". The argument is the one that tells most, never the output or the content of a file. The store makes it shorter.</summary>
     public static string ToolLine(string name, ReadOnlySpan<byte> line, Slice input)
     {
         var arg = MainArgument(name, line, input);
@@ -98,8 +97,7 @@ static partial class ClaudeText
             if (char.IsWhiteSpace(c) || char.IsControl(c)) { if (!space) sb.Append(' '); space = true; }
             else { sb.Append(c); space = false; }
         }
-        var s = Redact(sb.ToString().TrimEnd().TrimEnd(':'));
-        return s.Length <= 200 ? s : Cut(s, 200);
+        return sb.ToString().TrimEnd().TrimEnd(':');
     }
 
     static string? MainArgument(string name, ReadOnlySpan<byte> line, Slice input)
@@ -121,11 +119,4 @@ static partial class ClaudeText
         }
         return Json.Text(line, best);
     }
-
-    [GeneratedRegex(@"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\z)|(?<k>://)[^/\s:@""']+:[^/\s@""']+(?=@)|(?<k>\b(?:Bearer|Basic)\s+)[\w.~+/=-]{8,}|\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|glpat-|npm_|AKIA|AIza|eyJ)[\w.-]{8,}|\b(?!git@)[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b|(?<k>(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)[""']?\s*[=:]\s*[""']?|--(?:password|token|api-key)\s+[""']?)[^\s""'&;|]{4,}",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Secret();
-
-    /// <summary>Hides keys, passwords and e-mail addresses. They must not get into the index.</summary>
-    public static string Redact(string s) => Secret().Replace(s, static m => m.Groups["k"].Value + "***");
 }

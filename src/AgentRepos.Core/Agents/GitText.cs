@@ -36,7 +36,7 @@ public static partial class GitCommandParser
             }
             if (i >= t.Count) continue;
             var a = t[(i + 1)..];
-            string raw = m.Value.Trim(); if (raw.Length > 200) raw = raw[..200];
+            string raw = m.Value.Trim(); if (raw.Length > 1000) raw = raw[..1000]; // the store makes it shorter, after it has hidden secrets
             string? Next(params string[] f) { int k = a.FindIndex(z => f.Contains(z)); return k >= 0 && k + 1 < a.Count ? a[k + 1] : null; }
             GitCall Mk(GitVerb v, string? b, string? p = null) => new(v, b, p, folder, IsVar(b) || IsVar(p), raw);
             switch (t[i])

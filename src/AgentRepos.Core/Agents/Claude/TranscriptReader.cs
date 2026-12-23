@@ -143,7 +143,7 @@ sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTrac
     void Title(string? title, int rank)
     {
         if (string.IsNullOrWhiteSpace(title) || rank < _s.TitleRank) return;
-        title = ClaudeText.Redact(title.Trim());
+        title = SecretText.Hide(title.Trim());
         if (title == _s.Title) return;
         _s.Title = title; _s.TitleRank = rank; _dirty = true;
     }
@@ -255,7 +255,6 @@ sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTrac
     void Message(in TranscriptLine r, long seq, int block, MessageRole role, string text)
     {
         if (_restoring || string.IsNullOrWhiteSpace(text)) return;
-        if (role != MessageRole.Tool) text = ClaudeText.Redact(text); // a tool line is redacted before it is shortened
         if (text.Length > MaxText) text = text[..MaxText];
         var key = r.Uuid ?? "@" + seq;
         _batch.Messages.Add(new(_file.SourceId, block == 0 ? key : key + "#" + block, seq, role, text, Time(r.At)));
@@ -436,7 +435,6 @@ sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTrac
     {
         firstAction = _batch.GitActions.Count; firstCommit = _batch.Commits.Count;
         GitFacts.Add(_batch, _file.SourceId, id, c.Text!, c.Cwd, Time(start), ended, succeeded, output);
-        for (int i = firstAction; i < _batch.GitActions.Count; i++) _batch.GitActions[i] = _batch.GitActions[i] with { Command = ClaudeText.Redact(_batch.GitActions[i].Command) };
     }
 
     /// <summary>A quick search in the raw JSON for the lines that <see cref="GitOutputParser"/> knows. Tool output is large and nearly never has them.</summary>
@@ -554,7 +552,7 @@ sealed class TranscriptReader(IAgentIndex index, DesktopIndex desktop, QuotaTrac
             if (_s.Parent is null)
             {
                 (_s.Parent, var title) = AgentMeta.Read(_file);
-                if (title is not null) { _s.Title = ClaudeText.Redact(title); _s.TitleRank = 3; }
+                if (title is not null) { _s.Title = SecretText.Hide(title); _s.TitleRank = 3; }
             }
             return u with { Kind = ConversationKind.Subagent, ParentSourceId = _s.Parent, Title = _s.Title, Folder = _s.Folder };
         }

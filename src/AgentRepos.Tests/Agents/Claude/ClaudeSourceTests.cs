@@ -465,13 +465,4 @@ public sealed class ClaudeSourceTests : IDisposable
     [InlineData("[main 1a2b3c4] text", true)] [InlineData("[main (root-commit) 1a2b3c4d] text", true)] [InlineData("[detached HEAD 1a2b3c4] text", true)]
     [InlineData("array[0] = 1", false)] [InlineData("[main xyz] text", false)] [InlineData("Switched to a new branch 'x'", true)] [InlineData("Preparing worktree (new branch 'x')", true)] [InlineData("1234567] ", false)] [InlineData("", false)]
     public void Quick_search_finds_the_lines_of_git(string text, bool expected) => Assert.Equal(expected, TranscriptReader.HasGitProof(Encoding.UTF8.GetBytes(text)));
-
-    [Theory]
-    [InlineData("curl -H 'Authorization: Bearer abcdefghijklmnop'", "curl -H 'Authorization: Bearer ***'")]
-    [InlineData("git clone https://me:pass1234@example.com/x", "git clone https://***@example.com/x")]
-    [InlineData("git -c user.email=someone@example.com commit", "git -c user.email=*** commit")]
-    [InlineData("export API_KEY=abcd1234 && run", "export API_KEY=*** && run")]
-    [InlineData("git push git@github.com:me/app.git feat/x", "git push git@github.com:me/app.git feat/x")]
-    [InlineData("npx tool@1.2.3 --flag", "npx tool@1.2.3 --flag")]
-    public void Secrets_in_commands_are_hidden(string text, string expected) => Assert.Equal(expected, ClaudeText.Redact(text));
 }

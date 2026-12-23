@@ -1,0 +1,114 @@
+using System.Diagnostics;
+using AgentRepos.Core.Agents;
+
+namespace AgentRepos.Tests.Agents;
+
+public sealed class SecretTextTests
+{
+    [Theory]
+    // keys and tokens
+    [InlineData("Use the key sk-proj-AAAAAAAAAAAAAAAAAAAA now", "Use the key *** now")]
+    [InlineData("$env:GH_TOKEN='ghp_CCCCCCCCCCCCCCCCCCCC'; gh pr list", "$env:GH_TOKEN='***'; gh pr list")]
+    [InlineData("push with ghp_CCCCCCCCCCCCCCCCCCCC", "push with ***")]
+    [InlineData("the token is eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc_def-1", "the token is ***")]
+    [InlineData("before\n-----BEGIN RSA PRIVATE KEY-----\nabcdef\n-----END RSA PRIVATE KEY-----\nafter", "before\n***\nafter")]
+    [InlineData("cut: -----BEGIN PRIVATE KEY-----\nabcdef", "cut: ***")]
+    // headers
+    [InlineData("curl -H 'Authorization: Bearer abcdefghijklmnop'", "curl -H 'Authorization: Bearer ***'")]
+    [InlineData("curl -H \"Authorization: Bearer abcdefghijklmnop.qrst\"", "curl -H \"Authorization: Bearer ***\"")]
+    [InlineData("{\"authorization\":\"Basic dXNlcjpwYXNz\"}", "{\"authorization\":\"Basic ***\"}")]
+    [InlineData("send bearer abcdef0123456789", "send bearer ***")]
+    [InlineData("curl -H \"PRIVATE-TOKEN: abcd1234\"", "curl -H \"PRIVATE-TOKEN: ***\"")]
+    // names with a value
+    [InlineData("export API_KEY=abcd1234 && run", "export API_KEY=*** && run")]
+    [InlineData("password=Hunter2secret", "password=***")]
+    [InlineData("tool --password hunter22 --user me", "tool --password *** --user me")]
+    [InlineData("tool --auth-token \"hunter22\" --x", "tool --auth-token \"***\" --x")]
+    [InlineData("tool --token=abcdef0123 --x", "tool --token=*** --x")]
+    [InlineData("connect Server=x;Password=hunter22;Pooling=false", "connect Server=x;Password=***;Pooling=false")]
+    [InlineData("AccountName=x;AccountKey=abcd1234==;EndpointSuffix=y", "AccountName=x;AccountKey=***;EndpointSuffix=y")]
+    [InlineData("{\"apiKey\": \"abcd1234\", \"a\": 1}", "{\"apiKey\": \"***\", \"a\": 1}")]
+    [InlineData("{\\\"secret\\\":\\\"abcd1234\\\"}", "{\\\"secret\\\":\\\"***\"}")]
+    // logins and addresses
+    [InlineData("git clone https://me:pass1234@example.com/x", "git clone https://***@example.com/x")]
+    [InlineData("git clone https://me:secret@example.com/a.git && git push HTTPS://token@example.com/b", "git clone https://***@example.com/a.git && git push HTTPS://***@example.com/b")]
+    [InlineData("curl -u me@example.com https://example.com", "curl -u *** https://example.com")]
+    [InlineData("git -c user.email=someone@example.com commit", "git -c user.email=*** commit")]
+    [InlineData("Write to jane.doe+x@mail.example.com, or <joe@163.com>.", "Write to ***, or <***>.")]
+    public void Secrets_are_hidden_and_the_rest_stays(string text, string expected)
+    {
+        Assert.Equal(expected, SecretText.Hide(text));
+        Assert.Equal(expected, SecretText.Hide(expected)); // readers and the store can both hide
+        Assert.Equal("ab\ncd " + expected + "\n---", SecretText.Hide("ab\ncd " + text + "\n---").Replace(expected.StartsWith("cut", StringComparison.Ordinal) ? "cut: ***" : "\0", "cut: ***\n---"));
+    }
+
+    [Theory]
+    [InlineData("git push git@github.com:me/app.git feat/x")]
+    [InlineData("git clone ssh://git@example.com/a.git")]
+    [InlineData("npm i demo@1.2.3 react@19.0.0-rc.next @types/node@22")]
+    [InlineData("the icon logo@2x.png and git log origin/main@{1} stash@{0}")]
+    [InlineData("curl https://example.com/a?mail=x@y https://example.com?q=x@y")]
+    [InlineData("check the token count and --token-limit $n, 12,000 tokens")]
+    [InlineData("a basic understanding of bearer authentication")]
+    [InlineData("Task Run(string password, CancellationToken token: null)")]
+    [InlineData("interface A { token: string; password?: undefined }")]
+    [InlineData("Enter the password:\n\nThen go on. The secret is out.")]
+    [InlineData("git -C $repo worktree add ../x -b feat/token-refresh")]
+    [InlineData("git: new branch 'codex/fix-password-reset'")]
+    [InlineData("task-sk-learn uses npm_config_registry and the class sk-spinner")]
+    public void Normal_text_is_not_changed(string text) => Assert.Same(text, SecretText.Hide(text));
+
+    /// <summary>Half a password does not look like one any more. So it must be hidden before the text is cut.</summary>
+    [Fact]
+    public void A_title_or_command_that_is_cut_does_not_show_a_part_of_a_password()
+    {
+        foreach (var n in (int[])[20, 50, 60, 70, 90, 100])
+        {
+            var text = new string('x', n) + " https://me:" + new string('S', 60) + "@example.com/a.git and more text for the title " + new string('y', 200);
+            foreach (var title in (string?[])[Core.Agents.Claude.ClaudeText.TitleFrom(text), Core.Agents.Codex.CodexText.FirstLine(text), Core.Agents.Cursor.ChatWriter.TitleFrom(text), Core.Agents.Antigravity.ConversationSummary.FirstLine(text)])
+            {
+                Assert.DoesNotContain("S", title);
+                Assert.InRange(title!.Length, 40, 120);
+            }
+        }
+        var command = "git -c a=" + new string('x', 170) + " push https://me:" + new string('S', 60) + "@example.com/a.git b";
+        Assert.EndsWith("push https://***@example.com/a.git b", SecretText.Hide(GitCommandParser.Parse(command).Single().Text));
+    }
+
+    /// <summary>Each of these makes a careless expression start again at every character.</summary>
+    [Fact]
+    public void Long_lines_do_not_take_longer_than_their_length()
+    {
+        const int N = 400_000;
+        string[] texts =
+        [
+            new('a', N), new('-', N), new('@', N), string.Concat(Enumerable.Repeat("a-", N / 2)), string.Concat(Enumerable.Repeat("a.b@", N / 4)), string.Concat(Enumerable.Repeat("a@b.", N / 4)),
+            "@" + string.Concat(Enumerable.Repeat("ab.cd-", N / 6)), string.Concat(Enumerable.Repeat("://a", N / 4)) + "@", "://" + new string('a', N) + "@", string.Concat(Enumerable.Repeat("token ", N / 6)),
+            string.Concat(Enumerable.Repeat("token=\"", N / 7)), string.Concat(Enumerable.Repeat("basic ", N / 6)), string.Concat(Enumerable.Repeat("sk-", N / 3)), "--" + string.Concat(Enumerable.Repeat("token-", N / 6)) + " x",
+            string.Concat(Enumerable.Repeat("-----BEGIN A ", N / 13)), "Bearer " + new string('a', N), new string(' ', N) + "token" + new string(' ', N)
+        ];
+        foreach (var t in texts)
+        {
+            var clock = Stopwatch.StartNew();
+            SecretText.Hide(t);
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"{t[..20]}: {clock.Elapsed}");
+        }
+    }
+
+    /// <summary>The first run reads about 900,000 messages.</summary>
+    [Fact(Explicit = true)]
+    public void Speed()
+    {
+        var random = new Random(3);
+        string[] parts = ["The build is green, ", "I changed the file src/App/Widget.cs and ", "`var token = await GetAsync(ct);` ", "{\"name\": \"x\", \"value\": 12, \"key\": \"a\"} ", "see https://example.com/docs/a?b=c ", "\n| a | b |\n|---|---|\n",
+            "git commit -m \"x\" ", "tokens: 1200 of 200000, ", "public sealed record A(string Name, CancellationToken Token);\n", "npm i @types/node@22 ", "the basic idea ", "password reset page ", "D:\\src\\app\\bin ", "\n    if (x is null) return;\n", "[1,2,3] ", "and so on. "];
+        var texts = Enumerable.Range(0, 100_000).Select(_ => string.Concat(Enumerable.Range(0, random.Next(1, 25)).Select(_ => parts[random.Next(parts.Length)]))).ToArray();
+        long chars = texts.Sum(t => (long)t.Length);
+        for (int i = 0; i < 4; i++)
+        {
+            var clock = Stopwatch.StartNew();
+            int hidden = texts.Count(t => !ReferenceEquals(t, SecretText.Hide(t)));
+            TestContext.Current.TestOutputHelper!.WriteLine($"{texts.Length} texts, {chars / 1000} K characters, {hidden} changed: {clock.ElapsedMilliseconds} ms, {clock.Elapsed.TotalMicroseconds / texts.Length:0.00} µs each");
+        }
+    }
+}

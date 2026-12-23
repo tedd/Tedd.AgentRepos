@@ -487,8 +487,8 @@ public sealed class CodexSourceTests : IDisposable
         _f.Thread(A, name: "x");
         _f.Items(A, 1, Command("git push https://me:hunter2@example.com/me/app.git codex/a"), new { type = "mcpToolCall", server = "web", tool = "get", arguments = new { url = "https://me:hunter2@example.com/" } });
         await _f.Sync();
-        Assert.Equal(["shell: git push https://example.com/me/app.git codex/a", "web.get: https://example.com/"], _f.Messages(A).Select(m => m.Text));
-        Assert.Equal([$"{(int)GitVerb.Push}|git push https://example.com/me/app.git codex/a"], _f.Query("SELECT verb, command FROM git_action"));
+        Assert.Equal(["shell: git push https://***@example.com/me/app.git codex/a", "web.get: https://***@example.com/"], _f.Messages(A).Select(m => m.Text));
+        Assert.Equal([$"{(int)GitVerb.Push}|git push https://***@example.com/me/app.git codex/a"], _f.Query("SELECT verb, command FROM git_action"));
     }
 
     [Fact]

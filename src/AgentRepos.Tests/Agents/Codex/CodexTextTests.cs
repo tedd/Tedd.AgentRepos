@@ -55,14 +55,6 @@ public class CodexTextTests
     public void A_remote_url_is_stored_without_login(string? url, string? stored) => Assert.Equal(stored, CodexText.WithoutLogin(url));
 
     [Theory]
-    [InlineData("git clone https://me:secret@example.com/a.git && git push HTTPS://token@example.com/b", "git clone https://example.com/a.git && git push HTTPS://example.com/b")]
-    [InlineData("git clone ssh://git@example.com/a.git", "ssh")]
-    [InlineData("curl https://example.com/a?mail=x@y https://example.com?q=x@y", "same")]
-    [InlineData("git log origin/main@{1}", "same")]
-    public void Commands_are_stored_without_logins(string command, string stored) =>
-        Assert.Equal(stored is "same" or "ssh" ? command : stored, CodexText.WithoutLogins(command));
-
-    [Theory]
     [InlineData("[main 1a2b3c4] text", true)] [InlineData("[main (root-commit) 1a2b3c4] text", true)] [InlineData("Switched to a new branch 'x'", true)] [InlineData("Preparing worktree (new branch 'x')", true)]
     [InlineData("[main] text", false)] [InlineData("[1a2b3c4] text", false)] [InlineData("a[0] = 1; b[12] = 2", false)] [InlineData("", false)]
     public void Output_is_decoded_only_when_git_printed_something(string output, bool expected) => Assert.Equal(expected, CodexItems.HasGitText(System.Text.Encoding.UTF8.GetBytes(output)));

@@ -78,7 +78,7 @@ internal sealed class ChatWriter(ImportBatch batch, string id, PathTally tally, 
     {
         if (text is null) return null;
         foreach (var line in text.AsSpan().EnumerateLines())
-            if (line.Trim() is { Length: > 0 } s) return s.Length <= 100 ? s.ToString() : string.Concat(s[..99], "…");
+            if (line.Trim() is { Length: > 0 } l) return SecretText.Hide(l) is var s && s.Length > 100 ? s[..99] + "…" : s;
         return null;
     }
 }

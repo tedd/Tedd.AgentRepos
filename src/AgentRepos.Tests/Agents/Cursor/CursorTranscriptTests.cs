@@ -247,10 +247,7 @@ public sealed class CursorTranscriptTests : IDisposable
     public void Project_folder_name(string path, string slug) => Assert.Equal(slug, CursorFiles.Slug(path));
 
     [Theory]
-    [InlineData("curl -H \"Authorization: Bearer abcdef0123456789\" https://x.test", "Shell: curl -H \"Authorization: Bearer ***\" https://x.test")]
-    [InlineData("git push https://me:abcdef@host.test/r.git", "Shell: git push https://***@host.test/r.git")]
-    [InlineData("tool --token=abcdef0123 --x", "Shell: tool --token=*** --x")]
     [InlineData("echo a\n  echo b", "Shell: echo a echo b")]
-    public void Tool_line_is_short_and_has_no_secrets(string command, string expected) =>
+    public void Tool_line_has_no_line_breaks(string command, string expected) =>
         Assert.Equal(expected, CursorTool.Line("Shell", ToolKind.Shell, new ToolArgs { Command = command }));
 }

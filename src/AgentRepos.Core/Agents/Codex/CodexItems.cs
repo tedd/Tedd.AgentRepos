@@ -89,7 +89,6 @@ internal static class CodexItems
         // One action holds the script without the shell around it. Several actions are only a summary.
         if (actions != 1 || string.IsNullOrEmpty(script)) script = wrapped.TokenType == JsonTokenType.String ? CodexText.Script(wrapped.GetString()!) : null;
         if (string.IsNullOrWhiteSpace(script)) return !running;
-        script = CodexText.WithoutLogins(script);
         if (i.IsText) Tool(i, sink, "shell", script);
         if (i.CountPaths && !running) sink.Touch(i.Thread, cwd, PathUse.WorkingFolder, i.StartMs);
         // A command that the user typed is not the work of the agent.
@@ -264,7 +263,7 @@ internal static class CodexItems
     }
 
     static void Tool(in ItemInfo i, CodexSink sink, string name, string? argument) =>
-        sink.Message(i.Thread, i.Key, i.Seq, MessageRole.Tool, string.IsNullOrWhiteSpace(argument) ? name : CodexText.OneLine(name + ": " + CodexText.WithoutLogins(argument), 200), i.StartMs);
+        sink.Message(i.Thread, i.Key, i.Seq, MessageRole.Tool, string.IsNullOrWhiteSpace(argument) ? name : CodexText.OneLine(name + ": " + argument), i.StartMs);
 
     static bool Start(ref Utf8JsonReader r) => r.Read() && r.TokenType == JsonTokenType.StartObject;
 

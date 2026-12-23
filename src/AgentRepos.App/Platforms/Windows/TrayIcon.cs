@@ -5,7 +5,7 @@ namespace AgentRepos.AppParts;
 /// <summary>Icon in the notification area. Create and dispose it on the UI thread: its hidden window needs that message loop.</summary>
 sealed unsafe class TrayIcon : IDisposable
 {
-    const uint WM_TRAY = 0x8001, WM_LBUTTONUP = 0x0202, WM_CONTEXTMENU = 0x007B, WM_TIMER = 0x0113, WM_COPYDATA = 0x004A, NIN_SELECT = 0x0400, NIN_KEYSELECT = 0x0401;
+    const uint WM_TRAY = 0x8001, WM_LBUTTONUP = 0x0202, WM_CONTEXTMENU = 0x007B, WM_TIMER = 0x0113, WM_COPYDATA = 0x004A, WM_ENDSESSION = 0x0016, NIN_SELECT = 0x0400, NIN_KEYSELECT = 0x0401;
     const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2, NIM_SETVERSION = 4;
     const nuint StartText = 0x41525354; // marks the messages of a second start
     static string ClassOf(int processId) => "AgentReposTray" + processId;
@@ -25,6 +25,8 @@ sealed unsafe class TrayIcon : IDisposable
     public Action? Appeared { get; init; }
     /// <summary>The text of a second start. False when the app ends and does not take it.</summary>
     public Func<string, bool>? Received { get; init; }
+    /// <summary>The user logs off or Windows shuts down. The process can end as soon as this returns.</summary>
+    public Action? SessionEnds { get; init; }
 
     public TrayIcon(string tip, string icoPath, Action open, (string, Action)[] menu, Shell? shell = null)
     {
@@ -82,6 +84,7 @@ sealed unsafe class TrayIcon : IDisposable
             else if (ev == WM_CONTEXTMENU) ShowMenu();
             return 0;
         }
+        if (msg == WM_ENDSESSION) { if (w != 0) SessionEnds?.Invoke(); return 0; } // 0: another program stopped the shutdown
         if (msg == WM_COPYDATA)
         {
             var d = (Win32.COPYDATASTRUCT*)l;

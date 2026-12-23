@@ -7,12 +7,12 @@ public sealed unsafe class TrayIconTests : IDisposable
 {
     bool _exists, _busy;
     readonly List<uint> _calls = [];
-    int _opened, _appeared;
+    int _opened, _appeared, _ended;
     bool _ends;
     readonly List<string> _received = [];
     readonly TrayIcon _icon;
 
-    public TrayIconTests() => _icon = new("AgentRepos", "none.ico", () => _opened++, [], Shell) { Appeared = () => _appeared++, Received = t => { if (!_ends) _received.Add(t); return !_ends; } };
+    public TrayIconTests() => _icon = new("AgentRepos", "none.ico", () => _opened++, [], Shell) { SessionEnds = () => _ended++, Appeared = () => _appeared++, Received = t => { if (!_ends) _received.Add(t); return !_ends; } };
 
     /// <summary>As Windows does it: an icon can be added only one time.</summary>
     bool Shell(uint msg, Win32.NOTIFYICONDATAW* d)
@@ -67,6 +67,16 @@ public sealed unsafe class TrayIconTests : IDisposable
         _ends = true;
         Assert.False(TrayIcon.Send(Environment.ProcessId, text)); // then the second start waits for the end
         Assert.False(TrayIcon.Send(0, text)); // no window
+    }
+
+    [Fact]
+    public void TheEndOfTheSessionIsReported()
+    {
+        Assert.Equal(1, Send(0x0011)); // WM_QUERYENDSESSION: the app does not stop a shutdown
+        Send(0x0016, 0);
+        Assert.Equal(0, _ended); // another program stopped it
+        Send(0x0016, 1);
+        Assert.Equal(1, _ended);
     }
 
     [Fact]

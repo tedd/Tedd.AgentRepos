@@ -72,7 +72,8 @@ static class Desktop
             [("Open AgentRepos", () => Show()), ("To-do list", () => Show("todo")), ("Exit", Exit)])
         {
             Received = text => { if (_exiting) return false; OnUi(() => Run(StartCommand.FromText(text))); return true; },
-            Appeared = () => { if (_hideLater && _app.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }) Hide(); _hideLater = false; }
+            Appeared = () => { if (_hideLater && _app.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }) Hide(); _hideLater = false; },
+            SessionEnds = EndSession
         };
         if (!_tray.Added) AppLog.Warn("tray", "The icon was not added, error " + _tray.LastError);
 
@@ -174,6 +175,15 @@ static class Desktop
         Toasts.Stop();
         MauiProgram.Stop();
         Microsoft.UI.Xaml.Application.Current.Exit();
+    }
+
+    /// <summary>Windows does not close the window before it ends the process, so the state is saved here.</summary>
+    static void EndSession()
+    {
+        if (_exiting) return;
+        SavePlacement();
+        MauiProgram.SaveNow();
+        OnUi(Exit); // for an installer that closes the app and waits for its end
     }
 
     public static void SetTrayTip(string tip) { _tip = tip; OnUi(() => _tray?.SetTip(tip)); }

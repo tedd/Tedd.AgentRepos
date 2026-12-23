@@ -66,10 +66,17 @@ public static class MauiProgram
         return new(settings, new IndexStore(Path.Combine(folder, "index.db")), git, new DemoMonitor(git), new Attributor(), DemoData.Sources);
     }
 
-    public static void Stop()
+    static Task? _stop;
+
+    public static void Stop() => Stop(TimeSpan.FromSeconds(8));
+
+    /// <summary>For the end of the Windows session: Windows ends a program that needs more than some seconds. The engine saves its state first.</summary>
+    public static void SaveNow() => Stop(TimeSpan.FromSeconds(4));
+
+    static void Stop(TimeSpan limit)
     {
         if (Engine is null) return;
-        try { Task.Run(async () => await Engine.DisposeAsync()).Wait(TimeSpan.FromSeconds(8)); }
+        try { (_stop ??= Task.Run(async () => await Engine.DisposeAsync())).Wait(limit); }
         catch (Exception e) { AppLog.Error("stop", e); }
     }
 }

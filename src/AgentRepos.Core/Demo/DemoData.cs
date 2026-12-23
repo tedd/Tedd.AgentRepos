@@ -15,9 +15,14 @@ public static class DemoData
     internal static string Oid(string text) => Convert.ToHexStringLower(SHA1.HashData(Encoding.UTF8.GetBytes(text)));
 
     /// <param name="Tree">Name of the worktree folder, or null.</param>
+    /// <param name="Reason">Why the folder is missing.</param>
+    /// <param name="Unread">Why the files of the folder cannot be read.</param>
+    /// <param name="Dropped">Commits that a reset removed from the branch.</param>
     internal sealed record Item(string Branch, string? Agent, double Created, double Last, int Ahead, int Unpushed, string Subject,
-        MergeState Merge = MergeState.NotMerged, string? Tree = null, int Dirty = 0, double DirtyAge = 0, bool Missing = false, string? On = null, bool Conflicts = false, string? Chat = null);
-    internal sealed record Repo(string Id, string Name, string Local, Item[] Items, int MainDirty = 0, string[]? Stashes = null, bool Hidden = false);
+        MergeState Merge = MergeState.NotMerged, string? Tree = null, int Dirty = 0, double DirtyAge = 0, bool Missing = false, string? On = null, bool Conflicts = false, string? Chat = null,
+        WorktreeMissing Reason = WorktreeMissing.Deleted, string? Unread = null, int Dropped = 0, string[]? Ignored = null, bool Submodules = false);
+    /// <param name="Guessed">The repository has no main, no master and no default branch, so the app takes the branch of the main folder.</param>
+    internal sealed record Repo(string Id, string Name, string Local, Item[] Items, int MainDirty = 0, string[]? Stashes = null, bool Hidden = false, bool Guessed = false);
 
     internal const string Root = @"D:\Code";
     internal static readonly Repo[] Repos =
@@ -31,9 +36,11 @@ public static class DemoData
             new("feature/invoice-pdf", AgentIds.Codex, 0.12, 0.02, 4, 4, "Write invoice lines to the PDF", Tree: "invoice-pdf", Dirty: 5, DirtyAge: 0.01, Chat: "Create PDF invoices"),
             new("feature/tax-rounding", AgentIds.Antigravity, 21, 20.5, 1, 1, "Round the tax per line, not per order", Conflicts: true, Chat: "Tax rounding differs from the ledger"),
             new("security-headers-4815162342108451623", AgentIds.Jules, 34, 34, 2, 0, "Add the missing security headers"),
-            new("claude/fix-login-redirect", AgentIds.Claude, 15, 14.6, 0, 0, "Fix the redirect after login", MergeState.MergedBySquash, Tree: "fix-login-redirect", Chat: "Login redirects to the wrong page"),
+            new("claude/fix-login-redirect", AgentIds.Claude, 15, 14.6, 0, 0, "Fix the redirect after login", MergeState.MergedBySquash, Tree: "fix-login-redirect", Chat: "Login redirects to the wrong page", Ignored: [".env", "appsettings.local.json", "data/"]),
             new("codex/image-cache", AgentIds.Codex, 26, 25, 0, 0, "Cache product images", MergeState.Merged, Chat: "Product image cache"),
-            new("feature/coupons", AgentIds.Claude, 44, 40, 0, 0, "Coupon codes", MergeState.MergedByRebase, Tree: "coupons", Missing: true, Chat: "Coupon codes")
+            new("feature/coupons", AgentIds.Claude, 44, 40, 0, 0, "Coupon codes", MergeState.MergedByRebase, Tree: "coupons", Missing: true, Chat: "Coupon codes"),
+            new("codex/stock-sync", AgentIds.Codex, 10.5, 10.1, 0, 0, "Read the stock levels once per hour", MergeState.Merged, Tree: "stock-sync", Chat: "Stock levels are old after a sync", Unread: "the index file is damaged"),
+            new("claude/price-filter", AgentIds.Claude, 7.3, 6.8, 0, 0, "Filter products by price", MergeState.Merged, Chat: "Filter by price", Dropped: 2)
         ], MainDirty: 2, Stashes: ["WIP on main: half of the address form"]),
         new("demo-api", "Acme.Api", "develop",
         [
@@ -45,13 +52,16 @@ public static class DemoData
         ], Hidden: true),
         new("demo-mobile", "Acme.Mobile", "main",
         [
-            new("antigravity/offline-mode", AgentIds.Antigravity, 5.2, 4.4, 12, 12, "Queue changes while offline", Tree: "offline-mode", Dirty: 16, DirtyAge: 4.3, Chat: "Offline mode"),
+            new("antigravity/offline-mode", AgentIds.Antigravity, 5.2, 4.4, 12, 12, "Queue changes while offline", Tree: "offline-mode", Dirty: 16, DirtyAge: 4.3, Chat: "Offline mode", Submodules: true),
             new("codex/push-tokens", AgentIds.Codex, 2.2, 2.1, 1, 0, "Refresh the push token", Chat: "Push tokens expire"),
-            new("claude/dark-theme", AgentIds.Claude, 30, 29, 0, 0, "Dark theme", MergeState.Merged, Chat: "Dark theme")
+            new("claude/dark-theme", AgentIds.Claude, 30, 29, 0, 0, "Dark theme", MergeState.Merged, Chat: "Dark theme"),
+            new("cursor/map-view", AgentIds.Cursor, 4.6, 4.5, 3, 0, "Show the stores on a map", Tree: "map-view", Missing: true, Reason: WorktreeMissing.NoGitFile, Chat: "Map with all stores"),
+            new("antigravity/tablet-layout", AgentIds.Antigravity, 13, 12.5, 0, 0, "Two columns on tablets", MergeState.NoCommits, Tree: "tablet-layout", Missing: true, Reason: WorktreeMissing.NotReachable, Chat: "Layout for tablets")
         ]),
-        new("demo-docs", "handbook", "main", [ new("claude/style-guide", AgentIds.Claude, 0.9, 0.8, 2, 0, "Rewrite the style guide", Chat: "Style guide for the handbook") ]),
+        new("demo-docs", "handbook", "main", [ new("claude/style-guide", AgentIds.Claude, 0.9, 0.8, 2, 0, "Rewrite the style guide", Chat: "Style guide for the handbook"),
+            new("cursor/what's-new", AgentIds.Cursor, 3.4, 3.3, 1, 1, "Add the page What's new", Chat: "Page with the news") ]),
         new("demo-tools", "build-tools", "main", [ new("codex/cache-restore", AgentIds.Codex, 19, 18.9, 0, 0, "Restore the build cache", MergeState.Merged, Chat: "Build cache") ]),
-        new("demo-site", "landing-page", "main", [])
+        new("demo-site", "landing-page", "site-next", [ new("claude/hero-image", AgentIds.Claude, 16, 15.7, 0, 0, "Load the hero image first", MergeState.Merged, Chat: "The first page loads slowly") ], Guessed: true)
     ];
 
     internal static string PathOf(Repo r) => Path.Combine(Root, r.Name);
@@ -60,20 +70,20 @@ public static class DemoData
         AgentIds.Claude => Path.Combine(PathOf(r), ".claude", "worktrees", i.Tree!),
         AgentIds.Codex => Path.Combine(@"C:\Users\demo\.codex\worktrees", Oid(i.Branch)[..4], r.Name),
         AgentIds.Cursor => Path.Combine(@"C:\Users\demo\.cursor\worktrees", r.Name, i.Tree!),
-        _ => Path.Combine(@"D:\Work", i.Tree!, r.Name)
+        _ => Path.Combine(i.Reason == WorktreeMissing.NotReachable ? @"E:\Work" : @"D:\Work", i.Tree!, r.Name)
     };
     internal static readonly string[] Files = ["src/Payments/PaymentClient.cs", "src/Payments/RetryPolicy.cs", "tests/PaymentClientTests.cs", "src/Checkout/CheckoutPage.razor", "src/Checkout/Totals.cs", "docs/checkout.md", "src/appsettings.json",
         "src/Offline/ChangeQueue.cs", "src/Offline/SyncWorker.cs", "src/Offline/Conflict.cs", "src/Offline/Store.cs", "tests/ChangeQueueTests.cs", "tests/SyncWorkerTests.cs", "assets/offline.svg", "src/App.xaml", "notes.txt"];
 
     public static AppSettings Settings => new()
     {
-        Repos = [.. Repos.Select(r => new RepoConfig { Id = r.Id, Path = PathOf(r), LocalBranches = r.Local == "main" ? [] : [r.Local, "main"] })]
+        Repos = [.. Repos.Select(r => new RepoConfig { Id = r.Id, Path = PathOf(r), LocalBranches = r.Local == "main" || r.Guessed ? [] : [r.Local, "main"] })]
     };
 
     public static IReadOnlyList<IAgentSource> Sources => [.. AgentIds.Trackable.Select(a => new DemoSource(a))];
 }
 
-/// <summary>Gives the invented repositories. After some seconds one new worktree appears, so that the pop-up can be seen.</summary>
+/// <summary>Gives the invented repositories. After some seconds a new worktree and a new commit without a branch appear, so that the pop-ups can be seen.</summary>
 public sealed class DemoRepoReader : IRepoReader
 {
     internal bool Extra;
@@ -98,26 +108,31 @@ public sealed class DemoRepoReader : IRepoReader
         if (DemoData.Repos.FirstOrDefault(r => r.Id == repo.Id) is not { } r)
             return Task.FromResult(new RepoSnapshot { RepoId = repo.Id, Path = repo.Path, State = RepoState.Missing, Error = "The folder does not exist." });
         var items = Items(r);
-        var branches = new List<BranchInfo> { Local("main", r.Id, 0.6, "") };
-        if (r.Local != "main") branches.Add(Local(r.Local, r.Id, 0.2, null));
+        var home = r.Guessed ? r.Local : "main";
+        var branches = new List<BranchInfo> { Local(home, r.Id, 0.6, "") };
+        if (r.Local != home) branches.Add(Local(r.Local, r.Id, 0.2, null));
+        // The user can select another branch for the guessed one.
+        var chosen = r.Guessed ? repo.LocalBranches.Where(n => n == home || items.Any(i => i.Branch == n)).ToList() : [];
         branches.AddRange(items.Select(i => new BranchInfo
         {
             Name = i.Branch, Tip = DemoData.Oid(r.Id + i.Branch + (i.Ahead - 1)), TipDate = DemoData.Ago(i.Last), TipSubject = i.Subject, TipAuthor = "Demo User", Ahead = i.Ahead, Behind = (int)(i.Created * 3), Unpushed = i.Unpushed,
-            Upstream = i.Unpushed < i.Ahead ? "origin/" + i.Branch : null, UpstreamGone = i.Merge == MergeState.MergedBySquash, Merge = i.Merge, MergedInto = i.Merge == MergeState.NotMerged ? null : r.Local,
+            Upstream = i.Unpushed < i.Ahead ? "origin/" + i.Branch : null, UpstreamGone = i.Merge == MergeState.MergedBySquash, RemoteCopyAt = i.Unpushed < i.Ahead ? DemoData.Ago(i.Last - 0.01) : null,
+            DroppedTip = i.Dropped > 0 ? DemoData.Oid(r.Id + i.Branch + "dropped") : null, DroppedCommits = i.Dropped, Merge = chosen.Contains(i.Branch) ? MergeState.Integration : i.Merge, MergedInto = i.Merge == MergeState.NotMerged ? null : r.Local,
             Conflicts = i.Merge == MergeState.NotMerged ? i.Conflicts : null, CreatedAt = DemoData.Ago(i.Created), CreatedSource = DateSource.Reflog, WorktreeId = i.Tree
         }));
-        var trees = new List<WorktreeInfo> { new() { Id = "", IsMain = true, Path = DemoData.PathOf(r), Branch = "main", Head = DemoData.Oid(r.Id + "main"), Work = Work(r.MainDirty, 0.3) } };
+        var trees = new List<WorktreeInfo> { new() { Id = "", IsMain = true, Path = DemoData.PathOf(r), Branch = home, Head = DemoData.Oid(r.Id + home), Work = Work(r.MainDirty, 0.3) } };
         trees.AddRange(items.Where(i => i.Tree is not null).Select(i => new WorktreeInfo
         {
             Id = i.Tree!, Path = DemoData.TreePath(r, i), Branch = i.Branch, Head = DemoData.Oid(r.Id + i.Branch + (i.Ahead - 1)), Exists = !i.Missing, CreatedAt = DemoData.Ago(i.Created), CreatedSource = DateSource.WorktreeFolder,
-            Work = i.Missing ? null : Work(i.Dirty, i.DirtyAge)
+            Missing = i.Missing ? i.Reason : WorktreeMissing.None, StatusError = i.Unread, HasSubmodules = i.Submodules,
+            Work = i.Missing || i.Unread is not null ? null : Work(i.Dirty, i.DirtyAge) with { Ignored = i.Ignored ?? [], IgnoredTotal = i.Ignored?.Length ?? 0 }
         }));
         if (r.Id == "demo-api")
-            trees.Add(new() { Id = "probe", Path = @"C:\Users\demo\.codex\worktrees\7c1e\Acme.Api", Head = DemoData.Oid("detached"), UniqueCommits = 2, CreatedAt = DemoData.Ago(13), CreatedSource = DateSource.WorktreeFolder, Work = Work(0, 13), CodexThreadId = "demo-codex-probe" });
+            trees.Add(new() { Id = "probe", Path = @"C:\Users\demo\.codex\worktrees\7c1e\Acme.Api", Head = DemoData.Oid(Extra ? "detached again" : "detached"), UniqueCommits = Extra ? 3 : 2, CreatedAt = DemoData.Ago(13), CreatedSource = DateSource.WorktreeFolder, Work = Work(0, 13), CodexThreadId = "demo-codex-probe" });
         return Task.FromResult(new RepoSnapshot
         {
             RepoId = r.Id, Path = DemoData.PathOf(r), CommonDir = Path.Combine(DemoData.PathOf(r), ".git"), State = RepoState.Ok, ScannedAt = DateTimeOffset.UtcNow, RemoteStateAsOf = DemoData.Ago(0.08),
-            RemoteUrl = "https://example.com/acme/" + r.Name + ".git", LocalBranches = r.Local == "main" ? ["main"] : [r.Local, "main"], Branches = branches, Worktrees = trees,
+            RemoteUrl = "https://example.com/acme/" + r.Name + ".git", LocalBranches = chosen.Count > 0 ? chosen : r.Local == home ? [home] : [r.Local, "main"], LocalBranchGuessed = r.Guessed && chosen.Count == 0, Branches = branches, Worktrees = trees,
             Stashes = (r.Stashes ?? []).Select((s, i) => new StashInfo(i, DemoData.Oid(s), DemoData.Ago(23), s, "main")).ToList(),
             Hidden = r.Hidden ? [new("refs/codex/snapshots/demo", DemoData.Oid("hidden"), DemoData.Ago(27), "Snapshot before a reset", 1)] : []
         });
@@ -157,7 +172,7 @@ public sealed class DemoRepoReader : IRepoReader
         [new(@"C:\Users\demo\.codex\worktrees\3f9a\Acme.Webshop", AgentIds.Codex, @"D:\Code\Acme.Webshop\.git\worktrees\old", DemoData.Ago(39), "The repository does not list this folder any more.")];
 }
 
-/// <summary>Reports one change after some seconds.</summary>
+/// <summary>Reports two changes after some seconds.</summary>
 public sealed class DemoMonitor(DemoRepoReader git) : IChangeMonitor
 {
     readonly CancellationTokenSource _stop = new();
@@ -174,6 +189,7 @@ public sealed class DemoMonitor(DemoRepoReader git) : IChangeMonitor
                 await Task.Delay(TimeSpan.FromSeconds(int.TryParse(Environment.GetEnvironmentVariable("AGENTREPOS_DEMO_EVENT"), out var s) ? s : 25), _stop.Token);
                 git.Extra = true;
                 RepoChanged?.Invoke(new("demo-mobile", RefreshScope.Everything));
+                RepoChanged?.Invoke(new("demo-api", RefreshScope.Everything));
                 AgentChanged?.Invoke(new(AgentIds.Codex, false, [], []));
             });
         return Task.CompletedTask;

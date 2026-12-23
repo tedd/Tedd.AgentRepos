@@ -80,7 +80,7 @@ public sealed partial class RepoReader
         {
             // The tips again, because a verdict belongs to an exact pair of commits. Costs one process when nothing moved.
             var refs = await ReadRefsAsync(at, ct).ConfigureAwait(false);
-            var locals = LocalBranchesOf(snapshot.LocalBranches, refs, null);
+            var (locals, _) = LocalBranchesOf(snapshot.LocalBranches, refs, snapshot, null);
             var facts = await ReadFactsAsync(at, refs, locals, snapshot.Worktrees.Where(w => w.Branch is null && w.Head.Length > 0).Select(w => w.Head), ct).ConfigureAwait(false);
             var targets = Targets(locals, facts);
             var common = PathNorm.Key(GitFiles.FinalPath(at.CommonDir));

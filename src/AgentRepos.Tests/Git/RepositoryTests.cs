@@ -112,6 +112,44 @@ public sealed class RepositoryTests : IDisposable
         Assert.Equal(t, (await Read(clone)).RemoteStateAsOf);                 // a clone writes no FETCH_HEAD
         clone.Run("fetch", "-q");
         Assert.InRange((await Read(clone)).RemoteStateAsOf!.Value, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddMinutes(1));
+
+        // A fetch that fails empties the file and gives it a new time
+        var head = Path.Combine(clone.Git, "FETCH_HEAD"); var fetched = new DateTimeOffset(2026, 5, 1, 0, 0, 0, TimeSpan.Zero); File.SetLastWriteTimeUtc(head, fetched.UtcDateTime);
+        var good = await Read(clone);
+        Assert.Equal(fetched, good.RemoteStateAsOf);
+        clone.Run("remote", "set-url", "origin", _dir["nothing"]); Assert.Throws<InvalidOperationException>(() => clone.Run("fetch", "-q"));
+        Assert.Equal(0, new FileInfo(head).Length);
+        Assert.Equal(t, (await Read(clone)).RemoteStateAsOf);
+        Assert.Equal(fetched, (await GitRepo.Reader(_dir).ReadAsync(clone.Config(), good, RefsOnly, _cache, Ct)).RemoteStateAsOf);
+    }
+
+    [Fact]
+    public async Task The_automatic_local_branch_does_not_follow_the_main_checkout()
+    {
+        var r = new GitRepo(_dir); r.Commit("one", ("a.txt", "1")); r.Run("branch", "-m", "main", "trunk");
+        r.Run("switch", "-q", "-c", "feat/rewrite"); r.Commit("x", ("x.txt", "1"));
+        static string Local(RepoSnapshot s) => string.Join(',', s.LocalBranches) + (s.LocalBranchGuessed ? "?" : "");
+        var s = await Read(r);
+        Assert.Equal("trunk", Local(s));
+        Assert.Equal((MergeState.Checking, 1), s.Branches.Single(b => b.Name == "feat/rewrite") is var b ? (b.Merge, b.Ahead) : default);
+
+        // No usual name: only a guess, and it stays the same
+        r.Run("branch", "-m", "trunk", "live"); r.Run("switch", "-q", "live");
+        var guess = await Read(r);
+        Assert.Equal("live?", Local(guess));
+        r.Run("switch", "-q", "feat/rewrite");
+        var reader = GitRepo.Reader(_dir);
+        var next = await reader.ReadAsync(r.Config(), guess, RefreshScope.Everything, _cache, Ct);
+        Assert.Equal("live?", Local(next));
+        next = await reader.ReadAsync(r.Config("live"), next, RefsOnly, _cache, Ct);
+        Assert.Equal("live", Local(next));               // the user confirmed it
+        r.Run("branch", "-m", "live", "other");
+        next = await reader.ReadAsync(r.Config(), next, RefsOnly, _cache, Ct);
+        Assert.Equal("feat/rewrite?", Local(next));
+        r.Run("branch", "develop");
+        Assert.Equal("feat/rewrite?", Local(await reader.ReadAsync(r.Config(), next, RefsOnly, _cache, Ct)));
+        r.Run("branch", "main");
+        Assert.Equal("main", Local(await reader.ReadAsync(r.Config(), next, RefsOnly, _cache, Ct)));
     }
 
     [Fact]

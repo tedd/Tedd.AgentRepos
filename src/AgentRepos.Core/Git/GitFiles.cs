@@ -9,7 +9,8 @@ namespace AgentRepos.Core.Git;
 
 /// <param name="MainPath">The main checkout. For a bare repository: the git folder, or its parent when it is named ".git".</param>
 /// <param name="GitDir">The git folder of the checkout: the same as CommonDir, or an admin folder below "worktrees".</param>
-internal sealed record GitLayout(string MainPath, string GitDir, string CommonDir, bool IsBare)
+/// <param name="NeedsGitDir">git does not find the repository from the folder of the checkout by itself. It needs GIT_DIR and GIT_WORK_TREE.</param>
+internal sealed record GitLayout(string MainPath, string GitDir, string CommonDir, bool IsBare, bool NeedsGitDir = false)
 {
     public bool IsReftable => Directory.Exists(Path.Combine(CommonDir, "reftable"));
 }
@@ -23,8 +24,12 @@ internal sealed record ReflogEntry(string OldOid, string NewOid, DateTimeOffset 
 internal sealed record BranchBirth(DateTimeOffset? At, string? From, IReadOnlyList<string> FormerNames, DateTimeOffset? FirstEntry, bool StartsWithForeignWork, bool HadCommits);
 
 /// <summary>What &lt;common&gt;/worktrees/&lt;id&gt; tells about a worktree. For the main checkout the common folder itself has the same files.</summary>
-internal sealed record WorktreeFiles(string Id, string Dir, string Path, string? Branch, string? HeadOid, bool Exists, bool Locked, string? LockReason,
-    DateTimeOffset? CreatedAt, DateSource CreatedSource, GitOperation Operation, string? CodexThreadId, bool ClaudeDesktopMark);
+/// <param name="Missing">None: the folder and its .git file are there.</param>
+internal sealed record WorktreeFiles(string Id, string Dir, string Path, string? Branch, string? HeadOid, WorktreeMissing Missing, bool Locked, string? LockReason,
+    DateTimeOffset? CreatedAt, DateSource CreatedSource, GitOperation Operation, string? CodexThreadId, bool ClaudeDesktopMark)
+{
+    public bool Exists => Missing == WorktreeMissing.None;
+}
 
 /// <summary>
 /// Reads the files of a git folder without a git process: worktrees, reflogs, refs, and the remote address.
@@ -43,7 +48,12 @@ internal static partial class GitFiles
         {
             var dot = Path.Combine(d, ".git");
             if (Directory.Exists(dot)) { if (IsGitDir(dot)) return Make(dot, d); }
-            else if (File.Exists(dot)) return TargetOf(dot) is { } t && IsGitDir(t) ? Make(t, d) : null; // git stops here too
+            else if (File.Exists(dot)) // git stops here too
+            {
+                if (TargetOf(dot) is not { } t || IsElsewhere(t, d) || !IsGitDir(t)) return null;
+                var at = Make(t, d);
+                return ReadLine(dot)![7..].TrimStart() is ['/', not '/', ..] ? at with { NeedsGitDir = true } : at; // git of Windows does not know the paths of WSL
+            }
             if (IsGitDir(d)) return Make(d, d);
         }
         return null;
@@ -55,12 +65,25 @@ internal static partial class GitFiles
         var config = ReadConfig(common, out _);
         string? Core(string key) => config.LastOrDefault(c => c.Section == "core" && c.Key == key).Value;
         var bare = Core("bare") is "true" or "1" or "yes" or "on";
-        string main;
-        if (Path.GetFileName(common).Equals(".git", StringComparison.OrdinalIgnoreCase)) main = Path.GetDirectoryName(common)!;
-        else if (Core("worktree") is { Length: > 0 } w) main = Path.GetFullPath(w, common);           // submodule
+        string main; bool hidden = false;
+        if (Path.GetFileName(common).Equals(".git", StringComparison.OrdinalIgnoreCase))
+        {
+            main = Path.GetDirectoryName(common)!;
+            // Some tools set core.bare by mistake. Then git refuses to work in the main checkout, but its files are still there.
+            hidden = bare && File.Exists(Path.Combine(common, "index")) && HasOwnFiles(main);
+            bare &= !hidden;
+        }
+        else if (Core("worktree") is { Length: > 0 } w && FullPath(w, common) is { } tree && !IsElsewhere(tree, common)) main = tree; // submodule
         else if (!bare && gitDir == common && gitDir != folder) main = folder;                        // git init --separate-git-dir
         else (main, bare) = (common, true);
-        return new(PathNorm.Native(main), PathNorm.Native(gitDir), PathNorm.Native(common), bare);
+        return new(PathNorm.Native(main), PathNorm.Native(gitDir), PathNorm.Native(common), bare, hidden && gitDir == common);
+    }
+
+    /// <summary>Something other than repositories and worktrees is in the folder.</summary>
+    static bool HasOwnFiles(string folder)
+    {
+        try { return new DirectoryInfo(folder).EnumerateFileSystemInfos().Any(e => e.Name != ".git" && (e is FileInfo || !Path.Exists(Path.Combine(e.FullName, ".git")))); }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return false; }
     }
 
     static bool IsGitDir(string dir)
@@ -71,14 +94,34 @@ internal static partial class GitFiles
     }
 
     static string CommonDirOf(string gitDir) =>
-        ReadLine(Path.Combine(gitDir, "commondir")) is { Length: > 0 } c ? Path.GetFullPath(c, gitDir) : gitDir;
+        ReadLine(Path.Combine(gitDir, "commondir")) is { } c && FullPath(c, gitDir) is { } common && !IsElsewhere(common, gitDir) ? common : gitDir;
 
     /// <summary>The folder that a ".git" file names, also when it does not exist. Null: not a valid ".git" file.</summary>
-    public static string? TargetOf(string dotGitFile)
+    public static string? TargetOf(string dotGitFile) =>
+        ReadLine(dotGitFile) is { } line && line.StartsWith("gitdir:", StringComparison.Ordinal) ? FullPath(line[7..].Trim(), Path.GetDirectoryName(dotGitFile)!) : null;
+
+    /// <summary>A path from a file of git. A worktree that git in WSL made has a path of Linux: /mnt/d/x is a folder of Windows, and other ones stay as they are.</summary>
+    static string? FullPath(string path, string folder)
     {
-        if (ReadLine(dotGitFile) is not { } line || !line.StartsWith("gitdir:", StringComparison.Ordinal)) return null;
-        var t = line[7..].Trim();
-        try { return t.Length == 0 ? null : Path.GetFullPath(t, Path.GetDirectoryName(dotGitFile)!); } catch (ArgumentException) { return null; }
+        if (path.Length == 0) return null;
+        if (path[0] == '/' && !path.StartsWith("//", StringComparison.Ordinal)) return PathNorm.Native(path) is { Length: > 0 } p ? p : path;
+        try { return Path.GetFullPath(path, folder); } catch (ArgumentException) { return null; }
+    }
+
+    // ---------- other computers ----------
+
+    /// <summary>
+    /// The path is on another computer and the repository is not from there. Do not touch such a path: Windows would connect to that computer
+    /// and offer the sign-in of the user, and a computer that is switched off costs some seconds each time.
+    /// </summary>
+    public static bool IsElsewhere(string path, string home) =>
+        HostOf(path) is { } host && !host.Equals(HostOf(home), StringComparison.OrdinalIgnoreCase) && !(HostOf(home) is not null && host.Equals(HostOf(FinalPath(home)), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The name of the other computer, or the letter of a network drive. Null: the path is on this computer.</summary>
+    static string? HostOf(string path)
+    {
+        if (path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal)) return path[2..].Split('\\', '/')[0];
+        return path is [var letter, ':', ..] && char.IsAsciiLetter(letter) && new DriveInfo(path[..2]) is { DriveType: DriveType.Network } d ? d.Name : null;
     }
 
     /// <summary>Resolves junctions, links and 8.3 names in every part of the path. The path itself when that is not possible.</summary>
@@ -110,26 +153,48 @@ internal static partial class GitFiles
     public static List<WorktreeFiles> ReadWorktrees(GitLayout at)
     {
         var list = new List<WorktreeFiles>();
-        if (!at.IsBare && ReadWorktree("", at.CommonDir, at.MainPath) is { } main) list.Add(main);
+        if (!at.IsBare && ReadWorktree("", at.CommonDir, at.MainPath, at.CommonDir) is { } main) list.Add(main);
         var root = Path.Combine(at.CommonDir, "worktrees");
         if (!Directory.Exists(root)) return list;
         foreach (var dir in Directory.EnumerateDirectories(root).Order(StringComparer.OrdinalIgnoreCase))
-            if (WorktreeOf(dir) is { } path && ReadWorktree(Path.GetFileName(dir), dir, path) is { } w) list.Add(w);
+            if (WorktreeOf(dir) is { } path && ReadWorktree(Path.GetFileName(dir), dir, path, at.CommonDir) is { } w) list.Add(w);
         return list;
     }
 
     /// <summary>The folder that an admin folder names. Null: half-created, being removed, or not a worktree.</summary>
-    public static string? WorktreeOf(string adminDir) =>
+    public static string? WorktreeOf(string adminDir)
+    {
         // Relative when worktree.useRelativePaths is set
-        ReadLine(Path.Combine(adminDir, "gitdir")) is { Length: > 0 } g ? PathNorm.Native(Path.GetDirectoryName(Path.GetFullPath(g, adminDir))) : null;
+        if (ReadLine(Path.Combine(adminDir, "gitdir")) is not { } g || FullPath(g, adminDir) is not { } file) return null;
+        if (file[0] == '/' && file.LastIndexOf('/') is > 0 and var i) return file[..i]; // a folder of Linux
+        return PathNorm.Native(Path.GetDirectoryName(file)) is { Length: > 0 } p ? p : null;
+    }
 
-    static WorktreeFiles? ReadWorktree(string id, string dir, string path)
+    /// <summary>Why git tools cannot work in a worktree. None: the folder and its .git file are there.</summary>
+    /// <param name="home">The git folder of the repository.</param>
+    public static WorktreeMissing MissingReason(string path, string home)
+    {
+        if (path.StartsWith('/')) return WorktreeMissing.NotReachable; // in WSL
+        if (IsElsewhere(path, home)) return WorktreeMissing.NetworkPath;
+        // A folder without its .git file is lost for git, too. git status in it would answer for another repository.
+        if (IsThere(Path.Combine(path, ".git"))) return WorktreeMissing.None;
+        if (IsThere(path) && HasWork(path)) return WorktreeMissing.NoGitFile;
+        return Directory.Exists(Path.GetPathRoot(path)) ? WorktreeMissing.Deleted : WorktreeMissing.NotReachable;
+    }
+
+    /// <summary>Also true when the user has no right to look: then git must tell the reason.</summary>
+    static bool IsThere(string path)
+    {
+        try { File.GetAttributes(path); return true; }
+        catch (UnauthorizedAccessException) { return true; }
+        catch (Exception x) when (x is IOException or ArgumentException or NotSupportedException) { return false; }
+    }
+
+    static WorktreeFiles? ReadWorktree(string id, string dir, string path, string common)
     {
         if (ReadLine(Path.Combine(dir, "HEAD")) is not { } head) return null;
         string? branch = head.StartsWith("ref: " + Heads, StringComparison.Ordinal) ? head[(5 + Heads.Length)..] : null;
         if (branch == ".invalid") branch = null; // the reftable format has the real one in its table
-        // A folder without its .git file is lost for git, too. git status in it would answer for another repository.
-        bool exists = Path.Exists(Path.Combine(path, ".git"));
         bool Has(string name) => Path.Exists(Path.Combine(dir, name));
         var log = ReadReflog(Path.Combine(dir, "logs", "HEAD"), firstOnly: true);
         var (at, source) = log.Count > 0 && IsZero(log[0].OldOid) ? (log[0].At, DateSource.Reflog)
@@ -139,7 +204,7 @@ internal static partial class GitFiles
             : Has("MERGE_HEAD") ? GitOperation.Merge : Has("CHERRY_PICK_HEAD") ? GitOperation.CherryPick
             : Has("REVERT_HEAD") ? GitOperation.Revert : Has("BISECT_LOG") ? GitOperation.Bisect : GitOperation.None;
         bool locked = id.Length > 0 && Has("locked");
-        return new(id, dir, path, branch, branch is null && !head.StartsWith("ref:", StringComparison.Ordinal) ? head : null, exists,
+        return new(id, dir, path, branch, branch is null && !head.StartsWith("ref:", StringComparison.Ordinal) ? head : null, MissingReason(path, common),
             locked, locked && ReadText(Path.Combine(dir, "locked"))?.Trim() is { Length: > 0 } why ? why : null,
             at, source, op, CodexThread(Path.Combine(dir, "codex-thread.json")), id.Length > 0 && Has("claude-desktop-worktree"));
     }
@@ -158,6 +223,20 @@ internal static partial class GitFiles
     // ---------- reflogs ----------
 
     public static bool IsZero(string oid) => oid.Length > 0 && oid.AsSpan().Trim('0').IsEmpty;
+
+    /// <summary>Time of the newest entry. Reads only the end of the file.</summary>
+    public static DateTimeOffset? LastEntry(string file)
+    {
+        try
+        {
+            using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+            var buf = new byte[4096]; // longer than a line
+            fs.Seek(-Math.Min(fs.Length, buf.Length), SeekOrigin.End);
+            var lines = Encoding.UTF8.GetString(buf, 0, fs.ReadAtLeast(buf, buf.Length, false)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            return lines.Length == 0 ? null : ParseReflogLine(lines[^1])?.At;
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return null; }
+    }
 
     /// <summary>Oldest entry first. An empty file is normal: gc removes old entries.</summary>
     public static List<ReflogEntry> ReadReflog(string file, bool firstOnly = false)
@@ -219,8 +298,8 @@ internal static partial class GitFiles
         || m.StartsWith("Branch: ", StringComparison.Ordinal) || m.StartsWith("rebase (finish)", StringComparison.Ordinal) || m.StartsWith("rebase finished", StringComparison.Ordinal)
         || m.EndsWith(": Fast-forward", StringComparison.Ordinal);
 
-    public static List<ReflogEntry> ReadBranchLog(string common, string branch) =>
-        ReadReflog(Path.Combine(common, "logs", "refs", "heads", branch.Replace('/', Path.DirectorySeparatorChar)));
+    public static List<ReflogEntry> ReadBranchLog(string common, string branch) => ReadReflog(LogOf(common, Heads + branch));
+    public static string LogOf(string common, string refName) => Path.Combine(common, "logs", refName.Replace('/', Path.DirectorySeparatorChar));
 
     // ---------- refs and configuration ----------
 
@@ -270,22 +349,29 @@ internal static partial class GitFiles
         return url[..s] + (ssh ? user.Split(':')[0] + "@" : "") + url[(at + 1)..];
     }
 
-    internal static List<(string Section, string? Sub, string Key, string Value)> ReadConfig(string common, out bool includes)
+    /// <summary>Folders of the submodules that are checked out here.</summary>
+    public static bool HasSubmodules(string worktree) => File.Exists(Path.Combine(worktree, ".gitmodules")) && ReadConfig(worktree, out _, ".gitmodules").Any(c =>
+        c is { Section: "submodule", Key: "path", Value.Length: > 0 } && !Path.IsPathRooted(c.Value) && !c.Value.Contains("..") && Path.Exists(Path.Combine(worktree, c.Value, ".git")));
+
+    /// <summary>The text of a configuration file has a word. Not exact, but it needs no process: git must only be asked when this is true.</summary>
+    public static bool ConfigHas(string gitDir, string name, string word) => ReadText(Path.Combine(gitDir, name))?.Contains(word, StringComparison.OrdinalIgnoreCase) == true;
+
+    internal static List<(string Section, string? Sub, string Key, string Value)> ReadConfig(string folder, out bool includes, string name = "config")
     {
         var list = new List<(string, string?, string, string)>();
         string section = ""; string? sub = null; includes = false;
-        var lines = (ReadText(Path.Combine(common, "config")) ?? "").Split('\n');
+        var lines = (ReadText(Path.Combine(folder, name)) ?? "").Split('\n');
         for (int n = 0; n < lines.Length; n++)
         {
             var l = lines[n].Trim();
             if (l.Length > 0 && l[0] == '[')
             {
-                int i = 1; bool quoted = false; var name = new StringBuilder(); StringBuilder? inner = null;
+                int i = 1; bool quoted = false; var title = new StringBuilder(); StringBuilder? inner = null;
                 for (; i < l.Length && (quoted || l[i] != ']'); i++)
                     if (l[i] == '"') { quoted = !quoted; inner ??= new(); }
                     else if (quoted) { if (l[i] == '\\' && i + 1 < l.Length) i++; inner!.Append(l[i]); }
-                    else if (!char.IsWhiteSpace(l[i])) name.Append(l[i]);
-                section = name.ToString().ToLowerInvariant(); sub = inner?.ToString();
+                    else if (!char.IsWhiteSpace(l[i])) title.Append(l[i]);
+                section = title.ToString().ToLowerInvariant(); sub = inner?.ToString();
                 includes |= section is "include" or "includeif";
                 l = i + 1 < l.Length ? l[(i + 1)..].Trim() : "";
             }
@@ -334,6 +420,27 @@ internal static partial class GitFiles
             }
             catch (Exception x) when (x is IOException or UnauthorizedAccessException) { }
         return newest == default ? WriteTime(folder) : new DateTimeOffset(newest, TimeSpan.Zero);
+    }
+
+    /// <summary>Is there a file that is not build output? A folder that cannot be searched, or not to its end, counts as "yes".</summary>
+    /// <param name="skip">Full paths of folders that are not a part of this one, for example other worktrees.</param>
+    public static bool HasWork(string folder, IReadOnlyCollection<string>? skip = null, int limit = 1000)
+    {
+        var todo = new Queue<DirectoryInfo>(); todo.Enqueue(new(folder));
+        while (todo.TryDequeue(out var d))
+            try
+            {
+                foreach (var e in d.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
+                {
+                    if (--limit < 0) return true;
+                    if (BuildOutput.Is(e.Name) || skip?.Contains(e.FullName, StringComparer.OrdinalIgnoreCase) == true) continue;
+                    if (e is not DirectoryInfo sub) return true;
+                    if (!e.Attributes.HasFlag(FileAttributes.ReparsePoint)) todo.Enqueue(sub);
+                }
+            }
+            catch (DirectoryNotFoundException) { }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { return true; }
+        return false;
     }
 
     /// <summary>Null when the file does not exist.</summary>

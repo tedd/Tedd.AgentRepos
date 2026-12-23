@@ -8,7 +8,7 @@ namespace AgentRepos.Core.Git;
 
 public sealed partial class RepoReader
 {
-    const string Heads = "refs/heads/", Origin = "refs/remotes/origin/", Snapshots = "refs/codex/snapshots/";
+    const string Heads = "refs/heads/", Remotes = "refs/remotes/", Origin = Remotes + "origin/", Snapshots = "refs/codex/snapshots/";
 
     /// <summary>One local branch of the user: its name and the tips of refs/heads/X and refs/remotes/origin/X that exist.</summary>
     sealed record LocalBranch(string Name, string? Head, string? Remote)
@@ -64,20 +64,40 @@ public sealed partial class RepoReader
         return new(oids, branches, [], GitFiles.SymbolicRef(at.CommonDir, Origin + "HEAD"), "");
     }
 
-    /// <summary>main, else the default branch of origin, else master, else the branch of the main checkout. Null: the repository has no commits.</summary>
-    static string? AutomaticLocalBranch(Dictionary<string, string> oids, string? originHead, string? mainCheckout)
+    /// <summary>
+    /// main, else the default branch of origin, else master, else the answer of the last scan, else trunk or develop. Without all of them the branch
+    /// of the main checkout is a guess: an agent can have changed it. Null: the repository has no commits.
+    /// </summary>
+    static (string? Name, bool Guessed) AutomaticLocalBranch(RefList refs, RepoSnapshot? last, string? mainCheckout)
     {
-        var byOrigin = originHead is not null && originHead.StartsWith(Origin, StringComparison.Ordinal) ? originHead[Origin.Length..] : null;
-        return new[] { "main", byOrigin, "master", mainCheckout }.FirstOrDefault(n => n is not null && RefsOf(n).Any(oids.ContainsKey));
+        bool Exists(string? n) => n is not null && RefsOf(n).Any(refs.Oids.ContainsKey);
+        var byOrigin = refs.OriginHead is { } h && h.StartsWith(Origin, StringComparison.Ordinal) ? h[Origin.Length..] : null;
+        if (new[] { "main", byOrigin, "master" }.FirstOrDefault(Exists) is { } usual) return (usual, false);
+        if (last?.LocalBranches.FirstOrDefault(Exists) is { } before) return (before, last.LocalBranchGuessed);
+        if (new[] { "trunk", "develop" }.FirstOrDefault(Exists) is { } other) return (other, false);
+        return Exists(mainCheckout) ? (mainCheckout, true) : default;
     }
 
     /// <summary>The configured names that exist, else the automatic one.</summary>
-    static List<LocalBranch> LocalBranchesOf(IEnumerable<string> configured, RefList refs, string? mainCheckout)
+    static (List<LocalBranch> List, bool Guessed) LocalBranchesOf(IEnumerable<string> configured, RefList refs, RepoSnapshot? last, string? mainCheckout)
     {
         LocalBranch? Find(string? n) => n is null ? null : new LocalBranch(n, refs.Oids.GetValueOrDefault(Heads + n), refs.Oids.GetValueOrDefault(Origin + n)) is var l && l.Tips.Any() ? l : null;
         var list = configured.Select(n => n.Trim()).Distinct().Select(Find).OfType<LocalBranch>().ToList();
-        if (list.Count == 0 && Find(AutomaticLocalBranch(refs.Oids, refs.OriginHead, mainCheckout)) is { } auto) list.Add(auto);
-        return list;
+        if (list.Count > 0) return (list, false);
+        var (name, guessed) = AutomaticLocalBranch(refs, last, mainCheckout);
+        return Find(name) is { } auto ? ([auto], guessed) : ([], false);
+    }
+
+    /// <summary>
+    /// The remote-tracking ref that is the copy of a branch: the one with the same name, or an upstream with a name that no other branch has.
+    /// A new branch from origin/main can have that one as its upstream, but origin/main is not its copy.
+    /// </summary>
+    static string? RemoteCopyOf(BranchInfo b, RefList refs, List<LocalBranch> locals)
+    {
+        var upstream = b.Upstream is { } u && refs.Oids.ContainsKey(Remotes + u) ? u : null;
+        if (upstream?.EndsWith("/" + b.Name, StringComparison.Ordinal) == true) return Remotes + upstream;
+        if (refs.Oids.ContainsKey(Origin + b.Name)) return Origin + b.Name;
+        return upstream?[(upstream.IndexOf('/') + 1)..] is { } name && !refs.Oids.ContainsKey(Heads + name) && locals.All(l => l.Name != name) ? Remotes + upstream : null;
     }
 
     async Task<RepoSnapshot> ReadStructureAsync(RepoConfig repo, RepoSnapshot old, GitLayout at, bool readRefs, IMergeCache cache, CancellationToken ct)
@@ -85,18 +105,18 @@ public sealed partial class RepoReader
         var trees = await ReadWorktreesAsync(at, ct).ConfigureAwait(false);
         // A new worktree usually comes with a new branch, and a detached HEAD needs a count of its commits
         var known = old.Branches.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
-        var counted = old.Worktrees.Where(w => w.Branch is null).Select(w => w.Head).ToHashSet(StringComparer.Ordinal);
-        readRefs |= trees.Any(t => t.Branch is not null ? !known.Contains(t.Branch) : t.HeadOid is not null && !counted.Contains(t.HeadOid));
+        var counted = old.Worktrees.Where(w => w.Branch is null).Select(w => (w.Id, w.Head)).ToHashSet();
+        readRefs |= trees.Any(t => t.Branch is not null ? !known.Contains(t.Branch) : t.HeadOid is not null && !counted.Contains((t.Id, t.HeadOid)));
 
-        var branches = old.Branches; var local = old.LocalBranches; var hidden = old.Hidden; RefFacts? facts = null; Dictionary<string, BranchBirth>? births = null;
+        var branches = old.Branches; var local = old.LocalBranches; bool guessed = old.LocalBranchGuessed; var hidden = old.Hidden; RefFacts? facts = null; Dictionary<string, BranchBirth>? births = null;
         if (readRefs)
         {
             var refs = await ReadRefsAsync(at, ct).ConfigureAwait(false);
-            var locals = LocalBranchesOf(repo.LocalBranches, refs, trees.FirstOrDefault(t => t.Id.Length == 0)?.Branch);
+            (var locals, guessed) = LocalBranchesOf(repo.LocalBranches, refs, old, trees.FirstOrDefault(t => t.Id.Length == 0)?.Branch);
             facts = await ReadFactsAsync(at, refs, locals, trees.Select(t => t.HeadOid).OfType<string>(), ct).ConfigureAwait(false);
             births = await ReadBirthsAsync(at, refs.Branches, ct).ConfigureAwait(false);
             var before = old.Branches.ToDictionary(b => b.Name, StringComparer.Ordinal);
-            branches = refs.Branches.Select(b => Describe(b, locals, facts, births.GetValueOrDefault(b.Name), before.GetValueOrDefault(b.Name))).ToList();
+            branches = refs.Branches.Select(b => Describe(b, locals, facts, births.GetValueOrDefault(b.Name), before.GetValueOrDefault(b.Name)) with { RemoteCopyAt = RemoteCopyOf(b, refs, locals) is { } copy ? GitFiles.LastEntry(GitFiles.LogOf(at.CommonDir, copy)) : null }).ToList();
             branches = await ApplyVerdictsAsync(at, branches, Targets(locals, facts), cache, ct).ConfigureAwait(false);
             hidden = refs.Snapshots.Select(h => h with { UniqueCommits = facts.Unique.GetValueOrDefault(h.Oid) }).Where(h => h.UniqueCommits > 0).ToList();
             local = locals.Select(l => l.Name).ToList();
@@ -105,8 +125,8 @@ public sealed partial class RepoReader
         if (births is not null) branches = DateByWorktree(branches, worktrees, births);
         return old with
         {
-            RemoteUrl = await RemoteUrlAsync(at, ct).ConfigureAwait(false), RemoteStateAsOf = LastFetch(at, trees),
-            LocalBranches = local, Branches = Attach(branches, worktrees), Worktrees = worktrees, Hidden = hidden
+            RemoteUrl = await RemoteUrlAsync(at, ct).ConfigureAwait(false), RemoteStateAsOf = LastFetch(at, trees, old.RemoteStateAsOf),
+            LocalBranches = local, LocalBranchGuessed = guessed, Branches = Attach(branches, worktrees), Worktrees = worktrees, Hidden = hidden
         };
     }
 
@@ -117,16 +137,27 @@ public sealed partial class RepoReader
         return trees.Select(t =>
         {
             var head = t.HeadOid ?? (t.Branch is null ? "" : tips.GetValueOrDefault(t.Branch, ""));
-            // git uses the id again after a removal. The creation time tells the two apart.
-            var same = before.GetValueOrDefault(t.Id) is { } o && o.CreatedAt == t.CreatedAt ? o : null;
+            var same = t.Exists && before.GetValueOrDefault(t.Id) is { } o && SameWorktree(o, t) ? o : null;
             return new WorktreeInfo
             {
-                Id = t.Id, Path = t.Path, IsMain = t.Id.Length == 0, Branch = t.Branch, Head = head, Exists = t.Exists, Locked = t.Locked, LockReason = t.LockReason, Operation = t.Operation,
-                CreatedAt = t.CreatedAt, CreatedSource = t.CreatedSource, Work = t.Exists ? same?.Work : null, CodexThreadId = t.CodexThreadId, ClaudeDesktopMark = t.ClaudeDesktopMark,
-                UniqueCommits = t.HeadOid is null ? 0 : facts is not null ? facts.Unique.GetValueOrDefault(t.HeadOid) : old.Worktrees.FirstOrDefault(w => w.Branch is null && w.Head == t.HeadOid)?.UniqueCommits ?? 0,
+                Id = t.Id, Path = t.Path, IsMain = t.Id.Length == 0, Branch = t.Branch, Head = head, Exists = t.Exists, Missing = t.Missing, Locked = t.Locked, LockReason = t.LockReason, Operation = t.Operation,
+                CreatedAt = t.CreatedAt, CreatedSource = t.CreatedSource, Work = same?.Work, StatusError = same?.StatusError, HasSubmodules = same?.HasSubmodules == true, CodexThreadId = t.CodexThreadId, ClaudeDesktopMark = t.ClaudeDesktopMark,
+                UniqueCommits = t.HeadOid is null ? 0 : facts is not null ? facts.Unique.GetValueOrDefault(t.HeadOid) : before.GetValueOrDefault(t.Id)?.UniqueCommits ?? 0,
             };
         }).ToList();
     }
+
+    /// <summary>
+    /// git uses the id again after a removal, and only the creation time tells the two apart. The saved time can differ a little from the time in the files:
+    /// the app stores milliseconds, and it remembers the line of the log that gc removes. Then the date comes from the folder.
+    /// </summary>
+    static bool SameWorktree(WorktreeInfo old, WorktreeFiles now)
+    {
+        if (now.Id.Length == 0 || old.CreatedAt is not { } a || now.CreatedAt is not { } b) return true;
+        return old.CreatedSource == now.CreatedSource ? (b - a).Duration() <= Tolerance
+            : !(old.CreatedSource == DateSource.WorktreeFolder && now.CreatedSource == DateSource.Reflog && b - a > Tolerance); // no log can start after its folder
+    }
+    static readonly TimeSpan Tolerance = TimeSpan.FromSeconds(5);
 
     /// <summary>A branch without a creation line is as old as its worktree, if the rest of its log does not start earlier.</summary>
     static List<BranchInfo> DateByWorktree(IReadOnlyList<BranchInfo> branches, List<WorktreeInfo> worktrees, Dictionary<string, BranchBirth> births)
@@ -274,7 +305,7 @@ public sealed partial class RepoReader
     {
         var refs = RefsFromFiles(at);
         var trees = GitFiles.ReadWorktrees(at);
-        var locals = LocalBranchesOf(repo.LocalBranches, refs, trees.FirstOrDefault(t => t.Id.Length == 0)?.Branch);
+        var (locals, guessed) = LocalBranchesOf(repo.LocalBranches, refs, snapshot, trees.FirstOrDefault(t => t.Id.Length == 0)?.Branch);
         var branches = refs.Branches.Select(b =>
         {
             var birth = GitFiles.BirthOf(b.Name, GitFiles.ReadBranchLog(at.CommonDir, b.Name));
@@ -286,8 +317,8 @@ public sealed partial class RepoReader
         var worktrees = MakeWorktrees(trees, branches, snapshot with { Worktrees = [] }, null);
         return snapshot with
         {
-            State = RepoState.DubiousOwnership, Error = error, LocalBranches = locals.Select(l => l.Name).ToList(), Branches = Attach(branches, worktrees), Worktrees = worktrees, Hidden = [],
-            RemoteUrl = GitFiles.RemoteUrl(at.CommonDir, out _), RemoteStateAsOf = LastFetch(at, trees),
+            State = RepoState.DubiousOwnership, Error = error, LocalBranches = locals.Select(l => l.Name).ToList(), LocalBranchGuessed = guessed, Branches = Attach(branches, worktrees), Worktrees = worktrees, Hidden = [],
+            RemoteUrl = GitFiles.RemoteUrl(at.CommonDir, out _), RemoteStateAsOf = LastFetch(at, trees, snapshot.RemoteStateAsOf),
             Stashes = GitFiles.ReadReflog(Path.Combine(at.CommonDir, "logs", "refs", "stash")).AsEnumerable().Reverse().Select((e, i) => Stash(i, e.NewOid, e.At, e.Message)).ToList()
         };
     }

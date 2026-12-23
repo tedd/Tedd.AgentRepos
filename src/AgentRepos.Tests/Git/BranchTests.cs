@@ -79,6 +79,19 @@ public sealed class BranchTests : IDisposable
     }
 
     [Fact]
+    public async Task Time_of_the_copy_on_the_remote()
+    {
+        var r = new GitRepo(_dir); r.Commit("one", ("a.txt", "1")); r.AddOrigin();
+        r.Run("switch", "-q", "-c", "pushed"); r.Commit("p1", ("p.txt", "1")); r.Run("push", "-q", "origin", "pushed"); r.Commit("p2", ("p.txt", "2")); r.Run("push", "-q", "origin", "pushed"); var t = r.Now;
+        r.Run("branch", "tracks-main", "origin/main"); r.Run("push", "-q", "-u", "origin", "pushed:other-name"); r.Run("branch", "local-name", "--track", "origin/other-name"); var other = r.Now.AddMinutes(-1);
+        r.Run("branch", "never");
+        var b = (await Read(r)).Branches.ToDictionary(x => x.Name);
+        Assert.Equal((t, other, null, null), (b["pushed"].RemoteCopyAt, b["local-name"].RemoteCopyAt, b["never"].RemoteCopyAt, b["tracks-main"].RemoteCopyAt));
+        File.Delete(Path.Combine(r.Git, "logs/refs/remotes/origin/pushed"));
+        Assert.Null((await Read(r)).Branches.Single(x => x.Name == "pushed").RemoteCopyAt);
+    }
+
+    [Fact]
     public async Task Without_a_remote_only_commits_outside_of_the_local_branches_count()
     {
         var r = new GitRepo(_dir); r.Commit("one", ("a.txt", "1")); r.Commit("two", ("a.txt", "2"));

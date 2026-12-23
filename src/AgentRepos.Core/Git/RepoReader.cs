@@ -33,7 +33,7 @@ public sealed partial class RepoReader : IRepoReader
         try
         {
             var refs = await ReadRefsAsync(at, ct).ConfigureAwait(false);
-            var auto = AutomaticLocalBranch(refs.Oids, refs.OriginHead, await MainBranchAsync(at, ct).ConfigureAwait(false));
+            var (auto, _) = AutomaticLocalBranch(refs, null, await MainBranchAsync(at, ct).ConfigureAwait(false));
             return new(RepoState.Ok, main, common, await RemoteUrlAsync(at, ct).ConfigureAwait(false), auto, refs.Branches.Select(b => b.Name).ToList(), null);
         }
         catch (Exception x) when (x is not OperationCanceledException)
@@ -41,7 +41,7 @@ public sealed partial class RepoReader : IRepoReader
             var (state, error) = Explain(x);
             if (state != RepoState.DubiousOwnership) return new(state, main, common, null, null, [], error);
             var refs = RefsFromFiles(at);
-            var auto = AutomaticLocalBranch(refs.Oids, refs.OriginHead, GitFiles.ReadWorktrees(at).FirstOrDefault(w => w.Id.Length == 0)?.Branch);
+            var (auto, _) = AutomaticLocalBranch(refs, null, GitFiles.ReadWorktrees(at).FirstOrDefault(w => w.Id.Length == 0)?.Branch);
             return new(state, main, common, GitFiles.RemoteUrl(at.CommonDir, out _), auto, refs.Branches.Select(b => b.Name).ToList(), error);
         }
     }
@@ -106,11 +106,15 @@ public sealed partial class RepoReader : IRepoReader
         return r.Ok && r.Out.Trim() is { Length: > 0 } u ? GitFiles.WithoutSecrets(u) : null;
     }
 
-    /// <summary>A fetch in a linked worktree writes FETCH_HEAD in its admin folder. A new clone has none, but a line in its log.</summary>
-    static DateTimeOffset? LastFetch(GitLayout at, IEnumerable<WorktreeFiles> trees)
+    /// <summary>
+    /// A fetch in a linked worktree writes FETCH_HEAD in its admin folder. A new clone has none, but a line in its log.
+    /// A fetch that fails leaves an empty file, and then the time of the last scan is still right.
+    /// </summary>
+    static DateTimeOffset? LastFetch(GitLayout at, IEnumerable<WorktreeFiles> trees, DateTimeOffset? known)
     {
-        var last = trees.Select(w => w.Dir).Append(at.CommonDir).Distinct().Max(d => GitFiles.WriteTime(Path.Combine(d, "FETCH_HEAD")));
-        return last ?? (GitFiles.ReadReflog(Path.Combine(at.CommonDir, "logs", "HEAD"), firstOnly: true) is [{ Message: var m, At: var t }] && m.StartsWith("clone:", StringComparison.Ordinal) ? t : null);
+        var files = trees.Select(w => w.Dir).Append(at.CommonDir).Distinct().Select(d => new FileInfo(Path.Combine(d, "FETCH_HEAD"))).Where(f => f is { Exists: true, Length: > 0 });
+        var clone = GitFiles.ReadReflog(Path.Combine(at.CommonDir, "logs", "HEAD"), firstOnly: true) is [{ Message: var m, At: var t }] && m.StartsWith("clone:", StringComparison.Ordinal) ? t : (DateTimeOffset?)null;
+        return files.Select(f => (DateTimeOffset?)new DateTimeOffset(f.LastWriteTimeUtc, TimeSpan.Zero)).Append(clone).Append(known).Max();
     }
 
     // ---------- worktrees and stashes ----------

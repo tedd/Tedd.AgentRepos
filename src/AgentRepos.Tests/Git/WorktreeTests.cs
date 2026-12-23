@@ -57,6 +57,8 @@ public sealed class WorktreeTests : IDisposable
         Assert.Equal(1, (await Read())["lost"].UniqueCommits);
         _repo.Run("branch", "keep-too", tip);
         Assert.Equal(0, (await Read())["lost"].UniqueCommits);
+        _repo.Run("branch", "-D", "keep-too"); _repo.Run("tag", "-a", "-m", "release", "v1", tip); _repo.Run("tag", "-a", "-m", "again", "v1-signed", "v1");
+        Assert.Equal(0, (await Read())["lost"].UniqueCommits);                                      // an annotated tag has an id of its own
     }
 
     [Fact]
@@ -183,6 +185,55 @@ public sealed class WorktreeTests : IDisposable
         Assert.Null(second.Branches.Single(b => b.Name == "feat/x").WorktreeId);
         Assert.NotNull(second.Worktrees[0].Work);
     }
+
+    /// <summary>The app saves milliseconds and remembers dates that git forgets. Both must not look like a new worktree.</summary>
+    [Fact]
+    public async Task Uncommitted_work_stays_known_when_the_creation_time_differs_a_little()
+    {
+        _repo.RunIn(_dir.Path, "clone", "-q", "--bare", "repo", "bare.git"); _repo.RunIn(_dir["bare.git"], "worktree", "add", "-q", "-b", "feat/b", "../wt-bare"); // no reflog there
+        _repo.Run("worktree", "add", "-q", "-b", "feat/x", "../wt"); _repo.Write("n.txt", "1", _dir["wt"]); _repo.Write("n.txt", "1", _dir["wt-bare"]);
+        var reader = GitRepo.Reader(_dir); var bare = new RepoConfig { Id = "b", Path = _dir["bare.git"] };
+        static DateTimeOffset Saved(DateTimeOffset t) => DateTimeOffset.FromUnixTimeMilliseconds(t.ToUnixTimeMilliseconds());
+        var first = await reader.ReadAsync(bare, null, RefreshScope.Everything, _cache, Ct);
+        first = first with { Worktrees = [.. first.Worktrees.Select(w => w with { CreatedAt = Saved(w.CreatedAt!.Value) })] };
+        var again = await reader.ReadAsync(bare, first, new(RefreshParts.Refs), _cache, Ct);
+        Assert.Same(first.Worktrees[0].Work, again.Worktrees[0].Work); Assert.True(again.Worktrees[0].Dirty);
+
+        var scan = await Scan();
+        _repo.Run("reflog", "expire", "--expire=now", "--all");
+        foreach (var parts in (RefreshParts[])[RefreshParts.Refs, RefreshParts.Worktrees, RefreshParts.Stashes])
+        {
+            var next = await reader.ReadAsync(_repo.Config(), scan, new(parts), _cache, Ct);
+            Assert.Equal([false, true], next.Worktrees.Select(w => w.Work!.IsDirty));
+        }
+        Assert.Equal(DateSource.WorktreeFolder, (await reader.ReadAsync(_repo.Config(), scan, new(RefreshParts.Worktrees), _cache, Ct)).Worktrees[1].CreatedSource);
+    }
+
+    [Fact]
+    public async Task Reasons_for_a_missing_folder()
+    {
+        foreach (var n in (string[])["deleted", "no-file", "left-over", "usb", "server", "wsl", "home"]) _repo.Run("worktree", "add", "-q", "-b", n, "../" + n);
+        Directory.Delete(_dir["deleted"], true); File.Delete(_dir["no-file/.git"]);
+        foreach (var f in Directory.EnumerateFiles(_dir["left-over"])) File.Delete(f);
+        _dir.Write("left-over/bin/x.dll", "1");
+        void Admin(string id, string path) => File.WriteAllText(Path.Combine(_repo.Git, "worktrees", id, "gitdir"), path + "\n");
+        var free = Enumerable.Range('F', 'Z' - 'F').Select(c => (char)c + ":").First(d => !DriveInfo.GetDrives().Any(x => x.Name.StartsWith(d, StringComparison.OrdinalIgnoreCase)));
+        Admin("usb", free + "/work/usb/.git"); Admin("server", "//server.invalid/share/x/.git"); Admin("home", "/home/person/x/.git");
+        // Made by git in WSL: the drives of Windows are below /mnt
+        string Linux(string p) => "/mnt/" + char.ToLowerInvariant(p[0]) + p[2..].Replace('\\', '/');
+        Admin("wsl", Linux(_dir["wsl/.git"])); File.Delete(_dir["wsl/.git"]); File.WriteAllText(_dir["wsl/.git"], "gitdir: " + Linux(Path.Combine(_repo.Git, "worktrees/wsl")) + "\n"); _dir.Write("wsl/new.txt", "1");
+        var s = await Scan(); var w = s.Worktrees.ToDictionary(x => x.Id);
+        Assert.Equal((WorktreeMissing.Deleted, WorktreeMissing.NoGitFile, WorktreeMissing.Deleted), (w["deleted"].Missing, w["no-file"].Missing, w["left-over"].Missing));
+        Assert.Equal((WorktreeMissing.NotReachable, WorktreeMissing.NetworkPath, WorktreeMissing.NotReachable), (w["usb"].Missing, w["server"].Missing, w["home"].Missing));
+        Assert.All(w.Values, x => Assert.Equal(x.Exists, x.Missing == WorktreeMissing.None));
+        Assert.Equal((true, null, 1, PathNorm.Native(_dir["wsl"])), (w["wsl"].Exists, w["wsl"].StatusError, w["wsl"].Work!.Total, w["wsl"].Path));
+        Assert.Null(s.Error);
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share\x", @"D:\repo", true)] [InlineData(@"\\server\share\x", @"\\SERVER\other\repo", false)] [InlineData(@"\\server\share\x", @"\\server2\share\repo", true)]
+    [InlineData(@"D:\x", @"\\server\share\repo", false)] [InlineData(@"\\wsl.localhost\Linux\home", @"D:\repo", true)]
+    public void Paths_on_another_computer(string path, string home, bool elsewhere) => Assert.Equal(elsewhere, GitFiles.IsElsewhere(path, home));
 
     [Fact]
     public async Task Creation_time_from_the_admin_folder()

@@ -294,11 +294,13 @@ public sealed partial class Attributor : IAttributor
 
             if (exact && time is { } born)
             {
-                // The command runs in the background or for the whole chat, or its time was not recorded.
-                var near = named.Where(a => a.CanCreate && a.Place != Place.Elsewhere && a.Row.Succeeded != false && (a.Start is not { } s || a.IsLong && a.Spans(born) || s <= born + 2000 && born - s <= NearTime))
+                // The command runs in the background or for the whole chat, or its time was not recorded, or it was recorded too late: a command
+                // that creates a branch cannot succeed after the branch exists.
+                var near = named.Where(a => a.CanCreate && a.Place != Place.Elsewhere && a.Row.Succeeded != false && (a.Start is not { } s || a.IsLong && a.Spans(born)
+                        || s <= born + 2000 && born - s <= NearTime || a.Row.Succeeded == true && s > born && s - born <= NearTime))
                     .OrderByDescending(a => a.Place).ThenByDescending(a => a.Start ?? 0).FirstOrDefault();
                 if (near is not null)
-                    it.Creator(near, "E5", copy ? 60 : near.Place == Place.Here ? 80 : 45, copy ? CopyText(near) : Ran(near) + (near.Start is null || near.IsLong ? ", but the time of the command is not exact." : " shortly before git created this " + noun + "."));
+                    it.Creator(near, "E5", copy ? 60 : near.Place == Place.Here ? 80 : 45, copy ? CopyText(near) : Ran(near) + (near.Start is null || near.IsLong ? ", but the time of the command is not exact." : " near the time when git created this " + noun + "."));
                 if (near is not null || copy) return;
             }
             else if ((Untimed(named, Place.Here) ?? Untimed(named, Place.Unknown)) is { } first)

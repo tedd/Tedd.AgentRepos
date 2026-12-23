@@ -103,6 +103,23 @@ public sealed class AttributorTests : IDisposable
     }
 
     [Fact]
+    public void Folder_with_a_variable_is_an_unknown_folder()
+    {
+        Run(AgentIds.Claude, "git -C \"$repo\" checkout -b feat/x", T, folder: Other);
+        Same(AgentIds.Claude, ClaimLevel.Probable, "E1:80", One(B("feat/x", T)));
+    }
+
+    [Fact]
+    public void Successful_command_with_a_late_time_still_made_the_branch()
+    {
+        // Rows of nested tool calls get the time when the outer call ended.
+        Run(AgentIds.Claude, "git checkout -b feat/x", T.AddMinutes(4));
+        Same(AgentIds.Claude, ClaimLevel.Probable, "E5:80", One(B("feat/x", T)));
+        Run(AgentIds.Claude, "git checkout -b feat/y", T.AddMinutes(4), ok: null);
+        Assert.Empty(All([B("feat/y", T)]));
+    }
+
+    [Fact]
     public void Command_in_a_worktree_that_is_deleted_now_belongs_to_the_repository()
     {
         Run(AgentIds.Claude, "git worktree add D:/work/gone/App -b one", T.AddHours(-2));

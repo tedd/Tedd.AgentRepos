@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using AgentRepos.Core.Model;
 
 namespace AgentRepos.Core.Tracking;
@@ -48,7 +49,7 @@ internal sealed class RepoFolders
 }
 
 /// <summary>A command of an agent with its time window in Unix milliseconds.</summary>
-internal sealed class TimedAction
+internal sealed partial class TimedAction
 {
     /// <summary>A longer window is not the time of one command. Cursor has only the times of the whole chat.</summary>
     public const long MaxWindow = 30 * 60_000;
@@ -66,12 +67,16 @@ internal sealed class TimedAction
         Row = row;
         Place = folders.PlaceOf(row.FolderKey);
         if (Place == Place.Here) folders.TryRoot(row.FolderKey, out WorktreeId);
+        // "git -C $repo": the reader has stored the folder of the session, but the command ran in another one.
+        else if (Place == Place.Elsewhere && VariableFolder().IsMatch(row.Command)) Place = Place.Unknown;
         // The path of a "worktree add" also tells the repository. A path with a variable was replaced by the folder.
         if (Place != Place.Here && row is { Verb: GitVerb.WorktreeAdd, IsDynamic: false, PathKey: { } p } && folders.TryRoot(p, out _)) Place = Place.Here;
         Start = row.StartedAt?.ToUnixTimeMilliseconds();
         // No agent waits longer than 10 minutes for a command. Antigravity never records the end.
         End = Math.Max(Start ?? 0, row.EndedAt?.ToUnixTimeMilliseconds() ?? (Start ?? 0) + (row.Agent == AgentIds.Antigravity ? 60_000 : 600_000));
     }
+
+    [GeneratedRegex("""\s-C[\s,]+["']?[^\s"']*(?:\$|\{\{)""")] private static partial Regex VariableFolder();
 
     public bool IsLong => End - Start > MaxWindow;
     /// <summary>git writes whole seconds, so 2 seconds are added at both ends.</summary>

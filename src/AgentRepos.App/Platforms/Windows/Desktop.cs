@@ -6,9 +6,6 @@ using AgentRepos.Core.Storage;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.Win32;
-using Microsoft.Windows.AppLifecycle;
-using Microsoft.Windows.AppNotifications;
-using Windows.ApplicationModel.Activation;
 using Windows.Graphics;
 
 namespace AgentRepos.App.WinUI;
@@ -27,6 +24,9 @@ static class Desktop
     static DispatcherQueueTimer? _hiddenTimer;
     static bool _exiting;
     static string? _pendingRoute;
+    /// <summary>The window waits in the taskbar for the icon, and hides then.</summary>
+    static bool _hideLater;
+    static volatile string _tip = "AgentRepos";
 
     /// <summary>A page that a pop-up or the command line asks for. Raised on the UI thread.</summary>
     public static event Action<string>? RouteRequested;
@@ -55,24 +55,31 @@ static class Desktop
             SavePlacement();
             if (_exiting) return;
             e.Cancel = true;
-            if (MauiProgram.Settings is { Current.CloseToTray: true } && _tray is { Added: true }) Hide(); else Exit();
+            if (MauiProgram.Settings is { Current.CloseToTray: true }) Hide(); else Exit();
         };
         _hiddenTimer = _ui.CreateTimer();
         _hiddenTimer.Interval = CloseBrowserAfter;
         _hiddenTimer.IsRepeating = false;
         _hiddenTimer.Tick += (_, _) => { if (!IsVisible) { MainPage.Current?.CloseBrowser(); GC.Collect(2, GCCollectionMode.Aggressive, true, true); } };
 
-        _tray = new TrayIcon("AgentRepos", Path.Combine(AppContext.BaseDirectory, "appicon.ico"), () => Show(),
-            [("Open AgentRepos", () => Show()), ("To-do list", () => Show("todo")), ("Exit", Exit)]);
+        // Queued before the tray window exists, so that a second start in this moment shows the window after it was hidden.
+        _pendingRoute = Program.Command.Route;
+        if (Program.Command.Action is StartAction.Tray or StartAction.Hide) _ui.TryEnqueue(HideAtStart);
+        // Without an engine there is no UiState that sets the text.
+        if (MauiProgram.StartupError is not null) _tip = "AgentRepos cannot start";
+        _tray = new TrayIcon(_tip, Path.Combine(AppContext.BaseDirectory, "appicon.ico"), () => Show(),
+            [("Open AgentRepos", () => Show()), ("To-do list", () => Show("todo")), ("Exit", Exit)])
+        {
+            Received = text => { if (_exiting) return false; OnUi(() => Run(StartCommand.FromText(text))); return true; },
+            Appeared = () => { if (_hideLater && _app.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized }) Hide(); _hideLater = false; }
+        };
         if (!_tray.Added) AppLog.Warn("tray", "The icon was not added, error " + _tray.LastError);
 
         ApplyTheme(MauiProgram.Settings?.Current.Theme ?? "auto");
         if (MauiProgram.Settings is { } s) s.Changed += (old, now) => { if (old.Theme != now.Theme) OnUi(() => ApplyTheme(now.Theme)); if (old.StartWithWindows != now.StartWithWindows) SetAutostart(now.StartWithWindows); };
         IsVisible = true;
-        if (Environment.GetCommandLineArgs().Contains("--tray")) _ui.TryEnqueue(Hide);
         Toasts.Start();
-        // A click on a pop-up can start the app.
-        if (AppInstance.GetCurrent().GetActivatedEventArgs() is { Kind: ExtendedActivationKind.AppNotification } a) OnActivated(a);
+        if (Toasts.RouteOfStart() is { } route) OnUi(() => Show(route));
     }
 
     static void RestorePlacement()
@@ -118,6 +125,7 @@ static class Desktop
     {
         if (_app is null || _window is null) { _pendingRoute = route; return; }
         _hiddenTimer?.Stop();
+        _hideLater = false;
         if (route is not null) _pendingRoute = route;
         bool reopened = MainPage.Current?.OpenBrowser() == true;
         _app.Show();
@@ -130,8 +138,19 @@ static class Desktop
         if (!reopened && route is not null && RouteRequested is { } go) { _pendingRoute = null; go(route); }
     }
 
+    /// <summary>After a failed start the window with the reason stays, because nothing is watched.</summary>
+    static void HideAtStart() { if (MauiProgram.StartupError is null) Hide(); }
+
     static void Hide()
     {
+        if (_tray is not { Added: true })
+        {
+            // Without the icon the user could not find the app again.
+            _hideLater = true;
+            (_app!.Presenter as OverlappedPresenter)?.Minimize();
+            return;
+        }
+        _hideLater = false;
         _app!.Hide();
         IsVisible = IsActive = false;
         VisibilityChanged?.Invoke();
@@ -143,32 +162,22 @@ static class Desktop
         if (_exiting) return;
         _exiting = true;
         SavePlacement();
+        _app?.Hide(); // the stop can take some seconds, and the window does not answer then
         _tray?.Dispose();
         Toasts.Stop();
         MauiProgram.Stop();
         Microsoft.UI.Xaml.Application.Current.Exit();
     }
 
-    public static void SetTrayTip(string tip) => OnUi(() => _tray?.SetTip(tip));
+    public static void SetTrayTip(string tip) { _tip = tip; OnUi(() => _tray?.SetTip(tip)); }
 
-    // ---------- activation ----------
-
-    /// <summary>Called on a background thread when the app is started again or a pop-up is clicked.</summary>
-    public static void OnActivated(AppActivationArguments e)
+    /// <summary>What a second start asks for.</summary>
+    static void Run(StartCommand c)
     {
-        string text = e.Data switch
-        {
-            ILaunchActivatedEventArgs l => l.Arguments,
-            AppNotificationActivatedEventArgs n => Toasts.RouteOf(n.Argument) is { } r ? "--route=" + r : "",
-            _ => ""
-        };
-        OnUi(() =>
-        {
-            if (text.Contains("--exit")) { Exit(); return; }
-            if (text.Contains("--hide")) { Hide(); return; }
-            int i = text.IndexOf("--route=", StringComparison.Ordinal);
-            Show(i < 0 ? null : text[(i + 8)..].Trim('"', ' '));
-        });
+        if (c.Action == StartAction.Exit) Exit();
+        else if (c.Action == StartAction.Hide) Hide();
+        else if (c.Action == StartAction.Show || c.Route is not null) Show(c.Route);
+        // "--tray" asks for an app in the notification area, and it runs already.
     }
 
     // ---------- theme, folders, autostart ----------

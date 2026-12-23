@@ -17,6 +17,7 @@ namespace AgentRepos.App;
 
 public static class MauiProgram
 {
+    public static bool IsDemo { get; } = Environment.GetEnvironmentVariable("AGENTREPOS_DEMO") is "1";
     public static SettingsStore? Settings { get; private set; }
     public static TrackerEngine? Engine { get; private set; }
     /// <summary>The engine did not start, for example because the index file is damaged. Then only this text is shown.</summary>
@@ -46,7 +47,7 @@ public static class MauiProgram
 
     static TrackerEngine CreateEngine()
     {
-        if (Environment.GetEnvironmentVariable("AGENTREPOS_DEMO") is "1") return CreateDemo();
+        if (IsDemo) return CreateDemo();
         var settings = new SettingsStore(Path.Combine(AppFolders.Data, "settings.json"));
         var index = new IndexStore(Path.Combine(AppFolders.Data, "index.db"));
         var paths = AgentPaths.Current;

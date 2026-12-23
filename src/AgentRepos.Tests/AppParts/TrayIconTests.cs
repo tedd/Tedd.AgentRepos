@@ -8,9 +8,11 @@ public sealed unsafe class TrayIconTests : IDisposable
     bool _exists, _busy;
     readonly List<uint> _calls = [];
     int _opened, _appeared;
+    bool _ends;
+    readonly List<string> _received = [];
     readonly TrayIcon _icon;
 
-    public TrayIconTests() => _icon = new("AgentRepos", "none.ico", () => _opened++, [], Shell) { Appeared = () => _appeared++ };
+    public TrayIconTests() => _icon = new("AgentRepos", "none.ico", () => _opened++, [], Shell) { Appeared = () => _appeared++, Received = t => { if (!_ends) _received.Add(t); return !_ends; } };
 
     /// <summary>As Windows does it: an icon can be added only one time.</summary>
     bool Shell(uint msg, Win32.NOTIFYICONDATAW* d)
@@ -55,6 +57,25 @@ public sealed unsafe class TrayIconTests : IDisposable
         _icon.SetTip("AgentRepos: 1 item at risk");
         _icon.SetTip("AgentRepos: 1 item at risk");
         Assert.Equal([1u], _calls);
+    }
+
+    [Theory, InlineData(""), InlineData("--hide"), InlineData("--route=repo/r1?item=branch%3Aæøå日本")]
+    public void ASecondStartReachesTheApp(string text)
+    {
+        Assert.True(TrayIcon.Send(Environment.ProcessId, text));
+        Assert.Equal([text], _received);
+        _ends = true;
+        Assert.False(TrayIcon.Send(Environment.ProcessId, text)); // then the second start waits for the end
+        Assert.False(TrayIcon.Send(0, text)); // no window
+    }
+
+    [Fact]
+    public void AForeignMessageIsNotRead()
+    {
+        var d = new Win32.COPYDATASTRUCT { dwData = 1, cbData = 1000, lpData = 0 };
+        Assert.Equal(0, Send(0x004A, 0, (nint)(&d)));
+        Assert.Equal(0, Send(0x004A));
+        Assert.Empty(_received);
     }
 
     [Theory, InlineData(0x400), InlineData(0x401)]

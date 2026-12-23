@@ -1,17 +1,22 @@
-using System.Security.Cryptography;
-using System.Text;
+using AgentRepos.AppParts;
 using AgentRepos.Core;
 using AgentRepos.Core.Storage;
 using Microsoft.UI.Dispatching;
-using Microsoft.Windows.AppLifecycle;
 
 namespace AgentRepos.App.WinUI;
 
 public static class Program
 {
+    /// <summary>What the arguments of this process ask for.</summary>
+    internal static StartCommand Command { get; private set; } = new(StartAction.Show);
+    static InstanceLock? _lock; // held until the process ends
+    /// <summary>A click on a pop-up of another copy of the exe starts that copy.</summary>
+    static readonly Lazy<string?> PopUpRoute = new(Toasts.RouteOfStart);
+
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
+        Command = StartCommand.Parse(args);
         AppLog.Start(Path.Combine(AppFolders.Data, "logs"));
         // MAUI ignores BlazorWebViewInitializingEventArgs.UserDataFolder on Windows, but WebView2 reads this variable.
         // Without it the browser data goes beside the exe, which can be a read-only folder.
@@ -19,17 +24,16 @@ public static class Program
             Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(AppFolders.Data, "WebView2"));
         WinRT.ComWrappersSupport.InitializeComWrappers();
 
-        // One instance per data folder. A second start brings the first one to the front.
-        var profile = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(AppFolders.Data.ToLowerInvariant())))[..12];
-        var main = AppInstance.FindOrRegisterForKey("AgentRepos-" + profile);
-        if (!main.IsCurrent)
+        // One process per data folder. The demo has its own data in it.
+        var file = Path.Combine(AppFolders.Data, MauiProgram.IsDemo ? "demo.lock" : "app.lock");
+        switch (SingleInstance.Enter(Command, () => Take(file), c => Send(file, c), TimeSpan.FromSeconds(30)))
         {
-            var e = AppInstance.GetCurrent().GetActivatedEventArgs();
-            // Not on this thread: it is a single-threaded apartment without a message loop, so an await would hang.
-            Task.Run(() => main.RedirectActivationToAsync(e).AsTask()).GetAwaiter().GetResult();
-            return 0;
+            case StartResult.Done: return 0;
+            case StartResult.NoAnswer:
+                AppLog.Warn("start", "AgentRepos runs already, but it does not answer. Process " + InstanceLock.OwnerOf(file));
+                if (Command.Action == StartAction.Show) Win32.MessageBoxW(0, "AgentRepos runs already, but it does not answer. End it in Task Manager and start it again.", "AgentRepos", 0x10030); // warning, in front
+                return 1;
         }
-        main.Activated += (_, e) => Desktop.OnActivated(e);
 
         Microsoft.UI.Xaml.Application.Start(_ =>
         {
@@ -37,5 +41,18 @@ public static class Program
             new App();
         });
         return 0;
+    }
+
+    static bool Take(string file)
+    {
+        try { return (_lock = InstanceLock.TryTake(file)) is not null; }
+        // The folder cannot be used at all. The index will not open either, and the window then shows the reason.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { AppLog.Error("start", e); return true; }
+    }
+
+    static bool Send(string file, StartCommand c)
+    {
+        if (InstanceLock.OwnerOf(file) is not (> 0 and var id)) return false;
+        return TrayIcon.Send(id, (PopUpRoute.Value is { } route ? StartCommand.Open(route) : c).ToText());
     }
 }

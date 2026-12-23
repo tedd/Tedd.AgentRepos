@@ -17,6 +17,7 @@ static unsafe partial class Win32
         public fixed char szTip[128]; public uint dwState, dwStateMask; public fixed char szInfo[256]; public uint uVersion;
         public fixed char szInfoTitle[64]; public uint dwInfoFlags; public Guid guidItem; public nint hBalloonIcon;
     }
+    [StructLayout(LayoutKind.Sequential)] public struct COPYDATASTRUCT { public nuint dwData; public uint cbData; public nint lpData; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
 
     [LibraryImport("shell32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool Shell_NotifyIconW(uint msg, NOTIFYICONDATAW* d);
@@ -24,6 +25,11 @@ static unsafe partial class Win32
     [LibraryImport("user32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)] public static partial nint CreateWindowExW(uint ex, string cls, string name, uint style, int x, int y, int w, int h, nint parent, nint menu, nint inst, nint p);
     [LibraryImport("user32.dll")] public static partial nint DefWindowProcW(nint h, uint msg, nint w, nint l);
     [LibraryImport("user32.dll")] public static partial nint SendMessageW(nint h, uint msg, nint w, nint l);
+    [LibraryImport("user32.dll")] public static partial nint SendMessageTimeoutW(nint h, uint msg, nint w, nint l, uint flags, uint ms, out nint result);
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)] public static partial nint FindWindowW(string cls, string? name);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool AllowSetForegroundWindow(uint processId);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool ChangeWindowMessageFilterEx(nint h, uint msg, uint action, nint p);
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)] public static partial int MessageBoxW(nint h, string text, string title, uint type);
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool UnregisterClassW(string cls, nint inst);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool DestroyWindow(nint h);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool DestroyIcon(nint h);

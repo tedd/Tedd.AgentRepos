@@ -1,5 +1,6 @@
 # Starts the app for an automated check of the user interface. Prints "<process id> <port>" of the browser debugging port.
 # The app gets its own data folder, so the settings of the real app are not used.
+# -NoWait: for a start that opens no browser, such as a second start or "-AppArgs --exit". Waits for the end of that process and prints "<process id> <exit code>".
 param(
   [Parameter(Mandatory)][string]$Exe,
   [Parameter(Mandatory)][string]$Data,
@@ -7,12 +8,13 @@ param(
   [ValidateSet('auto','light','dark')][string]$Theme = 'auto',
   [string]$DemoEvent = '',
   [switch]$Toast,
-  [string]$AppArgs = ''
+  [string]$AppArgs = '',
+  [switch]$NoWait
 )
 $ErrorActionPreference = 'Stop'
 $web = Join-Path $Data 'WebView2'
 $portFile = Join-Path $web 'EBWebView/DevToolsActivePort'
-if (Test-Path $portFile) { Remove-Item $portFile }
+if (-not $NoWait -and (Test-Path $portFile)) { Remove-Item $portFile }
 $env:AGENTREPOS_DATA = $Data
 $env:AGENTREPOS_DEMO = if ($Demo) { '1' } else { '' }
 $env:AGENTREPOS_THEME = $Theme
@@ -24,6 +26,7 @@ $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=0'
 $a = @{ FilePath = $Exe; PassThru = $true; WorkingDirectory = (Split-Path $Exe) }
 if ($AppArgs) { $a.ArgumentList = $AppArgs }
 $p = Start-Process @a
+if ($NoWait) { $null = $p.Handle; $p.WaitForExit(); "$($p.Id) $($p.ExitCode)"; return }
 for ($i = 0; $i -lt 600 -and -not (Test-Path $portFile) -and -not $p.HasExited; $i++) { Start-Sleep -Milliseconds 100 }
 if (-not (Test-Path $portFile)) { throw "The browser did not start. Exit code: $($p.ExitCode)" }
 $port = [int](Get-Content $portFile -TotalCount 1)

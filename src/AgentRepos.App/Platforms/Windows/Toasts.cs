@@ -1,4 +1,5 @@
 using AgentRepos.Core;
+using Microsoft.Windows.AppLifecycle;
 using Microsoft.Windows.AppNotifications;
 using Microsoft.Windows.AppNotifications.Builder;
 
@@ -20,7 +21,7 @@ static class Toasts
             if (!AppNotificationManager.IsSupported()) { Problem = "This Windows session does not support pop-ups."; return; }
             var m = AppNotificationManager.Default;
             // The handler must exist before Register, else a click starts a second process.
-            m.NotificationInvoked += (_, e) => Desktop.OnUi(() => Desktop.Show(e.Arguments.TryGetValue("route", out var r) ? r : null));
+            m.NotificationInvoked += (_, e) => Desktop.OnUi(() => Desktop.Show(RouteOf(e)));
             m.Register("AgentRepos", new Uri(Path.Combine(AppContext.BaseDirectory, "appicon.ico")));
             _ready = true;
             UpdateState();
@@ -58,11 +59,18 @@ static class Toasts
 
     static string Tag(string s) => s.Length <= 60 ? s : s[..60];
 
-    public static string? RouteOf(string argument)
+    static string? RouteOf(AppNotificationActivatedEventArgs e) => e.Arguments.TryGetValue("route", out var r) ? r : null;
+
+    /// <summary>The page of the pop-up that started this process. Null for all other starts.</summary>
+    public static string? RouteOfStart()
     {
-        foreach (var part in argument.Split(';'))
-            if (part.StartsWith("route=", StringComparison.Ordinal)) return Uri.UnescapeDataString(part[6..]);
-        return null;
+        try
+        {
+            // Not on the calling thread: it can be a single-threaded apartment without a message loop.
+            var t = Task.Run(() => AppInstance.GetCurrent().GetActivatedEventArgs() is { Kind: ExtendedActivationKind.AppNotification, Data: AppNotificationActivatedEventArgs e } ? RouteOf(e) : null);
+            return t.Wait(TimeSpan.FromSeconds(5)) ? t.Result : null;
+        }
+        catch (AggregateException e) { AppLog.Error("toast", e); return null; }
     }
 
     public static void Stop()

@@ -48,7 +48,7 @@ public sealed record ConversationUpsert
     /// <summary>File or database that holds the original.</summary>
     public string? SourcePath { get; init; }
     public TokenCoverage? Tokens { get; init; }
-    /// <summary>Limit of the source that the user must know, for example "Tool calls are not available".</summary>
+    /// <summary>Limit of the source that the user must know, for example "Tool calls are not available". An empty text removes the stored note.</summary>
     public string? Note { get; init; }
 }
 

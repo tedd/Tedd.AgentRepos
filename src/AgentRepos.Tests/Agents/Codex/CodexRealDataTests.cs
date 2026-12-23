@@ -111,6 +111,11 @@ public sealed class CodexRealDataTests(ITestOutputHelper output)
         // Wrappers that are not known yet would start with a tag or a heading. A pasted text can do this too.
         Print(db, "user messages that start with a tag, with a heading", "SELECT sum(text GLOB '<[a-z]*'), sum(text GLOB '#* [A-Z]*:*') FROM message WHERE role=0");
         Print(db, "longest message, messages over 100,000 characters", "SELECT max(length(text)), sum(length(text)>100000) FROM message");
+        int Logins(string sql) => Rows(db, sql).Count(r => CodexText.WithoutLogins((string)r[0]!) != (string)r[0]!);
+        Line($"tool texts with a login in a web address {Logins("SELECT text FROM message WHERE role=2 AND text LIKE '%://%@%'")}, git commands {Logins("SELECT command FROM git_action WHERE command LIKE '%://%@%'")}");
+        Print(db, "conversations with a note", "SELECT note, count(*) FROM conversation WHERE note IS NOT NULL GROUP BY 1");
+        var plain = Directory.EnumerateFiles(new CodexHome(AgentPaths.Current).Sessions, "rollout-*.jsonl", SearchOption.AllDirectories).ToList();
+        Line($"plain rollout files {plain.Count}, with an open turn at the end {plain.Count(CodexRollout.IsTurnOpen)}");
         CompareTokens(db);
         Print(db, "tokens in billions by kind (input, cached, output, total)", "SELECT c.kind, round(sum(input)/1e9,2), round(sum(cache_read)/1e9,2), round(sum(output)/1e9,2), round(sum(input+cache_write+cache_read+output)/1e9,2), count(*) FROM usage u JOIN conversation c ON c.id=u.conversation_id GROUP BY 1");
     }

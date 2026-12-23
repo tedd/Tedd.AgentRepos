@@ -307,6 +307,22 @@ public sealed class CodexSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task The_instruction_of_the_parent_agent_is_not_a_message_of_the_user()
+    {
+        Work();
+        _f.Thread(B, source: Json(new { subagent = new { thread_spawn = new { parent_thread_id = A, depth = 1 } } }), nickname: "Hume");
+        Exec(_f.StateDb, "INSERT INTO thread_spawn_edges VALUES($1,$2,'open')", A, B);
+        _f.Items(B, 1, User("check the zebra tests"), Agent("all fine"), User("typed in the app", clientId: "c1"));
+        await _f.Sync();
+        Assert.Equal(["3|Message from the parent agent: check the zebra tests", "1|all fine", "0|typed in the app"],
+            _f.Query($"SELECT m.role, m.text FROM message m JOIN conversation c ON c.id=m.conversation_id WHERE c.source_id='{B}' ORDER BY m.seq"));
+        Assert.Equal(1, Assert.Single(_f.Store.GetSubagents(_f.Conversation(A))).UserMessages);
+        Assert.Empty(_f.Store.Search("zebra", new(), 10));
+        // In a conversation of the user the id can be missing.
+        Assert.Equal(MessageRole.User, _f.Messages(A)[0].Role);
+    }
+
+    [Fact]
     public async Task A_code_review_gets_its_parent_from_the_rollout()
     {
         Work();
@@ -447,6 +463,32 @@ public sealed class CodexSourceTests : IDisposable
         await _f.Sync();
         var t = _f.Store.GetAgentTotals(T.AddDays(21)).Single();
         Assert.Equal((110 + 990 + 55, 990 + 55), (t.Tokens.Total, t.TokensLast7Days.Total));
+    }
+
+    [Fact]
+    public async Task The_note_about_missing_tokens_goes_away_with_the_first_count()
+    {
+        Append(_f.RolloutPath(A), Meta(A));
+        _f.Thread(A, name: "x");
+        _f.Items(A, 1, User("question"));
+        await _f.Sync();
+        Assert.Equal(TokenCoverage.NotRecorded, _f.Row(A).Coverage);
+        Assert.NotNull(_f.Row(A).Note);
+        Append(_f.RolloutPath(A), Tokens(Usage(100, 60, 10), Usage(100, 60, 10)));
+        _f.Items(A, 2, Agent("answer"));
+        await _f.Sync(full: false);
+        Assert.Equal((TokenCoverage.Recorded, null), (_f.Row(A).Coverage, _f.Row(A).Note));
+        Assert.Equal([], _f.Query("SELECT 1 FROM conversation WHERE note IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task No_login_of_a_web_address_reaches_the_index()
+    {
+        _f.Thread(A, name: "x");
+        _f.Items(A, 1, Command("git push https://me:hunter2@example.com/me/app.git codex/a"), new { type = "mcpToolCall", server = "web", tool = "get", arguments = new { url = "https://me:hunter2@example.com/" } });
+        await _f.Sync();
+        Assert.Equal(["shell: git push https://example.com/me/app.git codex/a", "web.get: https://example.com/"], _f.Messages(A).Select(m => m.Text));
+        Assert.Equal([$"{(int)GitVerb.Push}|git push https://example.com/me/app.git codex/a"], _f.Query("SELECT verb, command FROM git_action"));
     }
 
     [Fact]

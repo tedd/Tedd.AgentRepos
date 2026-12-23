@@ -13,7 +13,6 @@ public class CodexTextTests
     [InlineData("# Files mentioned by the user:\nx\n<in-app-browser-context a=\"b\">y</in-app-browser-context>\n## My request:\nboth", "both")]
     [InlineData("<send_user_message_question_reply>\n[{\"questionItemId\":\"i\",\"question\":\"Which one?\",\"answer\":\"the first\"},{\"answer\":\"yes\"}]\n</send_user_message_question_reply>", "the first\nyes")]
     [InlineData("<send_user_message_question_reply>not json</send_user_message_question_reply>", null)]
-    [InlineData("<environment_context>\n<cwd>D:/x</cwd>\n</environment_context>", null)]
     [InlineData("", null)]
     // Text of the user that looks like a wrapper stays whole.
     [InlineData("at Foo.<RunAsync>d__1.MoveNext()\n## My request:\nx", "at Foo.<RunAsync>d__1.MoveNext()\n## My request:\nx")]
@@ -54,6 +53,14 @@ public class CodexTextTests
     [InlineData("git@example.com:me/app.git", "git@example.com:me/app.git")]
     [InlineData(null, null)]
     public void A_remote_url_is_stored_without_login(string? url, string? stored) => Assert.Equal(stored, CodexText.WithoutLogin(url));
+
+    [Theory]
+    [InlineData("git clone https://me:secret@example.com/a.git && git push HTTPS://token@example.com/b", "git clone https://example.com/a.git && git push HTTPS://example.com/b")]
+    [InlineData("git clone ssh://git@example.com/a.git", "ssh")]
+    [InlineData("curl https://example.com/a?mail=x@y https://example.com?q=x@y", "same")]
+    [InlineData("git log origin/main@{1}", "same")]
+    public void Commands_are_stored_without_logins(string command, string stored) =>
+        Assert.Equal(stored is "same" or "ssh" ? command : stored, CodexText.WithoutLogins(command));
 
     [Theory]
     [InlineData("[main 1a2b3c4] text", true)] [InlineData("[main (root-commit) 1a2b3c4] text", true)] [InlineData("Switched to a new branch 'x'", true)] [InlineData("Preparing worktree (new branch 'x')", true)]

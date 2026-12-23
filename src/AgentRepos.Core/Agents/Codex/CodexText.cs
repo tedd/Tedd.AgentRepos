@@ -18,8 +18,9 @@ internal static partial class CodexText
     [GeneratedRegex(@"^## My request(?: for Codex)?:[ \t]*\r?$", RegexOptions.Multiline)] private static partial Regex Request();
     [GeneratedRegex("""\A\s*"?[^"\n]*?\b(?:pwsh|powershell|cmd|bash|zsh|sh)(?:\.exe)?"?\s+(?:-\w+\s+)*(?:/[cC]\s+)?(?<q>['"])(?<c>.*)\k<q>\s*\z""", RegexOptions.Singleline)] private static partial Regex Shell();
 
+    [GeneratedRegex("""(?<=\bhttps?://)[^/\s@'"?#]+@""", RegexOptions.IgnoreCase)] private static partial Regex Login();
+
     static readonly string[] ContextHeaders = ["# Files mentioned by the user:", "# Files pasted by the user:", "# Context from my IDE setup:", "# In app browser:", "## Referenced ChatGPT conversation:"];
-    static readonly string[] Injected = ["<environment_context>", "<user_instructions>", "<turn_aborted>", "<subagent_notification>", "<permissions instructions>", "<collaboration_mode>", "# AGENTS.md instructions"];
 
     /// <param name="hasTranscript">The spoken words of this conversation are stored on their own, so do not repeat them.</param>
     public static UserText Parse(string text, bool hasTranscript = false)
@@ -33,7 +34,6 @@ internal static partial class CodexText
             if (Is(s, "<codex_delegation>")) return new(null, Inner(s, "input") is { Length: > 0 } i ? "Message from another Codex conversation: " + i : null);
             if (Is(s, "<realtime_delegation>")) return Voice(s, hasTranscript);
         }
-        foreach (var x in Injected) if (Is(s, x)) return default;
         var rest = Browser().Replace(s, "", 1);
         bool wrapped = rest.Length != s.Length;
         foreach (var h in ContextHeaders) wrapped |= Is(rest, h);
@@ -127,6 +127,9 @@ internal static partial class CodexText
         int end = url.IndexOf('/', s + 3), at = url.LastIndexOf('@', end < 0 ? url.Length - 1 : end);
         return at > s ? url[..(s + 3)] + url[(at + 1)..] : url;
     }
+
+    /// <summary>The same for all web addresses in a command.</summary>
+    public static string WithoutLogins(string text) => text.Contains("://", StringComparison.Ordinal) ? Login().Replace(text, "") : text;
 
     public static string? Text(this JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

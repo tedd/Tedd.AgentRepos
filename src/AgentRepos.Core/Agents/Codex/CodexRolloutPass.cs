@@ -130,7 +130,7 @@ internal sealed partial class CodexRolloutPass(ThreadRow row, string storage, in
     // ---------- items ----------
 
     ItemInfo Info(string key, long position, DateTimeOffset? start, DateTimeOffset? end) =>
-        new(row.Id, key, ((long)part << CodexSync.PartShift) + position, start?.ToUnixTimeMilliseconds(), end?.ToUnixTimeMilliseconds(), true, true, false);
+        new(row.Id, key, ((long)part << CodexSync.PartShift) + position, start?.ToUnixTimeMilliseconds(), end?.ToUnixTimeMilliseconds(), true, true, false, row.Kind != ThreadKind.Main);
 
     void Item(ReadOnlySpan<byte> line, long position)
     {
@@ -164,7 +164,7 @@ internal sealed partial class CodexRolloutPass(ThreadRow row, string storage, in
         {
             case "user_message":
                 int images = new[] { "images", "local_images" }.Sum(n => p.Get(n) is { ValueKind: JsonValueKind.Array } a ? a.GetArrayLength() : 0);
-                CodexItems.UserMessage(i, sink, p.Text("message"), images);
+                CodexItems.UserMessage(i, sink, p.Text("message"), images, fromApp: false);
                 break;
             case "agent_message" when p.Text("message") is { } text && !string.IsNullOrWhiteSpace(text):
                 sink.Message(row.Id, i.Key, i.Seq, MessageRole.Assistant, text.Trim(), i.StartMs);
@@ -209,6 +209,7 @@ internal sealed partial class CodexRolloutPass(ThreadRow row, string storage, in
                 _ => ""
             };
             if (script.Length == 0) return;
+            script = CodexText.WithoutLogins(script);
             var i = Info("line|" + position, position, at, null);
             folder = string.IsNullOrEmpty(folder) ? state.Folder : folder;
             sink.Message(row.Id, i.Key, i.Seq, MessageRole.Tool, CodexText.OneLine("shell: " + script, 200), i.StartMs);

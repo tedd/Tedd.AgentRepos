@@ -8,7 +8,8 @@ namespace AgentRepos.Core.Agents.Codex;
 /// <param name="IsText">False for items that the user cut off by editing an earlier message. Only their work counts, not their text.</param>
 /// <param name="CountPaths">False when the item was counted before. The store adds counts.</param>
 /// <param name="HasTranscript">The conversation has its own voice transcript.</param>
-internal readonly record struct ItemInfo(string Thread, string Key, long Seq, long? StartMs, long? EndMs, bool IsText, bool CountPaths, bool HasTranscript);
+/// <param name="OfSubagent">The conversation was started by another agent, which also writes the "user" messages.</param>
+internal readonly record struct ItemInfo(string Thread, string Key, long Seq, long? StartMs, long? EndMs, bool IsText, bool CountPaths, bool HasTranscript, bool OfSubagent);
 
 /// <summary>
 /// Turns one chat item into records. The same JSON is in the history database and in the rollout files.
@@ -88,6 +89,7 @@ internal static class CodexItems
         // One action holds the script without the shell around it. Several actions are only a summary.
         if (actions != 1 || string.IsNullOrEmpty(script)) script = wrapped.TokenType == JsonTokenType.String ? CodexText.Script(wrapped.GetString()!) : null;
         if (string.IsNullOrWhiteSpace(script)) return !running;
+        script = CodexText.WithoutLogins(script);
         if (i.IsText) Tool(i, sink, "shell", script);
         if (i.CountPaths && !running) sink.Touch(i.Thread, cwd, PathUse.WorkingFolder, i.StartMs);
         // A command that the user typed is not the work of the agent.
@@ -192,9 +194,11 @@ internal static class CodexItems
         var r = new Utf8JsonReader(json, Options);
         string? text = null;
         int attached = 0;
+        bool fromApp = false;
         if (!Start(ref r)) return;
         while (r.Read() && r.TokenType == JsonTokenType.PropertyName)
         {
+            if (r.ValueTextEquals("clientId"u8)) { fromApp = Next(ref r) is { Length: > 0 }; continue; }
             if (!r.ValueTextEquals("content"u8)) { r.Skip(); continue; }
             r.Read();
             if (r.TokenType != JsonTokenType.StartArray) { r.Skip(); continue; }
@@ -208,12 +212,14 @@ internal static class CodexItems
                 else if (part.Length > 0) text = text is null ? part : text + "\n\n" + part;
             }
         }
-        UserMessage(i, sink, text, attached);
+        UserMessage(i, sink, text, attached, fromApp);
     }
 
-    public static void UserMessage(in ItemInfo i, CodexSink sink, string? text, int attached)
+    /// <param name="fromApp">The message has the id of a program in which a person types. Messages of a parent agent have none.</param>
+    public static void UserMessage(in ItemInfo i, CodexSink sink, string? text, int attached, bool fromApp)
     {
         var t = CodexText.Parse(text ?? "", i.HasTranscript);
+        if (i.OfSubagent && !fromApp && t.User is not null) t = new(null, "Message from the parent agent: " + t.User);
         if (t.Notice is not null) sink.Message(i.Thread, i.Key + "|n", i.Seq, MessageRole.Notice, t.Notice, i.StartMs);
         if (t.User is not null) sink.Message(i.Thread, i.Key, i.Seq, MessageRole.User, t.User, i.StartMs);
         else if (t.Notice is null && attached > 0) sink.Message(i.Thread, i.Key + "|n", i.Seq, MessageRole.Notice, CodexText.OnlyAttachment, i.StartMs);
@@ -258,7 +264,7 @@ internal static class CodexItems
     }
 
     static void Tool(in ItemInfo i, CodexSink sink, string name, string? argument) =>
-        sink.Message(i.Thread, i.Key, i.Seq, MessageRole.Tool, string.IsNullOrWhiteSpace(argument) ? name : CodexText.OneLine(name + ": " + argument, 200), i.StartMs);
+        sink.Message(i.Thread, i.Key, i.Seq, MessageRole.Tool, string.IsNullOrWhiteSpace(argument) ? name : CodexText.OneLine(name + ": " + CodexText.WithoutLogins(argument), 200), i.StartMs);
 
     static bool Start(ref Utf8JsonReader r) => r.Read() && r.TokenType == JsonTokenType.StartObject;
 

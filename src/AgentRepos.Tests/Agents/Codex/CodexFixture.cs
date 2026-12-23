@@ -120,7 +120,7 @@ internal sealed class CodexFixture : IDisposable
 
     // ---------- items ----------
 
-    public static object User(string text) => new { type = "userMessage", content = new[] { new { type = "text", text } } };
+    public static object User(string text, string? clientId = null) => new { type = "userMessage", clientId, content = new[] { new { type = "text", text } } };
     public static object Agent(string text) => new { type = "agentMessage", text, phase = "final_answer" };
     public static object Command(string script, string output = "", int exit = 0, string cwd = @"D:\src\app", string? id = null, string? status = null) => new
     {

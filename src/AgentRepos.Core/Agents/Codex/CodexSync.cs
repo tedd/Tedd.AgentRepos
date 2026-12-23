@@ -305,7 +305,7 @@ internal sealed class CodexSync(CodexHome home, string stateDb, string? historyD
             var part = newest ? new(row.Storage, row.RolloutPath, NoLimit, false) : job.Parts[c.Part];
             if (c.Part > 0 && c.Ordinal == 0 && !part.Earlier && job.Parts[c.Part - 1].Earlier)
                 sink.Message(row.Id, "restart", ((long)c.Part << PartShift) - 1, MessageRole.Notice, "The conversation was started again here. The text above is an earlier version.", null);
-            if (!ReadPart(k, row.Id, part, ref c, voice, sink, time, ct)) return false;
+            if (!ReadPart(k, row, part, ref c, voice, sink, time, ct)) return false;
             if (newest) break;
             c = c with { Part = c.Part + 1, Ordinal = 0, LastTurn = "", LastItem = "" };
         }
@@ -325,7 +325,7 @@ internal sealed class CodexSync(CodexHome home, string stateDb, string? historyD
         return k.ExecuteScalar() is not null;
     }
 
-    static bool ReadPart(SqliteCommand k, string thread, Part part, ref ThreadCursor c, bool voice, CodexSink sink, Stopwatch time, CancellationToken ct)
+    static bool ReadPart(SqliteCommand k, ThreadRow row, Part part, ref ThreadCursor c, bool voice, CodexSink sink, Stopwatch time, CancellationToken ct)
     {
         k.Parameters[0].Value = part.Storage;
         k.Parameters[1].Value = c.Ordinal;
@@ -349,7 +349,7 @@ internal sealed class CodexSync(CodexHome home, string stateDb, string? historyD
             var key = lastTurn + "|" + lastItem;
             long ordinal = r.GetInt64(1);
             bool again = ordinal < c.Done && !c.Open.Contains(key);
-            var item = new ItemInfo(thread, c.Part == 0 ? key : c.Part + "|" + key, shift + ordinal, r.IsDBNull(6) ? null : r.GetInt64(6), r.IsDBNull(7) ? null : r.GetInt64(7), ordinal < part.Limit, !again, voice);
+            var item = new ItemInfo(row.Id, c.Part == 0 ? key : c.Part + "|" + key, shift + ordinal, r.IsDBNull(6) ? null : r.GetInt64(6), r.IsDBNull(7) ? null : r.GetInt64(7), ordinal < part.Limit, !again, voice, row.Kind != ThreadKind.Main);
             bool closed = CodexItems.Read(item, type, raw.sqlite3_column_blob(h, 5), sink);
             if (closed == (open ?? c.Open).Contains(key)) { open ??= [.. c.Open]; if (closed) open.Remove(key); else open.Add(key); }
         }
@@ -469,8 +469,8 @@ internal sealed class CodexSync(CodexHome home, string stateDb, string? historyD
         {
             SourceId = row.Id, Kind = row.Kind == ThreadKind.Main ? ConversationKind.Main : ConversationKind.Subagent, ParentSourceId = row.Kind == ThreadKind.Review ? row.Parent ?? parent : null,
             Branch = startBranch, Tokens = seen ? TokenCoverage.Recorded : onlyTotal ? TokenCoverage.Partial : TokenCoverage.NotRecorded,
-            // A note makes an empty conversation visible.
-            Note = seen || c.Ordinal == 0 && !items ? null : onlyTotal ? "Only the total number of tokens is known." : "Codex did not record token counts for this conversation."
+            // A note makes an empty conversation visible. A new thread has no token counts before the first answer, so the note can go away again.
+            Note = seen || c.Ordinal == 0 && !items ? "" : onlyTotal ? "Only the total number of tokens is known." : "Codex did not record token counts for this conversation."
         });
         if (startBranch is not null && job.Cursor.StartBranch is null)
         {

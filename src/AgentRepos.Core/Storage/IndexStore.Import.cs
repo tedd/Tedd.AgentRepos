@@ -77,7 +77,7 @@ public sealed partial class IndexStore
                           folder=coalesce($6,folder), branch=coalesce($7,branch), remote_url=coalesce($8,remote_url),
                           started_ms=CASE WHEN started_ms IS NULL THEN $9 WHEN $9 IS NULL THEN started_ms ELSE min(started_ms,$9) END,
                           last_ms=CASE WHEN last_ms IS NULL THEN $10 WHEN $10 IS NULL THEN last_ms ELSE max(last_ms,$10) END,
-                          archived=coalesce($11,archived), source_path=coalesce($12,source_path), tokens=coalesce($13,tokens), note=coalesce($14,note)
+                          archived=coalesce($11,archived), source_path=coalesce($12,source_path), tokens=coalesce($13,tokens), note=nullif(coalesce($14,note),'')
                         WHERE id=$1
                         """, 14);
                     foreach (var v in b.Conversations)

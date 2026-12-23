@@ -248,7 +248,9 @@ public sealed class EngineScanTests : IDisposable
         _h.Add("r1", _h.Tree("new", Dirty()));
         _h.Monitor.Tell("r1", RefreshScope.Everything);
         await reading.Task.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+        await Until(() => e.Index.LoadSnapshots().ContainsKey("r1"), "saved state");
         e.RemoveRepo("r1");
+        await Until(() => !e.Index.LoadSnapshots().ContainsKey("r1"), "removal");
         go.SetResult();
         await Until(() => e.ScansRunning == 0, "scan");
         await QuietAsync();

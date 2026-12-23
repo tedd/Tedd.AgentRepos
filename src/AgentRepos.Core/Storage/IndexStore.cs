@@ -11,7 +11,7 @@ namespace AgentRepos.Core.Storage;
 /// </summary>
 public sealed partial class IndexStore : IDisposable
 {
-    const int SchemaVersion = 1;
+    const int SchemaVersion = 2;
     readonly string _connectionString;
     readonly Lock _writeLock = new();
     readonly SqliteConnection _writer;
@@ -31,16 +31,50 @@ public sealed partial class IndexStore : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(filePath))!);
         _connectionString = new SqliteConnectionStringBuilder { DataSource = filePath, Pooling = false, DefaultTimeout = 30 }.ToString();
         _writer = OpenConnection(cacheKb: 16384);
-        Exec(_writer, "PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=67108864;");
-        long v = Convert.ToInt64(Scalar(_writer, "PRAGMA user_version"));
-        if (v > SchemaVersion) throw new InvalidOperationException($"The index was written by a newer version of AgentRepos (schema {v}).");
-        if (v < SchemaVersion)
+        try
         {
-            using var tx = _writer.BeginTransaction();
-            Exec(_writer, Schema);
-            Exec(_writer, "PRAGMA user_version=" + SchemaVersion);
-            tx.Commit();
+            Exec(_writer, "PRAGMA journal_mode=WAL; PRAGMA journal_size_limit=67108864;");
+            long v = Convert.ToInt64(Scalar(_writer, "PRAGMA user_version"));
+            if (v > SchemaVersion) throw new InvalidOperationException($"The index was written by a newer version of AgentRepos (schema {v}).");
+            if (v < SchemaVersion) Create(_writer, wasUsed: v > 0);
+            if (Scalar(_writer, "SELECT 1 FROM kv WHERE key='" + CompactKey + "'") is not null) Compact(_writer);
         }
+        catch { _writer.Dispose(); throw; }
+    }
+
+    const string CompactKey = "index.compact";
+    /// <summary>What the agents and git cannot give again: the user's marks, when an item was seen first, and what happened.</summary>
+    static readonly string[] Kept = ["todo_mark", "ref_item", "activity"];
+
+    /// <summary>Makes the tables. The index of an older version is not converted, because the agents still have all its data. Only the tables in <see cref="Kept"/> stay.</summary>
+    static void Create(SqliteConnection c, bool wasUsed)
+    {
+        // Name and type of each column. A table that had another shape starts empty.
+        List<string> Shape(string table) => Query(c, "SELECT name||' '||type||' '||\"notnull\"||' '||coalesce(dflt_value,'')||' '||pk FROM pragma_table_info($t)", r => r.GetString(0), ("$t", table));
+        List<string> Names(string where) => Query(c, "SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite!_%' ESCAPE '!' AND " + where, r => r.GetString(0));
+
+        using var tx = c.BeginTransaction();
+        foreach (var t in Names("sql LIKE 'CREATE VIRTUAL TABLE%'")) Exec(c, $"DROP TABLE \"{t}\""); // also drops the tables that belong to it
+        foreach (var t in Names("type='table'")) if (!Kept.Contains(t)) Exec(c, $"DROP TABLE \"{t}\"");
+        foreach (var i in Names("type='index'")) Exec(c, $"DROP INDEX \"{i}\"");
+        var kept = Names("type='table'");
+        foreach (var t in kept) Exec(c, $"ALTER TABLE {t} RENAME TO old_{t}");
+        Exec(c, Schema);
+        foreach (var t in kept)
+        {
+            if (Shape(t).SequenceEqual(Shape("old_" + t))) Exec(c, $"INSERT INTO {t} SELECT * FROM old_{t}");
+            Exec(c, "DROP TABLE old_" + t);
+        }
+        if (wasUsed) Exec(c, $"INSERT INTO kv VALUES('{CompactKey}','')");
+        Exec(c, "PRAGMA user_version=" + SchemaVersion);
+        tx.Commit();
+    }
+
+    /// <summary>Removes the deleted texts from the file. Not possible in the transaction before, so a mark in the table kv says that it is not done yet.</summary>
+    static void Compact(SqliteConnection c)
+    {
+        try { Exec(c, $"VACUUM; DELETE FROM kv WHERE key='{CompactKey}'; PRAGMA wal_checkpoint(TRUNCATE);"); }
+        catch (SqliteException e) { AppLog.Error("index", e); } // no space on the drive: again at the next start
     }
 
     /// <summary>Reader connections that stay open. More of them exist only for a short time. Each one costs memory.</summary>
@@ -102,6 +136,9 @@ public sealed partial class IndexStore : IDisposable
           id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, key_hash INTEGER NOT NULL, seq INTEGER NOT NULL, role INTEGER NOT NULL,
           at_ms INTEGER, text TEXT NOT NULL, UNIQUE(conversation_id, key_hash));
         CREATE INDEX ix_message_seq ON message(conversation_id, seq, id);
+        -- For the search: the newest messages first. Some agents store texts without a time.
+        CREATE INDEX ix_message_at ON message(at_ms) WHERE role<2 AND at_ms IS NOT NULL;
+        CREATE INDEX ix_message_undated ON message(conversation_id) WHERE role<2 AND at_ms IS NULL;
 
         CREATE VIRTUAL TABLE message_fts USING fts5(text, content='message', content_rowid='id', tokenize='unicode61 remove_diacritics 2', prefix='2 3');
         CREATE TRIGGER message_ai AFTER INSERT ON message WHEN new.role < 2 BEGIN INSERT INTO message_fts(rowid, text) VALUES(new.id, new.text); END;

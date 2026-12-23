@@ -32,7 +32,7 @@ A pop-up tells you when a branch or worktree is new or changed. Changes of one r
 
 ## Build and start
 
-You need Windows 10 (version 2004) or later, the .NET SDK 11.0.101 or later, the MAUI workload, git, and the WebView2 runtime. Windows 11 has the WebView2 runtime.
+You need Windows 10 (version 2004) or later, the .NET SDK 11.0.101 or later, the MAUI workload and git. The app also needs the Windows App Runtime. When it is missing, Windows asks at the first start if you want to install it.
 
 ```powershell
 dotnet workload install maui-windows
@@ -99,9 +99,9 @@ The program has two options for a running app: `--hide` moves it to the notifica
 | Folder | Content |
 |---|---|
 | `src/AgentRepos.Core` | Git reader, change monitor, agent readers, index, attribution, to-do list. No user interface. |
-| `src/AgentRepos.App` | The app: .NET MAUI with Blazor |
+| `src/AgentRepos.App` | The app: .NET MAUI with native controls (XAML) |
 | `src/AgentRepos.Tests` | Tests with invented repositories and chats |
-| `tools/ui` | Scripts that start the app, click in it and take pictures |
+| `tools/ui` | Scripts that start the app on a hidden desktop, click in it and take pictures |
 
 ## License
 

@@ -50,7 +50,7 @@ public sealed class TrackerEngineTests : IDisposable
     {
         var settings = new SettingsStore(_dir["settings.json"]);
         if (settings.Current.Repos.Count == 0) settings.Update(_ => DemoData.Settings);
-        return new(settings, new IndexStore(_dir["index.db"]), _git, _monitor, new Attributor(), DemoData.Sources);
+        return new(settings, new IndexStore(_dir["index.db"]), _git, _monitor, new Attributor(), DemoData.Sources, EngineHarness.Quick);
     }
 
     static async Task Until(Func<bool> done, string what)
@@ -78,7 +78,7 @@ public sealed class TrackerEngineTests : IDisposable
         Assert.Equal("Retry failed payments at checkout", creator.ConversationTitle);
         Assert.Contains(e.Todo, t => t.Title.Contains("cart-drawer") && t.Urgency == Urgency.AtRisk);
         await Until(() => e.GetConversationCounts("demo-shop").ContainsKey(AgentIds.Codex), "chats of the repository");
-        await Task.Delay(4500, TestContext.Current.CancellationToken);
+        await Task.Delay(1500, TestContext.Current.CancellationToken);
         Assert.Equal(0, notices);
         Assert.Empty(e.Index.GetActivity(null, 10));
     }
@@ -140,7 +140,7 @@ public sealed class TrackerEngineTests : IDisposable
         _git.Inner.Extra = true;
         _monitor.Tell("demo-mobile");
         await Until(() => e.Index.GetActivity("demo-mobile", 10).Count > 0, "activity");
-        await Task.Delay(4500, TestContext.Current.CancellationToken);
+        await Task.Delay(1500, TestContext.Current.CancellationToken);
         Assert.Equal(0, notices);
     }
 

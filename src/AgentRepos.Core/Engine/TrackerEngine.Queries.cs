@@ -99,9 +99,10 @@ public sealed partial class TrackerEngine
 
         IReadOnlyList<CommitInfo> commits = [];
         string? problem = null;
-        string? tip = hidden?.Oid ?? (stash is not null || branch is { IsLocalBranch: true } ? null : branch?.Tip ?? (worktree is { Detached: true } ? worktree.Head : null));
+        // Also for a worktree whose folder is gone: its entry in git still leads to the commits.
+        string? tip = hidden?.Oid ?? (stash is not null || branch is { IsLocalBranch: true } ? null : branch?.Tip ?? (worktree is { Branch: null } ? worktree.Head : null));
         if (tip is { Length: > 0 })
-            try { commits = await _git.ReadCommitsAsync(s, tip, MaxCommits + 1, ct); }
+            try { commits = await _git.ReadCommitsAsync(HasData(s) ? s with { State = RepoState.Ok } : s, tip, MaxCommits + 1, ct); }
             catch (Exception e) when (e is not OperationCanceledException) { problem = e.Message; AppLog.Warn("commits", e.Message); }
 
         return await Task.Run(() =>

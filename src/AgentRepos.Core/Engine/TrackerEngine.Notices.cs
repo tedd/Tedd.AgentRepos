@@ -5,26 +5,53 @@ namespace AgentRepos.Core.Engine;
 
 public sealed partial class TrackerEngine
 {
-    /// <summary>Time to collect the parts of one action (branch, worktree, first commit) and to find the agent.</summary>
-    static readonly TimeSpan NoticeDelay = TimeSpan.FromSeconds(4);
     /// <summary>An agent that commits every minute must not make a pop-up every minute.</summary>
     static readonly TimeSpan RepeatAfter = TimeSpan.FromMinutes(10);
 
     readonly Coalescer _notices;
     readonly Lock _noticeLock = new();
-    readonly List<(RepoEntry Repo, ActivityEvent Event, bool CatchUp)> _waiting = [];
+    /// <summary>Missed: the change is from the time when the app was closed.</summary>
+    readonly List<(RepoEntry Repo, ActivityEvent Event, bool Missed)> _waiting = [];
     readonly Dictionary<string, DateTimeOffset> _lastNotice = [];
+    DateTimeOffset? _watchedSince;
 
     /// <summary>Raised when the activity list has new entries.</summary>
     public event Action? ActivityChanged;
 
-    void AddEvents(RepoEntry e, IReadOnlyList<ActivityEvent> events, bool catchUp)
+    int AddEvents(RepoEntry e, RepoSnapshot snap, IReadOnlyList<ActivityEvent> events, DateTimeOffset now)
     {
+        if (events.Count == 0) return 0;
         var saved = Index.AddActivity(events);
-        lock (_noticeLock) foreach (var x in saved) _waiting.Add((e, x, catchUp));
+        // If the computer stops now, the next start must not tell the same changes again.
+        _saveSoon = true;
+        lock (_noticeLock) foreach (var x in saved) _waiting.Add((e, x, IsMissed(x)));
         _notices.Request();
-        ActivityChanged?.Invoke();
+        return saved.Count;
+
+        // A time from git or from a file tells on which side of the start a change is. A copied file can have an old time, so this counts only
+        // in the first minutes. Without a time, a change belongs to the closed time as long as that is still read.
+        bool IsMissed(ActivityEvent x)
+        {
+            var at = x.Kind is ActivityKind.WorktreeDirty or ActivityKind.WorktreeClean ? snap.Worktrees.FirstOrDefault(w => w.Key == x.ItemKey)?.Work?.NewestChange : x.At == now ? null : x.At;
+            return at is { } t ? t < _startedAt && (e.CatchUp || now - _startedAt < _times.CatchUpLimit) : e.CatchUp;
+        }
     }
+
+    /// <summary>
+    /// The changes from the closed time come in several scans: first the branches, then the merge tests and the folders that the journal names.
+    /// Afterwards a repository is only watched, and each change is a new one.
+    /// </summary>
+    void EndCatchUp(DateTimeOffset now)
+    {
+        bool late = now - _startedAt > _times.CatchUpLimit, told = _watchedSince is { } w && now - w > _times.CatchUp, any = false;
+        foreach (var e in Active())
+            if (e is { CatchUp: true, FromCache: false } && (late || told && !e.Busy)) { e.CatchUp = false; any = true; }
+        if (any) RaiseChanged();
+        if (!IsCatchingUp(now)) lock (_noticeLock) if (_waiting.Exists(x => x.Missed)) _notices.Request();
+    }
+
+    /// <summary>A repository that cannot be read does not hold back the summary of the others.</summary>
+    bool IsCatchingUp(DateTimeOffset now) => now - _startedAt <= _times.CatchUpLimit && Active().Any(e => e.CatchUp && (!e.FromCache || e.Busy));
 
     /// <summary>An agent writes its own record some seconds after git. Then the activity entry gets the name.</summary>
     void CompleteActivity(RepoEntry e)
@@ -37,20 +64,22 @@ public sealed partial class TrackerEngine
 
     Task SendNoticesAsync()
     {
-        List<(RepoEntry Repo, ActivityEvent Event, bool CatchUp)> batch;
-        lock (_noticeLock) { batch = [.. _waiting]; _waiting.Clear(); }
+        var now = DateTimeOffset.UtcNow;
+        List<(RepoEntry Repo, ActivityEvent Event, bool Missed)> batch;
+        // One summary for the closed time, thus it waits until everything is read.
+        bool wait = IsCatchingUp(now);
+        lock (_noticeLock) { batch = _waiting.FindAll(x => !(wait && x.Missed)); _waiting.RemoveAll(x => !(wait && x.Missed)); }
         var n = Settings.Current.Notifications;
         if (!n.Enabled) return Task.CompletedTask;
-        var now = DateTimeOffset.UtcNow;
 
-        var wanted = batch.Where(x => x.Repo.Config.Monitored && Wanted(n, x.Repo, x.Event)).ToList();
-        var missed = wanted.Where(x => x.CatchUp).ToList();
+        var wanted = batch.Where(x => x.Repo.Config.Monitored && IsListed(x.Repo) && Wanted(n, x.Repo, x.Event)).ToList();
+        var missed = wanted.Where(x => x.Missed).ToList();
         if (missed.Count > 0)
         {
             int repos = missed.Select(x => x.Repo).Distinct().Count();
             NoticeRaised?.Invoke(new("", "Changes while AgentRepos was closed", $"{ItemText.Count(missed.Count, "change")} in {ItemText.Count(repos, "repository", "repositories")}.", null, "activity", now, missed.Select(x => x.Event).ToList()));
         }
-        foreach (var g in wanted.Where(x => !x.CatchUp).GroupBy(x => x.Repo))
+        foreach (var g in wanted.Where(x => !x.Missed).GroupBy(x => x.Repo))
         {
             if (g.Any(x => x.Event.Agent is null)) Reattribute(g.Key); // the agent's own record can be some seconds younger than the change
             var fresh = g.Select(x => WithAgent(g.Key, x.Event)).Where(x => !IsRepeat(x, now)).ToList();
@@ -65,7 +94,7 @@ public sealed partial class TrackerEngine
         // The user's own local branches move all the time.
         ActivityKind.BranchUpdated or ActivityKind.BranchPushed or ActivityKind.BranchRenamed or ActivityKind.BranchMerged => n.BranchUpdated && e.View.Snapshot.Branches.FirstOrDefault(b => b.Key == x.ItemKey) is not { IsLocalBranch: true },
         ActivityKind.WorktreeCreated => n.WorktreeCreated,
-        ActivityKind.WorktreeDirty => n.WorktreeUpdated && x.ItemKey != ItemKeys.Worktree(""),
+        ActivityKind.WorktreeDirty or ActivityKind.WorktreeUpdated => n.WorktreeUpdated && x.ItemKey != ItemKeys.Worktree(""),
         ActivityKind.BranchDeleted or ActivityKind.WorktreeRemoved => n.Removed,
         _ => false
     };
@@ -75,7 +104,7 @@ public sealed partial class TrackerEngine
 
     bool IsRepeat(ActivityEvent x, DateTimeOffset now)
     {
-        if (x.Kind is not (ActivityKind.BranchUpdated or ActivityKind.WorktreeDirty or ActivityKind.BranchPushed)) return false;
+        if (x.Kind is not (ActivityKind.BranchUpdated or ActivityKind.WorktreeDirty or ActivityKind.WorktreeUpdated or ActivityKind.BranchPushed)) return false;
         var key = x.RepoId + "|" + x.ItemKey;
         if (_lastNotice.TryGetValue(key, out var last) && now - last < RepeatAfter) return true;
         _lastNotice[key] = now;
@@ -98,6 +127,7 @@ public static class EventText
         ActivityKind.WorktreeRemoved => "Worktree removed: " + e.Name,
         ActivityKind.WorktreeDirty => "Uncommitted changes in " + e.Name,
         ActivityKind.WorktreeClean => "No uncommitted changes any more in " + e.Name,
+        ActivityKind.WorktreeUpdated => "New commits in " + e.Name,
         _ => e.Name
     };
 
@@ -118,12 +148,12 @@ public static class EventText
             string title = e.Kind switch
             {
                 ActivityKind.BranchCreated => "New branch in ", ActivityKind.WorktreeCreated => "New worktree in ", ActivityKind.BranchDeleted => "Branch deleted in ",
-                ActivityKind.WorktreeRemoved => "Worktree removed in ", ActivityKind.WorktreeDirty => "Uncommitted changes in ", ActivityKind.BranchMerged => "Branch merged in ", _ => "Branch updated in "
+                ActivityKind.WorktreeRemoved => "Worktree removed in ", ActivityKind.WorktreeDirty => "Uncommitted changes in ", ActivityKind.WorktreeUpdated => "New commits in ", ActivityKind.BranchMerged => "Branch merged in ", _ => "Branch updated in "
             } + repo.DisplayName;
             string text = e.Kind switch
             {
                 ActivityKind.WorktreeCreated => SnapshotDiffer.BranchOf(e) ?? e.Name,
-                ActivityKind.BranchUpdated or ActivityKind.WorktreeDirty when e.Detail is not null => e.Name + ": " + e.Detail,
+                ActivityKind.BranchUpdated or ActivityKind.WorktreeDirty or ActivityKind.WorktreeUpdated when e.Detail is not null => e.Name + ": " + e.Detail,
                 _ => e.Name
             };
             return new(repo.Id, title, who.Length > 0 ? who + ": " + text : text, agent, RouteOf(repo.Id, e.ItemKey), now, l);

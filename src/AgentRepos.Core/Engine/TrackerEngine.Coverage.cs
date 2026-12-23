@@ -8,10 +8,10 @@ namespace AgentRepos.Core.Engine;
 /// </summary>
 /// <param name="Monitored">Repositories that are monitored.</param>
 /// <param name="Off">Repositories in the list that are not monitored.</param>
-/// <param name="Reading">Repositories that were not read yet.</param>
+/// <param name="Reading">Repositories that were not read yet, or whose data from the last run of the app is still compared.</param>
 /// <param name="Unreadable">Repositories whose last read failed.</param>
 /// <param name="Checking">Branches whose merge test did not end yet.</param>
-/// <param name="StatusUnknown">Worktrees whose status could not be read.</param>
+/// <param name="StatusUnknown">Worktrees whose uncommitted files are not known: the read failed, or the folder cannot be reached now.</param>
 public sealed record Coverage(int Monitored, int Off, int Reading, int Unreadable, int Checking, int StatusUnknown)
 {
     public bool Complete => Monitored > 0 && Reading == 0 && Unreadable == 0 && Checking == 0 && StatusUnknown == 0;
@@ -24,16 +24,17 @@ public sealed record Coverage(int Monitored, int Off, int Reading, int Unreadabl
             if (Complete) return null;
             if (Monitored == 0) return Off == 0 ? "No repository is in the list." : "No repository is monitored.";
             var parts = new List<string>();
-            if (Reading > 0) parts.Add(ItemText.Count(Reading, "repository", "repositories") + (Reading == 1 ? " is" : " are") + " not read yet");
+            if (Reading > 0) parts.Add(ItemText.Count(Reading, "repository is", "repositories are") + " not read yet");
             if (Unreadable > 0) parts.Add(ItemText.Count(Unreadable, "repository", "repositories") + " cannot be read");
-            if (Checking > 0) parts.Add(ItemText.Count(Checking, "branch", "branches") + (Checking == 1 ? " is" : " are") + " still checked");
-            if (StatusUnknown > 0) parts.Add("the files of " + ItemText.Count(StatusUnknown, "worktree") + " cannot be read");
-            var text = string.Join(", ", parts) + ".";
+            if (Checking > 0) parts.Add("the app still checks if " + ItemText.Count(Checking, "branch is", "branches are") + " merged");
+            if (StatusUnknown > 0) parts.Add("it is not known if " + ItemText.Count(StatusUnknown, "worktree has", "worktrees have") + " uncommitted files");
+            var text = ItemText.Join(parts) + ".";
             return char.ToUpperInvariant(text[0]) + text[1..];
         }
     }
 
-    public static Coverage Of(IEnumerable<RepoView> repos)
+    /// <param name="isOld">Tells which data is still from the last run of the app.</param>
+    public static Coverage Of(IEnumerable<RepoView> repos, Func<RepoView, bool>? isOld = null)
     {
         int on = 0, off = 0, reading = 0, bad = 0, checking = 0, unknown = 0;
         foreach (var r in repos)
@@ -41,10 +42,10 @@ public sealed record Coverage(int Monitored, int Off, int Reading, int Unreadabl
             if (!r.Config.Monitored) { off++; continue; }
             on++;
             var s = r.Snapshot;
-            if (s.State == RepoState.NotScanned) reading++;
-            else if (s.State != RepoState.Ok) bad++;
+            if (s.State is not (RepoState.Ok or RepoState.NotScanned)) { bad++; continue; }
+            if (s.State == RepoState.NotScanned || isOld?.Invoke(r) == true) { reading++; continue; }
             checking += s.Branches.Count(b => b.Merge == MergeState.Checking);
-            unknown += s.Worktrees.Count(w => w.Exists && (w.StatusError is not null || w.Work is null));
+            unknown += s.Worktrees.Count(w => w.Exists ? w.StatusError is not null || w.Work is null : w.Missing is not (WorktreeMissing.None or WorktreeMissing.Deleted));
         }
         return new(on, off, reading, bad, checking, unknown);
     }
@@ -52,5 +53,5 @@ public sealed record Coverage(int Monitored, int Off, int Reading, int Unreadabl
 
 public sealed partial class TrackerEngine
 {
-    public Coverage Coverage => Coverage.Of(Repos);
+    public Coverage Coverage => Coverage.Of(Settings.Current.Repos.Select(r => _repos.GetValueOrDefault(r.Id)?.View).OfType<RepoView>(), r => _repos.GetValueOrDefault(r.Config.Id) is { CatchUp: true });
 }

@@ -18,11 +18,14 @@ public sealed partial class TrackerEngine
     volatile IReadOnlyDictionary<string, IReadOnlyDictionary<string, (int Count, DateTimeOffset? Last)>> _repoConversations = new Dictionary<string, IReadOnlyDictionary<string, (int, DateTimeOffset?)>>();
     bool _uiVisible;
 
-    sealed class AgentEntry(IAgentSource source) : IProgress<SyncProgress>
+    sealed class AgentEntry(IAgentSource source, EngineTimes times) : IProgress<SyncProgress>
     {
         public readonly IAgentSource Source = source;
         public readonly Lock Gate = new();
         public SyncRequest? Pending;
+        /// <summary>What a failed sync did not read. It is asked for again when <see cref="Retry"/> says so.</summary>
+        public SyncRequest? Failed;
+        public readonly RetryPlan Retry = new(times.RetrySync);
         public volatile bool Running;
         public volatile SyncProgress? Progress;
         public volatile string? Error;
@@ -62,7 +65,7 @@ public sealed partial class TrackerEngine
         foreach (var a in _agents.Values)
         {
             a.Changed = RaiseChanged;
-            a.Probe = a.Source.Probe();
+            try { a.Probe = a.Source.Probe(); } catch (Exception e) { AppLog.Error("probe " + a.Source.AgentId, e); a.Error = e.Message; }
             if (Settings.Current.IsTracked(a.Source.AgentId)) RequestSync(a.Source.AgentId, SyncRequest.Everything);
         }
         _totals.Request();
@@ -74,12 +77,21 @@ public sealed partial class TrackerEngine
         if (!_agents.TryGetValue(agent, out var a) || !Settings.Current.IsTracked(agent) || _stop.IsCancellationRequested) return;
         lock (a.Gate)
         {
-            a.Pending = a.Pending is null ? request
-                : new(a.Pending.Full || request.Full, a.Pending.ChangedFolders.Union(request.ChangedFolders).ToList(), a.Pending.ChangedFiles.Union(request.ChangedFiles).ToList());
+            a.Pending = Join(a.Pending, request);
             if (a.Running) return;
             a.Running = true;
         }
         _ = Task.Run(() => SyncAsync(a));
+    }
+
+    static SyncRequest Join(SyncRequest? a, SyncRequest b) =>
+        a is null ? b : new(a.Full || b.Full, a.ChangedFolders.Union(b.ChangedFolders).ToList(), a.ChangedFiles.Union(b.ChangedFiles).ToList());
+
+    void RetrySync(AgentEntry a)
+    {
+        SyncRequest? r;
+        lock (a.Gate) { r = a.Failed; a.Failed = null; }
+        if (r is not null) RequestSync(a.Source.AgentId, r);
     }
 
     async Task SyncAsync(AgentEntry a)
@@ -98,16 +110,35 @@ public sealed partial class TrackerEngine
                 try
                 {
                     RaiseChanged();
-                    if (r.Full) a.Probe = a.Source.Probe();
-                    if (a.Probe.Found) await a.Source.SyncAsync(Index.ForAgent(a.Source.AgentId), r, a, _stop.Token);
-                    a.Error = null;
-                    a.LastSync = DateTimeOffset.UtcNow;
+                    if (r.Full || !a.Probe.Found)
+                    {
+                        a.Probe = a.Source.Probe();
+                        // The agent was installed while the app runs. Nothing of it was read yet, and its folders are new for the monitor.
+                        if (a.Probe.Found && !r.Full) { r = SyncRequest.Everything; _targets.Request(); }
+                    }
+                    if (a.Probe.Found)
+                    {
+                        await a.Source.SyncAsync(Index.ForAgent(a.Source.AgentId), r, a, _stop.Token);
+                        a.LastSync = DateTimeOffset.UtcNow;
+                    }
+                    lock (a.Gate)
+                    {
+                        if (r.Full) a.Failed = null;
+                        // The error stays until the files are read that failed.
+                        if (a.Failed is null) { a.Error = null; a.Retry.Done(Whole); }
+                    }
                     if (!a.Source.PolledFiles.SequenceEqual(a.Polled)) _targets.Request();
                 }
                 finally { _syncGate.Release(); }
             }
-            catch (OperationCanceledException) { }
-            catch (Exception e) { AppLog.Error("sync " + a.Source.AgentId, e); a.Error = e.Message; }
+            catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+            catch (Exception e)
+            {
+                AppLog.Error("sync " + a.Source.AgentId, e);
+                a.Error = e.Message;
+                lock (a.Gate) a.Failed = Join(a.Failed, r);
+                a.Retry.Failed(Whole, DateTimeOffset.UtcNow);
+            }
         }
         _totals.Request();
         RaiseChanged();
@@ -129,24 +160,39 @@ public sealed partial class TrackerEngine
         HashSet<long> ids; bool all;
         lock (_mapLock) { ids = _changedConversations; _changedConversations = []; all = _mapAll; _mapAll = false; }
         if (!all && ids.Count == 0) return;
-        var roots = _repos.Values.Where(e => e.View.Snapshot.State == RepoState.Ok).Select(e =>
+        try
         {
-            var s = e.View.Snapshot;
-            var keys = s.Worktrees.Select(w => PathNorm.Key(w.Path)).ToHashSet();
-            keys.Add(PathNorm.Key(s.Path));
-            // Conversations in deleted worktrees still belong to the repository.
-            lock (e.PublishGate) if (e.Memory is not null) keys.UnionWith(e.Memory.Values.Where(m => m.PathKey is not null).Select(m => m.PathKey!));
-            return new RepoRoots(s.RepoId, keys, s.RemoteUrl);
-        }).ToList();
-        if (all || ids.Count > 2000) Index.MapConversations(roots); else Index.MapConversations(roots, ids);
-        var affected = all || ids.Count > 2000 ? null : Index.GetReposOf(ids);
+            // Also a repository that cannot be read now keeps its chats: its folders are known from the last time.
+            var roots = _repos.Values.Select(e =>
+            {
+                lock (e.PublishGate)
+                {
+                    var s = HasData(e.View.Snapshot) ? e.View.Snapshot : e.Baseline ?? e.View.Snapshot;
+                    var keys = s.Worktrees.Select(w => PathNorm.Key(w.Path)).ToHashSet();
+                    keys.Add(PathNorm.Key(s.Path));
+                    // Conversations in deleted worktrees still belong to the repository.
+                    if (e.Memory is not null) keys.UnionWith(e.Memory.Values.Where(m => m.PathKey is not null).Select(m => m.PathKey!));
+                    return new RepoRoots(s.RepoId, keys, s.RemoteUrl);
+                }
+            }).ToList();
+            if (all || ids.Count > 2000) Index.MapConversations(roots); else Index.MapConversations(roots, ids);
+        }
+        catch
+        {
+            lock (_mapLock) { _changedConversations.UnionWith(ids); _mapAll |= all; }
+            _retry.Failed(Map, DateTimeOffset.UtcNow);
+            throw;
+        }
+        _retry.Done(Map);
+        // Only new records of agents can change who made what. New folders of a repository were part of its own scan.
+        var affected = ids.Count > 2000 ? null : ids.Count == 0 ? new HashSet<string>() : Index.GetReposOf(ids);
         foreach (var e in Active())
             if (affected is null || affected.Contains(e.Config.Id)) Reattribute(e);
         _repoConversations = Index.GetRepoConversationCounts();
         _todoRun.Request();
         RaiseChanged();
-        // Agents that work write all the time. Nobody needs each step, and a pop-up looks for its agent by itself.
-        await Task.Delay(TimeSpan.FromSeconds(UiVisible ? 4 : 20), _stop.Token);
+        // Nobody needs each step, and a pop-up looks for its agent by itself.
+        await Task.Delay(UiVisible && _times.MapPause > TimeSpan.FromSeconds(4) ? TimeSpan.FromSeconds(4) : _times.MapPause, _stop.Token);
     }
 
     async Task ReadTotalsAsync()

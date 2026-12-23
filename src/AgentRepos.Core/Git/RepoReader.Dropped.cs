@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using AgentRepos.Core.Model;
 
 namespace AgentRepos.Core.Git;
@@ -82,6 +83,7 @@ public sealed partial class RepoReader
     /// </summary>
     async Task<bool?> IsRedoneAsync(GitLayout at, string tip, List<string> later, IReadOnlyList<BranchInfo> branches, List<MergeTarget> targets, RunCache cache, bool test, CancellationToken ct)
     {
+        if (await HasCopiesAsync(at, tip, later, test, ct).ConfigureAwait(false) is var copied && copied != false) return copied;
         if (targets.Count == 0) return false;
         var key = CacheKey(PathNorm.Key(GitFiles.FinalPath(at.CommonDir)), targets[0].Name);
         HashSet<int>? FilesOf(string oid) => MergeDetector.FilesOf(cache.Get(key, oid, targets[0].Tip));
@@ -103,6 +105,32 @@ public sealed partial class RepoReader
         bool res = later.Count > 0 && Has(await Changes(["--stdin"], string.Concat(later.Select(l => l + "\n"))).ConfigureAwait(false));
         foreach (var o in others) res = res || Has(await Changes(["--merge-base", targets[0].Tip, o]).ConfigureAwait(false));
         return _redone[id] = res;
+    }
+
+    /// <summary>
+    /// The history was written again (rebase, new author, filter), or the agent committed again under the same title. Then each commit has a copy on a branch,
+    /// remote or tag: the same title and author time, or the same title in a later commit of this branch, or the files of the last commit are the same.
+    /// A merge has no work of its own, so a merge that was taken back is no loss. Null: not tested yet.
+    /// </summary>
+    async Task<bool?> HasCopiesAsync(GitLayout at, string tip, List<string> later, bool test, CancellationToken ct)
+    {
+        var id = "copies " + string.Join(' ', later.Append(tip));
+        if (_redone.TryGetValue(id, out var known)) return known;
+        if (!test) return null;
+        async Task<List<(string Oid, bool Merge, long At, string Tree, string Title)>> Log(params string[] args)
+        {
+            var r = await _git.RunAsync(WorkDir(at), ["log", "-n", "20000", "--format=%H%x00%P%x00%at%x00%T%x00%s", .. args, "--"], background: true, ct: ct).ConfigureAwait(false);
+            return r.Ok ? r.Out.Split('\n').Select(l => l.Split('\0')).Where(f => f.Length == 5).Select(f => (f[0], f[1].Contains(' '), long.TryParse(f[2], out var t) ? t : 0, f[3], f[4])).ToList() : [];
+        }
+        var gone = await Log(tip, "--not", "--branches", "--remotes", "--tags").ConfigureAwait(false);
+        if (gone.Count == 0) return _redone[id] = false;
+        var own = gone.Where(c => !c.Merge).ToList();
+        if (own.Count == 0) return _redone[id] = true;
+        // A copy is never older than the author time of the first commit.
+        var kept = await Log("--branches", "--remotes", "--tags", "--since=" + DateTimeOffset.FromUnixTimeSeconds(own.Min(c => c.At)).ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)).ConfigureAwait(false);
+        var copies = kept.Select(c => (c.At, c.Title)).ToHashSet();
+        var titles = kept.Where(c => later.Contains(c.Oid) && c.Title.Length >= 12).Select(c => c.Title).ToHashSet(StringComparer.Ordinal); // "wip" or "fix" is no proof
+        return _redone[id] = kept.Any(c => c.Tree == gone[0].Tree) || own.All(c => copies.Contains((c.At, c.Title)) || titles.Contains(c.Title));
     }
 
     /// <summary>File to its new and removed lines, without white space at the ends. A binary file has none.</summary>

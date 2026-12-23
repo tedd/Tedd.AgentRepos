@@ -208,7 +208,7 @@ public static class TodoBuilder
             int local = ItemText.OwnUnpushed(b), all = Math.Max(b.Ahead, local);
             if (b.DroppedTip is { } dropped)
             {
-                Item(TodoKind.DroppedCommits, "A reset removed " + Lost(b.DroppedCommits, dropped, "no other branch", "Deleting the branch", " from the branch")
+                Item(TodoKind.DroppedCommits, "A reset removed " + Lost(b.DroppedCommits, dropped, "no other branch", b.IsLocalBranch ? null : "Deleting the branch", " from the branch")
                     + (!open ? "" : " The branch also has " + ItemText.Count(all, "commit") + (all == 1 ? " that is" : " that are") + " not merged" + (local == 0 ? "." : local == all ? ", only on this computer." : ", " + local.ToString(CultureInfo.InvariantCulture) + " of them only on this computer."))
                     + (w is { Exists: true } ? Unfinished(w) : "") + (live is null ? "" : " " + Session(live)), Math.Max(1, b.DroppedCommits), tip: open ? dropped + "|" + b.Tip : dropped);
                 return;

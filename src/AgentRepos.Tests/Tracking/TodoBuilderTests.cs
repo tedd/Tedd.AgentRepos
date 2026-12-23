@@ -240,7 +240,7 @@ public sealed class TodoBuilderTests
         {
             var i = Assert.Single(Build(Repo([trees.Length == 1 ? b with { WorktreeId = null } : b], trees)));
             Assert.Equal((TodoKind.DroppedCommits, Urgency.AtRisk, "branch:x", "x", 2, false), (i.Kind, i.Urgency, i.ItemKey, i.Title, i.Commits, i.Unmerged));
-            Assert.StartsWith("A reset removed 2 commits from the branch, and no other branch, remote or tag has them. The last one is 0123456789. Deleting the branch destroys the last trace of them.", i.Why);
+            Assert.StartsWith("A reset removed 2 commits from the branch, and no other branch, remote or tag has them. The last one is 0123456789. " + (state == MergeState.Integration ? "Git deletes them later." : "Deleting the branch destroys the last trace of them."), i.Why);
         }
     }
 

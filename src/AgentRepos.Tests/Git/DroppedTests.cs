@@ -73,6 +73,29 @@ public sealed class DroppedTests : IDisposable
     }
 
     [Fact]
+    public async Task Commits_that_were_written_again_are_not_lost()
+    {
+        void Branch(string name, string title, params (string File, string Text)[] files) { _repo.Run("switch", "-q", "-c", name, "main"); _repo.Commit(title, files); }
+        string Drop() { var tip = _repo.Run("rev-parse", "HEAD"); _repo.Run("reset", "-q", "--hard", "main"); return tip; }
+
+        // A rebase or a new author: the same title and author time, although the content became another one
+        Branch("rewritten", "Write the report", ("a.txt", Feature())); _repo.Run("cherry-pick", Drop()); _repo.Write("a.txt", Lines((1, "x"))); _repo.Run("commit", "-q", "-a", "--amend", "--no-edit");
+        Branch("same-title", "Export the invoices", ("b.txt", Feature())); Drop(); _repo.Commit("Export the invoices", ("b.txt", Lines((1, "x"))));
+        Branch("same-files", "First try of the import", ("c.txt", Feature())); Drop(); _repo.Commit("Import", ("c.txt", Feature())); _repo.Commit("Other content", ("c.txt", Lines((1, "x"))));
+        _repo.Run("switch", "-q", "main"); _repo.Run("branch", "side"); _repo.Run("switch", "-q", "side"); _repo.Commit("side", ("d.txt", Feature())); _repo.Run("switch", "-q", "-c", "only-merge", "main"); _repo.Commit("Own", ("e.txt", "1\n"));
+        _repo.Run("merge", "-q", "--no-ff", "-m", "Merge side", "side"); _repo.Run("reset", "-q", "--hard", "HEAD~1");
+        // The title says nothing, and the content is another one
+        Branch("wip", "wip", ("f.txt", Feature())); var wip = Drop(); _repo.Commit("wip", ("f.txt", Lines((1, "x"))));
+        // One of two commits has a copy
+        Branch("half", "Read the settings", ("g.txt", Feature())); _repo.Commit("Write the settings", ("g2.txt", Feature())); var half = Drop(); _repo.Commit("Read the settings", ("g.txt", Lines((1, "x"))));
+        _repo.Run("switch", "-q", "main");
+
+        var s = await Scan();
+        Assert.Equal([("half", half), ("wip", wip)], s.Branches.Where(b => b.DroppedTip is not null).Select(b => (b.Name, b.DroppedTip!)));
+        await Scan(s); Assert.DoesNotContain("log", _calls);
+    }
+
+    [Fact]
     public async Task Detached_worktrees_that_left_their_commits()
     {
         string At(string name, params string[] args) => _repo.RunIn(_dir[name], args);

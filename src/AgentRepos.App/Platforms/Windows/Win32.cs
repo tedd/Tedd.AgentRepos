@@ -36,6 +36,8 @@ static unsafe partial class Win32
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)] public static partial uint RegisterWindowMessageW(string s);
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)] public static partial nint LoadImageW(nint inst, string name, uint type, int cx, int cy, uint flags);
     [LibraryImport("user32.dll")] public static partial int GetSystemMetrics(int i);
+    [LibraryImport("user32.dll")] public static partial uint GetDpiForWindow(nint h);
+    [LibraryImport("shcore.dll")] public static partial int GetDpiForMonitor(nint monitor, int type, out uint x, out uint y);
     [LibraryImport("user32.dll")] public static partial nuint SetTimer(nint h, nuint id, uint ms, nint proc);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool KillTimer(nint h, nuint id);
     [LibraryImport("user32.dll")] public static partial nint CreatePopupMenu();

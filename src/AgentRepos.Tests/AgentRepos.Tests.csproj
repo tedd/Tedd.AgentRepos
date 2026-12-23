@@ -26,6 +26,7 @@
     <Compile Include="..\AgentRepos.App\Platforms\Windows\StartCommand.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Platforms\Windows\TrayIcon.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Platforms\Windows\Win32.cs" LinkBase="AppParts\Linked" />
+    <Compile Include="..\AgentRepos.App\Platforms\Windows\WindowSize.cs" LinkBase="AppParts\Linked" />
   </ItemGroup>
 
   <ItemGroup>

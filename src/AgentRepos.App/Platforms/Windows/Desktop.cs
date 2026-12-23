@@ -47,8 +47,9 @@ static class Desktop
     {
         _window = w; _app = w.AppWindow; _ui = w.DispatcherQueue;
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(w);
-        if (_app.Presenter is OverlappedPresenter min) (min.PreferredMinimumWidth, min.PreferredMinimumHeight) = (900, 560);
         RestorePlacement();
+        SetMinimum();
+        _app.Changed += (_, _) => SetMinimum(); // the scale changes with the display
         w.Activated += (_, e) => IsActive = e.WindowActivationState != Microsoft.UI.Xaml.WindowActivationState.Deactivated;
         _app.Closing += (_, e) =>
         {
@@ -82,27 +83,32 @@ static class Desktop
         if (Toasts.RouteOfStart() is { } route) OnUi(() => Show(route));
     }
 
+    static Box AreaOf(DisplayArea a) => new(a.WorkArea.X, a.WorkArea.Y, a.WorkArea.Width, a.WorkArea.Height);
+    static double _minimumScale;
+
+    static void SetMinimum()
+    {
+        double scale = Win32.GetDpiForWindow(_hwnd) / 96.0;
+        if (scale == _minimumScale || _app!.Presenter is not OverlappedPresenter p) return;
+        _minimumScale = scale;
+        (p.PreferredMinimumWidth, p.PreferredMinimumHeight) = WindowSize.Minimum(AreaOf(DisplayArea.GetFromWindowId(_app.Id, DisplayAreaFallback.Nearest)), scale);
+    }
+
     static void RestorePlacement()
     {
+        Placement? s = null;
+        try { if (File.Exists(PlacementFile)) s = JsonSerializer.Deserialize<Placement>(File.ReadAllText(PlacementFile)); }
+        catch (Exception ex) { AppLog.Warn("window", "The last position was not read: " + ex.Message); }
         try
         {
-            var area0 = DisplayArea.Primary.WorkArea;
-            if (!File.Exists(PlacementFile))
-            {
-                int w = Math.Min(1500, area0.Width * 9 / 10), h = Math.Min(980, area0.Height * 9 / 10);
-                _app!.MoveAndResize(new RectInt32(area0.X + (area0.Width - w) / 2, area0.Y + (area0.Height - h) / 2, w, h));
-                return;
-            }
-            var s = JsonSerializer.Deserialize<Placement>(File.ReadAllText(PlacementFile))!;
-            var r = new RectInt32(s.X, s.Y, s.Width, s.Height);
-            // The monitor of the last run can be gone.
-            var area = DisplayArea.GetFromRect(r, DisplayAreaFallback.Nearest).WorkArea;
-            r.Width = Math.Clamp(r.Width, 700, Math.Max(700, area.Width));
-            r.Height = Math.Clamp(r.Height, 500, Math.Max(500, area.Height));
-            r.X = Math.Clamp(r.X, area.X, Math.Max(area.X, area.X + area.Width - r.Width));
-            r.Y = Math.Clamp(r.Y, area.Y, Math.Max(area.Y, area.Y + area.Height - r.Height));
-            _app!.MoveAndResize(r);
-            if (s.Maximized && _app.Presenter is OverlappedPresenter p) p.Maximize();
+            var display = s is null ? DisplayArea.Primary : DisplayArea.GetFromRect(new(s.X, s.Y, s.Width, s.Height), DisplayAreaFallback.Nearest);
+            Win32.GetDpiForMonitor(Microsoft.UI.Win32Interop.GetMonitorFromDisplayId(display.DisplayId), 0, out uint dpi, out _);
+            double scale = Math.Max(dpi, 96) / 96.0;
+            var r = s is null ? WindowSize.First(AreaOf(display), scale) : WindowSize.Fit(new(s.X, s.Y, s.Width, s.Height), AreaOf(display), scale);
+            _app!.MoveAndResize(new(r.X, r.Y, r.Width, r.Height));
+            // On the way to a display with another scale Windows changes the size.
+            if (_app.Size != new SizeInt32(r.Width, r.Height)) _app.MoveAndResize(new(r.X, r.Y, r.Width, r.Height));
+            if (s is { Maximized: true } && _app.Presenter is OverlappedPresenter p) p.Maximize();
         }
         catch (Exception ex) { AppLog.Warn("window", "The last position was not restored: " + ex.Message); }
     }

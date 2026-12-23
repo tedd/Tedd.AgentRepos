@@ -204,4 +204,19 @@ public sealed class RepositoryTests : IDisposable
         Assert.Equal(MergeState.NoCommits, b["feat/new"].Merge); Assert.Equal(["feat/old"], b["feat/new"].FormerNames);
         Assert.Equal("main", Assert.Single(s.Stashes).Branch);
     }
+
+    [Fact]
+    public async Task A_stash_that_git_cannot_read_is_not_the_answer_none()
+    {
+        var r = new GitRepo(_dir, format: "reftable"); r.Commit("one", ("a.txt", "1"));
+        var s = await Read(r);
+        Assert.Equal((RepoState.Ok, null, 0), (s.State, s.Error, s.Stashes.Count));
+        r.Write("a.txt", "2"); r.Run("stash", "-q");
+        s = await Read(r);
+        var oid = Assert.Single(s.Stashes).Oid;
+        var file = Path.Combine(r.Git, "objects", oid[..2], oid[2..]); File.SetAttributes(file, FileAttributes.Normal); File.Delete(file);
+        var after = await GitRepo.Reader(_dir).ReadAsync(r.Config(), s, RefreshScope.Everything, new MemoryCache(), Ct);
+        Assert.Equal((RepoState.Ok, 1, 1), (after.State, after.Stashes.Count, after.Branches.Count));
+        Assert.StartsWith("The stashes cannot be read: ", after.Error);
+    }
 }

@@ -73,7 +73,9 @@ public sealed partial class RepoReader : IRepoReader
                 if ((parts & (RefreshParts.Refs | RefreshParts.Worktrees)) != 0) snapshot = await ReadStructureAsync(repo, snapshot, at, parts.HasFlag(RefreshParts.Refs), cache, ct).ConfigureAwait(false);
                 var stashes = parts.HasFlag(RefreshParts.Stashes) ? ReadStashesAsync(at, ct) : null;
                 if (parts.HasFlag(RefreshParts.Status)) snapshot = snapshot with { Worktrees = await ReadStatusAsync(at, snapshot.Worktrees, scope.WorktreeIds, problems, ct).ConfigureAwait(false) };
-                if (stashes is not null) snapshot = snapshot with { Stashes = await stashes.ConfigureAwait(false) };
+                if (stashes is not null)
+                    try { snapshot = snapshot with { Stashes = await stashes.ConfigureAwait(false) }; }
+                    catch (GitFailedException x) when (!x.IsDubiousOwnership) { problems.Enqueue("The stashes cannot be read: " + x.Message); } // the known ones stay
                 return problems.IsEmpty ? snapshot : snapshot with { Error = string.Join("\n", problems.Distinct().Take(3)) };
             }
             catch (GitFailedException x) when (x.IsDubiousOwnership) { return ReadFromFiles(repo, snapshot, at, Explain(x).Error); }
@@ -98,6 +100,9 @@ public sealed partial class RepoReader : IRepoReader
 
     /// <summary>git runs in the main checkout. A bare repository has none.</summary>
     static string WorkDir(GitLayout at) => at.IsBare ? at.CommonDir : at.MainPath;
+
+    /// <summary>The variables that git needs for the files of a checkout, see <see cref="GitLayout.NeedsGitDir"/>.</summary>
+    static Dictionary<string, string> PlaceOf(GitLayout at, string folder) => at.NeedsGitDir ? new() { ["GIT_DIR"] = at.GitDir, ["GIT_WORK_TREE"] = folder } : [];
 
     async Task<string?> RemoteUrlAsync(GitLayout at, CancellationToken ct)
     {
@@ -145,8 +150,9 @@ public sealed partial class RepoReader : IRepoReader
     async Task<IReadOnlyList<StashInfo>> ReadStashesAsync(GitLayout at, CancellationToken ct)
     {
         if (!at.IsReftable) return GitFiles.ReadReflog(Path.Combine(at.CommonDir, "logs", "refs", "stash")).AsEnumerable().Reverse().Select((e, i) => Stash(i, e.NewOid, e.At, e.Message)).ToList();
-        var r = await _git.RunAsync(WorkDir(at), ["log", "-g", "-z", "--format=%H%x00%ct%x00%gs", "refs/stash", "--"], ct: ct).ConfigureAwait(false);
-        if (!r.Ok) return []; // no stash
+        string[] args = ["log", "-g", "-z", "--format=%H%x00%ct%x00%gs", "refs/stash", "--"];
+        var r = await _git.RunAsync(WorkDir(at), args, ct: ct).ConfigureAwait(false);
+        if (!r.Ok) return r.Err.Contains("bad revision 'refs/stash'", StringComparison.Ordinal) ? [] : throw GitFailedException.Of(args, r); // the ref does not exist: no stash
         var f = r.Out.Split('\0');
         return Enumerable.Range(0, f.Length / 3).Select(i => Stash(i, f[3 * i], GitFiles.Unix(f[3 * i + 1]) ?? default, f[3 * i + 2])).ToList();
     }

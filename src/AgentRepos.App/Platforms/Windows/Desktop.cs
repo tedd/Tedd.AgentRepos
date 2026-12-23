@@ -78,6 +78,7 @@ static class Desktop
 
         ApplyTheme(MauiProgram.Settings?.Current.Theme ?? "auto");
         if (MauiProgram.Settings is { } s) s.Changed += (old, now) => { if (old.Theme != now.Theme) OnUi(() => ApplyTheme(now.Theme)); if (old.StartWithWindows != now.StartWithWindows) SetAutostart(now.StartWithWindows); };
+        RepairAutostart();
         IsVisible = true;
         Toasts.Start();
         if (Toasts.RouteOfStart() is { } route) OnUi(() => Show(route));
@@ -230,12 +231,31 @@ static class Desktop
             try { Process.Start(new ProcessStartInfo(u!.AbsoluteUri) { UseShellExecute = true })?.Dispose(); } catch (Exception ex) { AppLog.Warn("browser", ex.Message); }
     }
 
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunValue = "AgentRepos";
+
+    /// <summary>False for the demo and for a second profile: Windows would start the app with the normal data.</summary>
+    public static bool CanStartWithWindows { get; } = Autostart.Allowed(MauiProgram.IsDemo, Environment.GetEnvironmentVariable("AGENTREPOS_DATA"),
+        Environment.GetEnvironmentVariable("AGENTREPOS_DATA", EnvironmentVariableTarget.User) ?? Environment.GetEnvironmentVariable("AGENTREPOS_DATA", EnvironmentVariableTarget.Machine));
+
     static void SetAutostart(bool on)
     {
+        if (!CanStartWithWindows) return;
         try
         {
-            using var run = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-            if (on) run.SetValue("AgentRepos", "\"" + Environment.ProcessPath + "\" --tray"); else run.DeleteValue("AgentRepos", false);
+            using var run = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (on) run.SetValue(RunValue, Autostart.EntryOf(Environment.ProcessPath!)); else run.DeleteValue(RunValue, false);
+        }
+        catch (Exception ex) { AppLog.Error("autostart", ex); }
+    }
+
+    /// <summary>The user can start a new version from another folder. Then Windows must start this one too.</summary>
+    static void RepairAutostart()
+    {
+        if (!CanStartWithWindows || MauiProgram.Settings is not { } s) return;
+        try
+        {
+            using var run = Registry.CurrentUser.OpenSubKey(RunKey);
+            if (Autostart.MustRepair(s.Current.StartWithWindows, run?.GetValue(RunValue) as string, Environment.ProcessPath!)) SetAutostart(true);
         }
         catch (Exception ex) { AppLog.Error("autostart", ex); }
     }

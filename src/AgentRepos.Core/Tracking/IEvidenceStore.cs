@@ -19,6 +19,8 @@ public interface IEvidenceStore
 {
     /// <summary>Increases with every write of agent data. Use it to skip work.</summary>
     long Version { get; }
+    /// <summary>Increases only when the records for the attribution change: git actions, agent worktrees, branch links, or a conversation that moved to another main conversation.</summary>
+    long RecordsVersion { get; }
     /// <summary>All commands that create, rename or delete a branch or worktree. Some thousand rows.</summary>
     IReadOnlyList<GitActionRow> GetRefActions();
     /// <summary>Commit and push commands that ran in or below a folder, or with an unknown folder, in a period.</summary>

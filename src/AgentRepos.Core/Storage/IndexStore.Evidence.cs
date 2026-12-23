@@ -7,6 +7,7 @@ namespace AgentRepos.Core.Storage;
 public sealed partial class IndexStore : IEvidenceStore
 {
     public long Version => Interlocked.Read(ref _version);
+    public long RecordsVersion => Version;
 
     const string ActionSelect = """
         SELECT c.root_id, c.agent, g.verb, g.branch, g.path_key, g.folder_key, g.started_ms, g.ended_ms, g.succeeded, g.is_dynamic, g.confirmed, g.command

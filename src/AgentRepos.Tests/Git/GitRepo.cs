@@ -119,4 +119,13 @@ public sealed class MemoryCache : IMergeCache
     public void Set(string key, string tip, string baseTip, MergeVerdict verdict) => _all[(key, tip, baseTip)] = (Interlocked.Increment(ref _order), verdict);
     public MergeVerdict? GetMergedBefore(string key, string tip) => _all.Where(a => a.Key.Item1 == key && a.Key.Item2 == tip
         && a.Value.Verdict.State is MergeState.Merged or MergeState.MergedByRebase or MergeState.MergedBySquash or MergeState.MergedEarlier).OrderByDescending(a => a.Value.Order).Select(a => a.Value.Verdict).FirstOrDefault();
+    public (string BaseTip, MergeVerdict Verdict)? GetOpenBefore(string key, string tip) => _all.Where(a => a.Key.Item1 == key && a.Key.Item2 == tip && a.Value.Verdict is { State: MergeState.NotMerged, Basis: not null })
+        .OrderByDescending(a => a.Value.Order).Select(a => ((string, MergeVerdict)?)(a.Key.Item3, a.Value.Verdict)).FirstOrDefault();
+    public void Prune(string key, IReadOnlyCollection<string> tips, IReadOnlyCollection<string> baseTips)
+    {
+        static bool Merged(MergeVerdict v) => v.State is MergeState.Merged or MergeState.MergedByRebase or MergeState.MergedBySquash or MergeState.MergedEarlier;
+        foreach (var a in _all.Where(a => a.Key.Item1 == key).ToList())
+            if (!tips.Contains(a.Key.Item2) || !baseTips.Contains(a.Key.Item3) && _all.Any(n => n.Key.Item1 == key && n.Key.Item2 == a.Key.Item2 && Merged(n.Value.Verdict) == Merged(a.Value.Verdict) && n.Value.Order > a.Value.Order))
+                _all.TryRemove(a.Key, out _);
+    }
 }

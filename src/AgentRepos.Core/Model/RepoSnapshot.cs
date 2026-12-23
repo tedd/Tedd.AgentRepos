@@ -26,6 +26,20 @@ public enum MergeState
 
 public enum DateSource { Unknown, Reflog, WorktreeFolder, AgentRecord, FirstSeen }
 
+/// <summary>Why git lists a worktree whose folder cannot be read.</summary>
+public enum WorktreeMissing
+{
+    None,
+    /// <summary>The drive is there, the folder is not. It was deleted or moved.</summary>
+    Deleted,
+    /// <summary>The folder is there, but it has no .git file. Git tools do not show the files in it.</summary>
+    NoGitFile,
+    /// <summary>The drive is not there now. The worktree can come back.</summary>
+    NotReachable,
+    /// <summary>The path is on another computer. The app does not contact it.</summary>
+    NetworkPath
+}
+
 public enum GitOperation { None, Merge, Rebase, CherryPick, Revert, Bisect }
 
 /// <summary>One scan result of one repository. Immutable: a refresh makes a new object.</summary>
@@ -44,6 +58,8 @@ public sealed record RepoSnapshot
     public string? RemoteUrl { get; init; }
     /// <summary>The configured local branches that exist, first one is the primary. Each can be local, remote or both.</summary>
     public IReadOnlyList<string> LocalBranches { get; init; } = [];
+    /// <summary>No setting, no main, no master and no default branch of a remote exist. The app took the branch of the main checkout, and the user must confirm it.</summary>
+    public bool LocalBranchGuessed { get; init; }
     public IReadOnlyList<BranchInfo> Branches { get; init; } = [];
     /// <summary>All worktrees. The main checkout is first and has <see cref="WorktreeInfo.IsMain"/>.</summary>
     public IReadOnlyList<WorktreeInfo> Worktrees { get; init; } = [];
@@ -66,6 +82,8 @@ public sealed record BranchInfo
     public string? Upstream { get; init; }
     /// <summary>The upstream was deleted. Typical after a merged pull request.</summary>
     public bool UpstreamGone { get; init; }
+    /// <summary>Last time that a fetch or push wrote the remote copy of this branch here. The server can have deleted it later.</summary>
+    public DateTimeOffset? RemoteCopyAt { get; init; }
     /// <summary>Commits that the primary local branch does not have.</summary>
     public int Ahead { get; init; }
     public int Behind { get; init; }
@@ -76,6 +94,11 @@ public sealed record BranchInfo
     public string? MergedInto { get; init; }
     /// <summary>For squash merges: the commit in the local branch.</summary>
     public string? MergedCommit { get; init; }
+    /// <summary>
+    /// A reset moved the branch away from this commit, and no local branch, other branch, remote or tag has its work. Only the reflog keeps it.
+    /// </summary>
+    public string? DroppedTip { get; init; }
+    public int DroppedCommits { get; init; }
     /// <summary>A merge into the primary local branch gives conflicts. Null when unknown.</summary>
     public bool? Conflicts { get; init; }
     public DateTimeOffset? CreatedAt { get; init; }
@@ -102,6 +125,8 @@ public sealed record WorktreeInfo
     public string Head { get; init; } = "";
     /// <summary>False: git still lists the worktree, but the folder is gone.</summary>
     public bool Exists { get; init; } = true;
+    /// <summary>The reason when <see cref="Exists"/> is false.</summary>
+    public WorktreeMissing Missing { get; init; }
     public bool Locked { get; init; }
     public string? LockReason { get; init; }
     public GitOperation Operation { get; init; }
@@ -109,8 +134,15 @@ public sealed record WorktreeInfo
     public DateSource CreatedSource { get; init; }
     /// <summary>Null = not read yet, or the folder is gone.</summary>
     public WorkingState? Work { get; init; }
+    /// <summary>The last read of the status failed or was not complete. <see cref="Work"/> is then old or null, and "clean" must not be told.</summary>
+    public string? StatusError { get; init; }
+    /// <summary>The app does not look for uncommitted files in submodules.</summary>
+    public bool HasSubmodules { get; init; }
     /// <summary>For a detached HEAD: commits that no branch, remote or tag has.</summary>
     public int UniqueCommits { get; init; }
+    /// <summary>For a detached HEAD that moved away from own commits: the last of these commits, if no branch, remote or tag has it. Only the reflog of the worktree keeps it.</summary>
+    public string? DroppedTip { get; init; }
+    public int DroppedCommits { get; init; }
     /// <summary>Thread id from &lt;admin&gt;/codex-thread.json, if present.</summary>
     public string? CodexThreadId { get; init; }
     /// <summary>The admin folder has the marker file of the Claude desktop app.</summary>
@@ -118,6 +150,8 @@ public sealed record WorktreeInfo
 
     public bool Detached => Branch is null && Exists;
     public bool Dirty => Work is { IsDirty: true };
+    /// <summary>The status was read without an error, and there is no uncommitted file.</summary>
+    public bool KnownClean => Exists && StatusError is null && Work is { IsDirty: false };
     public string Key => ItemKeys.Worktree(Id);
 }
 
@@ -133,11 +167,18 @@ public sealed record WorkingState
     public int Total { get; init; }
     /// <summary>The first changed files, at most <see cref="MaxFiles"/>.</summary>
     public IReadOnlyList<ChangedFile> Files { get; init; } = [];
+    /// <summary>
+    /// Files and folders that .gitignore hides and that are not build output, at most <see cref="MaxIgnored"/>, relative with '/'.
+    /// "git worktree remove" deletes them without a question.
+    /// </summary>
+    public IReadOnlyList<string> Ignored { get; init; } = [];
+    public int IgnoredTotal { get; init; }
     /// <summary>Newest write time of a changed file. Null when only deletions exist.</summary>
     public DateTimeOffset? NewestChange { get; init; }
     public DateTimeOffset ReadAt { get; init; }
 
     public const int MaxFiles = 200;
+    public const int MaxIgnored = 20;
     public bool IsDirty => Total > 0;
 }
 

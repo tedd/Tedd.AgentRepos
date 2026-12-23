@@ -170,7 +170,7 @@ public sealed partial class IndexStore : IDisposable
         CREATE TABLE todo_mark(repo_id TEXT NOT NULL, item_key TEXT NOT NULL, fingerprint TEXT NOT NULL, state INTEGER NOT NULL, until_ms INTEGER,
           PRIMARY KEY(repo_id, item_key)) WITHOUT ROWID;
         CREATE TABLE merge_verdict(repo_key TEXT NOT NULL, tip TEXT NOT NULL, base TEXT NOT NULL, state INTEGER NOT NULL, merged_commit TEXT, conflicts INTEGER,
-          at_ms INTEGER NOT NULL, PRIMARY KEY(repo_key, tip, base)) WITHOUT ROWID;
+          at_ms INTEGER NOT NULL, basis TEXT, PRIMARY KEY(repo_key, tip, base)) WITHOUT ROWID;
         CREATE TABLE snapshot(repo_id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID;
         CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
         """;
@@ -232,8 +232,10 @@ public sealed partial class IndexStore : IDisposable
         Write(c => Exec(c, "INSERT INTO snapshot VALUES($r,$j) ON CONFLICT(repo_id) DO UPDATE SET json=excluded.json", ("$r", repoId), ("$j", json)));
 
     /// <summary>Removes everything that belongs to a repository. Conversations stay, because they can belong to other repositories.</summary>
-    public void ForgetRepo(string repoId) => Write(c =>
+    /// <param name="commonDirKey">Key of the git folder, for the stored merge tests.</param>
+    public void ForgetRepo(string repoId, string? commonDirKey = null) => Write(c =>
     {
+        if (commonDirKey is { Length: > 0 }) Exec(c, "DELETE FROM merge_verdict WHERE repo_key>=$k AND repo_key<$e", ("$k", commonDirKey + "|"), ("$e", commonDirKey + "}"));
         foreach (var t in (string[])["snapshot", "ref_item", "activity", "todo_mark", "conversation_repo"]) Exec(c, $"DELETE FROM {t} WHERE repo_id=$r", ("$r", repoId));
     });
 }

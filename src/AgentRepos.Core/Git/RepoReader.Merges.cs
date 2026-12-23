@@ -122,6 +122,8 @@ public sealed partial class RepoReader
         public MergeVerdict? Get(string key, string tip, string baseTip) { lock (_lock) return _run.TryGetValue((key, tip, baseTip), out var v) ? v : store.Get(key, tip, baseTip); }
         public void Set(string key, string tip, string baseTip, MergeVerdict verdict) { lock (_lock) store.Set(key, tip, baseTip, verdict); }
         public MergeVerdict? GetMergedBefore(string key, string tip) { lock (_lock) return store.GetMergedBefore(key, tip); }
+        public (string BaseTip, MergeVerdict Verdict)? GetOpenBefore(string key, string tip) { lock (_lock) return store.GetOpenBefore(key, tip); }
+        public void Prune(string key, IReadOnlyCollection<string> tips, IReadOnlyCollection<string> baseTips) { lock (_lock) store.Prune(key, tips, baseTips); }
         public void SetForThisRun(string key, string tip, string baseTip, MergeVerdict verdict) { lock (_lock) _run[(key, tip, baseTip)] = verdict; }
     }
 }

@@ -4,6 +4,12 @@ public enum TodoKind
 {
     WorktreeUncommitted, DetachedCommits, HiddenSnapshot, OrphanFolder,
     BranchUnpushed, MainUncommitted, Stash, BranchNotMerged,
+    /// <summary>A reset removed commits from a branch, and nothing else has them.</summary>
+    DroppedCommits,
+    /// <summary>The status of a worktree cannot be read, so uncommitted work can be there.</summary>
+    StatusUnknown,
+    /// <summary>The folder of a worktree is not reachable now, or it lost its .git file.</summary>
+    WorktreeUnreachable,
     CleanupMergedWorktree, CleanupMissingFolder, CleanupIdleWorktree,
     /// <summary>A branch without own commits and without a worktree.</summary>
     CleanupEmptyBranch
@@ -37,6 +43,8 @@ public sealed record TodoItem
     public string? Path { get; init; }
     public int Files { get; init; }
     public int Commits { get; init; }
+    /// <summary>The item has commits that no local branch has, also when its first problem is another one (uncommitted files).</summary>
+    public bool Unmerged { get; init; }
     public DateTimeOffset? LastActivity { get; init; }
     /// <summary>Something changed in the idle period, or an agent session is live there.</summary>
     public bool InProgress { get; init; }
@@ -53,7 +61,9 @@ public sealed record TodoItem
 public enum ActivityKind
 {
     BranchCreated, BranchUpdated, BranchDeleted, BranchRenamed, BranchMerged, BranchPushed,
-    WorktreeCreated, WorktreeRemoved, WorktreeDirty, WorktreeClean
+    WorktreeCreated, WorktreeRemoved, WorktreeDirty, WorktreeClean,
+    /// <summary>New commits in a worktree without a branch.</summary>
+    WorktreeUpdated
 }
 
 /// <summary>A change that the app saw. Kept in the index and shown in the activity list and in pop-ups.</summary>

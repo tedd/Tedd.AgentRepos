@@ -31,7 +31,8 @@ public sealed record RefreshScope(RefreshParts Parts, IReadOnlySet<string>? Work
 public sealed record RepoIdentity(RepoState State, string MainPath, string CommonDir, string? RemoteUrl, string? DefaultBranch, IReadOnlyList<string> Branches, string? Error);
 
 /// <summary>Result of a merge test. Valid for one pair of commits.</summary>
-public sealed record MergeVerdict(MergeState State, string? MergedCommit, bool? Conflicts);
+/// <param name="Basis">Private text of the reader for a branch that is not merged. With it, a new commit on the local branch that touches other files needs no new test.</param>
+public sealed record MergeVerdict(MergeState State, string? MergedCommit, bool? Conflicts, string? Basis = null);
 
 /// <summary>Stores verdicts, because the squash test is slow. Key: branch tip and tip of the local branch.</summary>
 public interface IMergeCache
@@ -40,6 +41,10 @@ public interface IMergeCache
     void Set(string commonDirKey, string tip, string baseTip, MergeVerdict verdict);
     /// <summary>The newest "merged" verdict of a tip against any earlier position of a local branch. Merged work stays merged.</summary>
     MergeVerdict? GetMergedBefore(string commonDirKey, string tip);
+    /// <summary>The newest "not merged" verdict of a tip that has a basis, with the tip of the local branch at that time.</summary>
+    (string BaseTip, MergeVerdict Verdict)? GetOpenBefore(string commonDirKey, string tip);
+    /// <summary>Removes verdicts that no longer count: tips that no branch has, and older bases. The newest "merged" verdict of a present tip stays.</summary>
+    void Prune(string commonDirKey, IReadOnlyCollection<string> tips, IReadOnlyCollection<string> baseTips);
 }
 
 /// <summary>

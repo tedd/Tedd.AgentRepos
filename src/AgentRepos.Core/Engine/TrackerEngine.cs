@@ -405,6 +405,13 @@ public sealed partial class TrackerEngine : IAsyncDisposable
         BuildTodo();
     }
 
+    /// <summary>Marks some items in one step. Does not block the caller while an import writes to the index.</summary>
+    public Task MarkTodoAsync(IReadOnlyCollection<TodoItem> items, TodoState state, DateTimeOffset? until = null) => Task.Run(() =>
+    {
+        Index.SetTodoMarks(items.Select(i => (i.RepoId, i.ItemKey, state == TodoState.Open ? null : new TodoMark(i.Fingerprint, state, until))).ToList());
+        BuildTodo();
+    });
+
     void FindOrphans()
     {
         var p = AgentPaths.Current;

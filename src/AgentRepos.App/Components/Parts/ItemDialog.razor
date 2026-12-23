@@ -119,10 +119,10 @@
             @if (_d.Hidden is { } hi) { <dt>Saved</dt><dd>@Format.Date(hi.At)</dd><dt>Reference</dt><dd class="mono">@hi.Ref</dd> }
             @if (_d.PullRequests.Count > 0) { <dt>Pull request</dt><dd>@foreach (var p in _d.PullRequests) { <div><button class="btn small" @onclick="() => Desktop.OpenUrl(p.Url)"><Icon Name="external" />#@p.Number@(p.State is null ? "" : " " + p.State.ToLowerInvariant())</button></div> }</dd> }
         </dl>
-        @if (Commands.Count > 0)
+        @if (GitCommands.For(_d) is { Count: > 0 } commands)
         {
             <div><h3 style="margin-bottom:6px">Commands to copy</h3><p class="dim" style="margin-bottom:8px">AgentRepos never changes a repository. Run these in a terminal if you want to.</p>
-                @foreach (var (text, cmd) in Commands) { <div class="cmd"><div class="grow"><div>@text</div><code>@cmd</code></div><button class="btn small" @onclick="() => Copy(cmd)"><Icon Name="@(_copied == cmd ? "check" : "copy")" />@(_copied == cmd ? "Copied" : "Copy")</button></div> }
+                @foreach (var (text, cmd) in commands.Where(c => c.Text is not null).Select(c => (c.Label, c.Text!))) { <div class="cmd"><div class="grow"><div>@text</div><code>@cmd</code></div><button class="btn small" @onclick="() => Copy(cmd)"><Icon Name="@(_copied == cmd ? "check" : "copy")" />@(_copied == cmd ? "Copied" : "Copy")</button></div> }
             </div>
         }
     </div>;
@@ -140,27 +140,6 @@
             if (local > 0) return ("critical", ItemText.Count(local, "commit") + " only on this computer", "The branch is not merged into " + (Local ?? "a local branch") + " and " + (local == b!.Ahead ? "is not pushed." : "is pushed only in part."));
             if (b is { HasOpenWork: true, Merge: not MergeState.Checking }) return ("warning", "Not merged into " + (Local ?? "a local branch"), "All commits are pushed, thus a copy is on the server.");
             return null;
-        }
-    }
-
-    List<(string, string)> Commands
-    {
-        get
-        {
-            var l = new List<(string, string)>();
-            var main = _d!.Repo.Snapshot.Path; var b = _d.Branch; var w = _d.Worktree;
-            if (_d.Stash is { } s) { l.Add(("Show the stash", GitCommands.ShowStash(main, s.Index))); return l; }
-            if (_d.Hidden is { } h) { l.Add(("Make a branch from it", GitCommands.BranchFromCommit(main, "rescue/" + h.Oid[..8], h.Oid))); return l; }
-            if (w is { Dirty: true }) l.Add(("See the uncommitted files", GitCommands.Status(w.Path)));
-            if (w is { Detached: true, UniqueCommits: > 0 }) l.Add(("Keep the commits on a branch", GitCommands.BranchFromCommit(main, "rescue/" + w.Head[..8], w.Head)));
-            if (b is { HasOpenWork: true } && Local is not null) { l.Add(("See what the branch adds", GitCommands.Diff(main, Local, b.Name))); if (ItemText.OwnUnpushed(b) > 0 && _d.Repo.Snapshot.RemoteUrl is not null) l.Add(("Push the branch", GitCommands.Push(w is { Exists: true } ? w.Path : main, b.Name))); }
-            if (w is { Exists: false }) l.Add(("Remove the entries of missing folders", GitCommands.PruneWorktrees(main)));
-            if (b is { IsMerged: true } or { Merge: MergeState.NoCommits })
-            {
-                if (w is { Exists: true, IsMain: false, Dirty: false }) l.Add(("Remove the worktree", GitCommands.RemoveWorktree(main, w.Path)));
-                if (w is not { Dirty: true } and not { IsMain: true }) l.Add(("Delete the branch", b.Merge is MergeState.Merged or MergeState.NoCommits ? GitCommands.DeleteBranch(main, b.Name) : GitCommands.ForceDeleteBranch(main, b.Name)));
-            }
-            return l;
         }
     }
 

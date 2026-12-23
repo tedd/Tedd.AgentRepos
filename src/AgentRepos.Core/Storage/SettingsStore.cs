@@ -21,6 +21,8 @@ public sealed class SettingsStore
 
     public event Action<AppSettings, AppSettings>? Changed;
     public AppSettings Current => _current;
+    /// <summary>The settings are in use, but the file could not be written. Null when it is up to date.</summary>
+    public string? SaveProblem { get; private set; }
 
     public SettingsStore(string file)
     {

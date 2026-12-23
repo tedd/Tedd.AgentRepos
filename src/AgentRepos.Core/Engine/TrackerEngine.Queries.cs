@@ -170,23 +170,3 @@ public sealed partial class TrackerEngine
     static bool SameRepository(PullRequestRow p, RepoSnapshot s) =>
         p.Repository is null || IndexStore.UrlKey(s.RemoteUrl) is not { } u || u.EndsWith("/" + p.Repository.ToLowerInvariant(), StringComparison.Ordinal);
 }
-
-/// <summary>Commands that the user can copy. The app itself never changes a repository.</summary>
-public static class GitCommands
-{
-    /// <summary>One argument in single quotes. PowerShell and bash both treat the content as plain text.</summary>
-    public static string Quote(string s) => s.Length > 0 && s.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '-' or '_' or '.') && s[0] != '-' ? s : "'" + s.Replace("'", "''") + "'";
-    static string In(string path) => "git -C " + Quote(path);
-
-    public static string Status(string path) => In(path) + " status";
-    public static string Switch(string path, string branch) => In(path) + " switch " + Quote(branch);
-    public static string Push(string path, string branch) => In(path) + " push -u origin " + Quote(branch);
-    public static string Diff(string path, string into, string branch) => In(path) + " diff " + Quote(into + "..." + branch);
-    public static string DeleteBranch(string path, string branch) => In(path) + " branch -d " + Quote(branch);
-    /// <summary>For squash and rebase merges, where "-d" refuses.</summary>
-    public static string ForceDeleteBranch(string path, string branch) => In(path) + " branch -D " + Quote(branch);
-    public static string RemoveWorktree(string mainPath, string path) => In(mainPath) + " worktree remove " + Quote(path);
-    public static string PruneWorktrees(string mainPath) => In(mainPath) + " worktree prune -v";
-    public static string BranchFromCommit(string mainPath, string name, string oid) => In(mainPath) + " branch " + Quote(name) + " " + oid;
-    public static string ShowStash(string mainPath, int index) => In(mainPath) + " stash show -p " + Quote("stash@{" + index + "}");
-}

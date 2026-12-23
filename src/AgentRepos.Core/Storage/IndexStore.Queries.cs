@@ -137,8 +137,10 @@ public sealed partial class IndexStore : IMergeCache, IMonitorState
     /// Full-text search in user and agent messages. All words must occur; the last characters of a word can be missing.
     /// Text in double quotes is searched as a phrase.
     /// </summary>
-    public IReadOnlyList<SearchHit> Search(string text, ConversationFilter filter, int limit, bool newestFirst = true)
+    /// <exception cref="OperationCanceledException">The user typed on, so nobody waits for this result.</exception>
+    public IReadOnlyList<SearchHit> Search(string text, ConversationFilter filter, int limit, bool newestFirst = true, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var q = ToFtsQuery(text);
         if (q is null) return [];
         return Read(c =>
@@ -274,26 +276,44 @@ public sealed partial class IndexStore : IMergeCache, IMonitorState
     public IReadOnlyDictionary<string, TodoMark> GetTodoMarks() => Read(c =>
         Query(c, "SELECT repo_id, item_key, fingerprint, state, until_ms FROM todo_mark", r => (Key: r.GetString(0) + "|" + r.GetString(1), Mark: new TodoMark(r.GetString(2), (TodoState)r.GetInt32(3), Time(r, 4)))).ToDictionary(x => x.Key, x => x.Mark));
 
-    public void SetTodoMark(string repoId, string itemKey, TodoMark? mark) => Write(c =>
+    public void SetTodoMark(string repoId, string itemKey, TodoMark? mark) => SetTodoMarks([(repoId, itemKey, mark)]);
+
+    /// <summary>All marks in one transaction.</summary>
+    public void SetTodoMarks(IReadOnlyCollection<(string RepoId, string ItemKey, TodoMark? Mark)> marks) => Write(c => { foreach (var (repoId, itemKey, mark) in marks) SetTodoMark(c, repoId, itemKey, mark); });
+
+    static void SetTodoMark(SqliteConnection c, string repoId, string itemKey, TodoMark? mark)
     {
         if (mark is null || mark.State == TodoState.Open) Exec(c, "DELETE FROM todo_mark WHERE repo_id=$r AND item_key=$k", ("$r", repoId), ("$k", itemKey));
         else Exec(c, "INSERT INTO todo_mark VALUES($r,$k,$f,$s,$u) ON CONFLICT DO UPDATE SET fingerprint=excluded.fingerprint, state=excluded.state, until_ms=excluded.until_ms",
             ("$r", repoId), ("$k", itemKey), ("$f", mark.Fingerprint), ("$s", (int)mark.State), ("$u", Ms(mark.SnoozedUntil)));
-    });
+    }
 
     // ---------- merge cache and journal positions ----------
 
-    static MergeVerdict MapVerdict(SqliteDataReader r) => new((MergeState)r.GetInt32(0), Str(r, 1), r.IsDBNull(2) ? null : r.GetInt32(2) != 0);
+    static MergeVerdict MapVerdict(SqliteDataReader r) => new((MergeState)r.GetInt32(0), Str(r, 1), r.IsDBNull(2) ? null : r.GetInt32(2) != 0, Str(r, 3));
 
     MergeVerdict? IMergeCache.Get(string key, string tip, string baseTip) => Read(c =>
-        Query(c, "SELECT state, merged_commit, conflicts FROM merge_verdict WHERE repo_key=$r AND tip=$t AND base=$b", MapVerdict, ("$r", key), ("$t", tip), ("$b", baseTip)).FirstOrDefault());
+        Query(c, "SELECT state, merged_commit, conflicts, basis FROM merge_verdict WHERE repo_key=$r AND tip=$t AND base=$b", MapVerdict, ("$r", key), ("$t", tip), ("$b", baseTip)).FirstOrDefault());
 
     MergeVerdict? IMergeCache.GetMergedBefore(string key, string tip) => Read(c =>
-        Query(c, $"SELECT state, merged_commit, conflicts FROM merge_verdict WHERE repo_key=$r AND tip=$t AND state IN ({(int)MergeState.Merged},{(int)MergeState.MergedByRebase},{(int)MergeState.MergedBySquash},{(int)MergeState.MergedEarlier}) ORDER BY at_ms DESC LIMIT 1", MapVerdict, ("$r", key), ("$t", tip)).FirstOrDefault());
+        Query(c, $"SELECT state, merged_commit, conflicts, basis FROM merge_verdict WHERE repo_key=$r AND tip=$t AND state IN ({(int)MergeState.Merged},{(int)MergeState.MergedByRebase},{(int)MergeState.MergedBySquash},{(int)MergeState.MergedEarlier}) ORDER BY at_ms DESC LIMIT 1", MapVerdict, ("$r", key), ("$t", tip)).FirstOrDefault());
 
     void IMergeCache.Set(string key, string tip, string baseTip, MergeVerdict v) => Write(c =>
-        Exec(c, "INSERT INTO merge_verdict VALUES($r,$t,$b,$s,$m,$c,$n) ON CONFLICT DO UPDATE SET state=excluded.state, merged_commit=excluded.merged_commit, conflicts=excluded.conflicts, at_ms=excluded.at_ms",
-            ("$r", key), ("$t", tip), ("$b", baseTip), ("$s", (int)v.State), ("$m", v.MergedCommit), ("$c", v.Conflicts is { } x ? (x ? 1 : 0) : null), ("$n", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())));
+        Exec(c, "INSERT INTO merge_verdict VALUES($r,$t,$b,$s,$m,$c,$n,$x) ON CONFLICT DO UPDATE SET state=excluded.state, merged_commit=excluded.merged_commit, conflicts=excluded.conflicts, at_ms=excluded.at_ms, basis=excluded.basis",
+            ("$r", key), ("$t", tip), ("$b", baseTip), ("$s", (int)v.State), ("$m", v.MergedCommit), ("$c", v.Conflicts is { } x ? (x ? 1 : 0) : null), ("$n", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), ("$x", v.Basis)));
+
+    (string BaseTip, MergeVerdict Verdict)? IMergeCache.GetOpenBefore(string key, string tip) => Read(c =>
+        Query(c, $"SELECT state, merged_commit, conflicts, basis, base FROM merge_verdict WHERE repo_key=$r AND tip=$t AND state={(int)MergeState.NotMerged} AND basis IS NOT NULL ORDER BY at_ms DESC LIMIT 1",
+            r => ((string, MergeVerdict)?)(r.GetString(4), MapVerdict(r)), ("$r", key), ("$t", tip)).FirstOrDefault());
+
+    void IMergeCache.Prune(string key, IReadOnlyCollection<string> tips, IReadOnlyCollection<string> baseTips) => Write(c =>
+    {
+        var merged = $"{(int)MergeState.Merged},{(int)MergeState.MergedByRebase},{(int)MergeState.MergedBySquash},{(int)MergeState.MergedEarlier}";
+        Exec(c, $"""
+            DELETE FROM merge_verdict WHERE repo_key=$r AND (tip NOT IN (SELECT value FROM json_each($t)) OR base NOT IN (SELECT value FROM json_each($b))
+              AND at_ms<(SELECT max(n.at_ms) FROM merge_verdict n WHERE n.repo_key=merge_verdict.repo_key AND n.tip=merge_verdict.tip AND (n.state IN ({merged}))=(merge_verdict.state IN ({merged}))))
+            """, ("$r", key), ("$t", System.Text.Json.JsonSerializer.Serialize(tips)), ("$b", System.Text.Json.JsonSerializer.Serialize(baseTips)));
+    });
 
     string? IMonitorState.Load(string volume) => GetValue("journal:" + volume);
     void IMonitorState.Save(string volume, string position) => SetValue("journal:" + volume, position);

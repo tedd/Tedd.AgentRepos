@@ -4,7 +4,7 @@ using AgentRepos.Core.Git;
 namespace AgentRepos.Core.Monitoring;
 
 /// <param name="Worktrees">Admin id (empty = main checkout) and path of every worktree whose folder exists.</param>
-/// <param name="TrackedNoise">Folders with a "noise" name (bin, obj, ...) that contain tracked files, relative to the worktree.</param>
+/// <param name="TrackedNoise">Names of "noise" folders (bin, obj, ...) that hold tracked files here, from <see cref="IRepoReader.FindTrackedNoiseAsync"/>. These are not ignored.</param>
 public sealed record RepoTarget(string RepoId, string CommonDir, IReadOnlyList<(string Id, string Path)> Worktrees, IReadOnlyList<string> TrackedNoise);
 
 public sealed record AgentTarget(string AgentId, IReadOnlyList<AgentWatch> Watches, IReadOnlyList<string> PolledFiles);
@@ -19,6 +19,12 @@ public sealed record AgentChange(string AgentId, bool Full, IReadOnlyCollection<
 
 /// <param name="Method">"Change journal" or "File watcher".</param>
 public sealed record VolumeStatus(string Volume, string Method, string? Problem);
+
+/// <summary>Folder names whose content git usually ignores. Changes below them are dropped before any git process starts.</summary>
+public static class NoiseFolders
+{
+    public static readonly IReadOnlyList<string> Default = ["node_modules", "bin", "obj", ".vs", ".idea", "__pycache__", ".pytest_cache", ".mypy_cache", ".venv", "venv", ".gradle", ".next", ".nuxt", ".turbo", ".cache", "TestResults", "BenchmarkDotNet.Artifacts"];
+}
 
 /// <summary>Keeps the journal position of each volume between two runs of the app.</summary>
 public interface IMonitorState

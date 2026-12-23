@@ -83,7 +83,11 @@ public sealed class ReadOnlyTests : IDisposable
 
     /// <summary>Folders too: a temporary file changes the time of its folder.</summary>
     static List<string> List(params string[] roots) => roots.SelectMany(root => new DirectoryInfo(root).EnumerateFileSystemInfos("*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0 }).Append(new DirectoryInfo(root)))
-        .Select(e => $"{e.FullName}|{(e as FileInfo)?.Length}|{e.LastWriteTimeUtc.Ticks}|{e.CreationTimeUtc.Ticks}|{e.Attributes}").Order(StringComparer.Ordinal).ToList();
+        .Select(e =>
+        {
+            e.Refresh(); // the list of a folder can have an old time for its subfolders
+            return $"{e.FullName}|{(e as FileInfo)?.Length}|{e.LastWriteTimeUtc.Ticks}|{e.CreationTimeUtc.Ticks}|{e.Attributes}";
+        }).Order(StringComparer.Ordinal).ToList();
 
     [Theory] [InlineData("files")] [InlineData("reftable")]
     public async Task Nothing_in_a_repository_changes(string format)
@@ -97,7 +101,10 @@ public sealed class ReadOnlyTests : IDisposable
         // The index has other times now. A plain "git status" would write the index.
         foreach (var f in (string[])[Path.Combine(r.Path, "a.txt"), _dir["wt/a.txt"]]) File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddSeconds(-30));
 
-        var before = List(r.Path, _dir["wt"], _dir["det"], _dir["origin.git"]);
+        // Windows can finish the changes of the commands above some time later (a file that a virus scanner still reads is deleted when it is closed)
+        List<string> before; int waits = 0;
+        do { before = List(r.Path, _dir["wt"], _dir["det"], _dir["origin.git"]); await Task.Delay(3000, Ct); waits++; } while (waits < 10 && !before.SequenceEqual(List(r.Path, _dir["wt"], _dir["det"], _dir["origin.git"])));
+        TestContext.Current.SendDiagnosticMessage($"{format}: stable after {waits} looks");
         var reader = GitRepo.Reader(_dir, out var git); var calls = new System.Collections.Concurrent.ConcurrentQueue<string>(); git.Started = a => calls.Enqueue(a[0]);
         var cache = new MemoryCache(); var config = r.Config();
         await reader.IdentifyAsync(_dir["wt"], Ct);
@@ -108,7 +115,9 @@ public sealed class ReadOnlyTests : IDisposable
         await reader.ReadOpenCommitsAsync(s, Ct); await reader.ReadCommitsAsync(s, s.Branches[0].Tip, 10, Ct);
         await reader.FindRepositoriesAsync(_dir.Path, 3, Ct); await reader.FindTrackedNoiseAsync(r.Path, NoiseFolders.Default, Ct); reader.FindOrphans([(_dir.Path, null)], Ct);
         Assert.Contains("merge-tree", calls); Assert.Contains("status", calls);
-        Assert.Equal(before, List(r.Path, _dir["wt"], _dir["det"], _dir["origin.git"]));
+        var after = List(r.Path, _dir["wt"], _dir["det"], _dir["origin.git"]);
+        var changes = string.Join("\n", before.Except(after).Select(e => "before " + e).Concat(after.Except(before).Select(e => "after " + e)).Select(e => e.Replace(_dir.Path, "")));
+        Assert.True(changes.Length == 0, changes);
 
         // Proof that the test can fail
         r.Run("status");

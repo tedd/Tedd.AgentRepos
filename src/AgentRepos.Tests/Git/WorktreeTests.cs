@@ -97,13 +97,13 @@ public sealed class WorktreeTests : IDisposable
         _repo.Write("c.txt", "2\n");
         _repo.Run("mv", "old name.txt", "new name.txt");
         _repo.Write("added.txt", "1"); _repo.Run("add", "added.txt");
-        _repo.Write("folder/deep/x.txt", "1"); _repo.Write("? strange 1.txt", "1".PadLeft(3));
+        _repo.Write("folder/deep/x.txt", "1"); _repo.Write("1 .D strange.txt", "1");
         var newest = new DateTime(2030, 1, 2, 3, 4, 5, DateTimeKind.Utc);
         File.SetLastWriteTimeUtc(Path.Combine(_repo.Path, "folder/deep/x.txt"), newest);
         _repo.Write("folder/bin/out.dll", "1"); File.SetLastWriteTimeUtc(Path.Combine(_repo.Path, "folder/bin/out.dll"), newest.AddYears(1)); // build output is not work
         var work = (await Read())[""].Work!;
-        Assert.Equal([("a.txt", 'M'), ("added.txt", 'A'), ("b.txt", 'D'), ("c.txt", 'M'), ("folder/", '?'), ("new name.txt", 'R'), ("strange 1.txt", '?')],
-            work.Files.Select(f => (f.Path.TrimStart('?', ' '), f.Status)).OrderBy(f => f.Item1, StringComparer.Ordinal));
+        Assert.Equal([("1 .D strange.txt", '?'), ("a.txt", 'M'), ("added.txt", 'A'), ("b.txt", 'D'), ("c.txt", 'M'), ("folder/", '?'), ("new name.txt", 'R')],
+            work.Files.Select(f => (f.Path, f.Status)).OrderBy(f => f.Path, StringComparer.Ordinal));
         Assert.Equal((3, 2, 1, 2, 0, 7), (work.Staged, work.Modified, work.Deleted, work.Untracked, work.Conflicted, work.Total));
         Assert.Equal(new DateTimeOffset(newest), work.NewestChange);
         Assert.Null(work.Files.Single(f => f.Status == 'D').WrittenAt);
@@ -132,9 +132,11 @@ public sealed class WorktreeTests : IDisposable
     {
         _repo.Run("worktree", "add", "-q", "-b", "in", ".claude/worktrees/In-1");
         Assert.False((await Read())[""].Dirty);
-        _repo.Write(".claude/notes.txt", "1");
+        var notes = _repo.Write(".claude/notes.txt", "1");
+        File.SetLastWriteTimeUtc(Path.Combine(_repo.Path, ".claude/worktrees/In-1/a.txt"), DateTime.UtcNow.AddDays(9));
         var w = await Read();
-        Assert.Equal([".claude/notes.txt"], w[""].Work!.Files.Select(f => f.Path));
+        var f = Assert.Single(w[""].Work!.Files);
+        Assert.Equal((".claude/", '?', new DateTimeOffset(File.GetLastWriteTimeUtc(notes))), (f.Path, f.Status, f.WrittenAt));
         Assert.False(w["In-1"].Dirty);
     }
 

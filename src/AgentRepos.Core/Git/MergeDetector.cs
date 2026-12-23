@@ -115,10 +115,12 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
         for (int i = 0; i < baseLog.Count; i++) foreach (var f in baseLog[i].Files) if (wanted.Contains(f)) (byFile.TryGetValue(f, out var l) ? l : byFile[f] = []).Add(i);
         var plan = open.Select(o => (o.Tip, o.Files, Candidates: Candidates(o.Files, baseLog, byFile))).ToList();
 
-        // 3. All merges in a few processes. merge-tree writes trees and blobs: they go to a folder of the app.
+        // 3. All merges in a few processes. merge-tree writes trees and blobs: they go to a folder of the app. It also updates the
+        // write time of objects that exist already in the repository, so it must run without the right to write there.
         var scratch = Path.Combine(scratchFolder, "merge-" + Guid.NewGuid().ToString("N")[..12]);
         CleanUp();
-        Directory.CreateDirectory(scratch);
+        Directory.CreateDirectory(scratchFolder);
+        LowIntegrityProcess.CreateWritableFolder(scratch);
         try
         {
             var env = new Dictionary<string, string>
@@ -207,7 +209,7 @@ internal sealed class MergeDetector(GitRunner git, string scratchFolder)
             var input = string.Concat(pairs.Skip(start).Take(slow ? 1 : int.MaxValue).Select(p => p.Ours + " " + p.Theirs + "\n"));
             // --name-only --no-messages: record = "1|0" NUL tree NUL { conflicted-path NUL } NUL
             GitResult r;
-            try { r = await git.RunAsync(workDir, ["merge-tree", "--write-tree", "--stdin", "--name-only", "--no-messages"], input, env, true, slow ? StepTimeout : MergeTimeout, ct).ConfigureAwait(false); }
+            try { r = await git.RunAsync(workDir, ["merge-tree", "--write-tree", "--stdin", "--name-only", "--no-messages"], input, env, true, slow ? StepTimeout : MergeTimeout, lowIntegrity: true, ct).ConfigureAwait(false); }
             catch (TimeoutException) { if (slow) { list.Add((false, false, "")); start++; } slow = true; continue; }
             int done = Parse(r.Out, list);
             start += done;

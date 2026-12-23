@@ -75,28 +75,32 @@ public sealed class GitRunner
     /// <summary>As <see cref="RunAsync"/>, but an exit code other than 0 throws <see cref="GitFailedException"/>.</summary>
     public async Task<string> ReadAsync(string workDir, IReadOnlyList<string> args, string? stdin = null, bool background = false, CancellationToken ct = default)
     {
-        var r = await RunAsync(workDir, args, stdin, null, background, null, ct).ConfigureAwait(false);
+        var r = await RunAsync(workDir, args, stdin, null, background, ct: ct).ConfigureAwait(false);
         return r.Ok ? r.Out : throw new GitFailedException(r.ExitCode, r.Err.Trim() is { Length: > 0 } e ? e : $"git {args[0]} ended with code {r.ExitCode}.");
     }
 
     /// <param name="background">Lower priority and a smaller share of the processes.</param>
     /// <param name="timeout">Counts from the start of the process, not from the start of the wait for a free slot.</param>
+    /// <param name="lowIntegrity">
+    /// For the one command that writes: Windows refuses each write outside of the folders from <see cref="LowIntegrityProcess.CreateWritableFolder"/>.
+    /// The arguments must not have spaces.
+    /// </param>
     /// <exception cref="TimeoutException">The process was stopped.</exception>
     public async Task<GitResult> RunAsync(string workDir, IReadOnlyList<string> args, string? stdin = null, IReadOnlyDictionary<string, string>? env = null,
-        bool background = false, TimeSpan? timeout = null, CancellationToken ct = default)
+        bool background = false, TimeSpan? timeout = null, bool lowIntegrity = false, CancellationToken ct = default)
     {
         var exe = GitExe ?? throw new GitMissingException("Git is not installed, or git.exe is not on the PATH.");
         if (background) await BackgroundSlots.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             await Slots.WaitAsync(ct).ConfigureAwait(false);
-            try { return await RunOneAsync(exe, workDir, args, stdin, env, background, timeout ?? DefaultTimeout, ct).ConfigureAwait(false); }
+            try { return await RunOneAsync(exe, workDir, args, stdin, env, background, timeout ?? DefaultTimeout, lowIntegrity, ct).ConfigureAwait(false); }
             finally { Slots.Release(); }
         }
         finally { if (background) BackgroundSlots.Release(); }
     }
 
-    async Task<GitResult> RunOneAsync(string exe, string workDir, IReadOnlyList<string> args, string? stdin, IReadOnlyDictionary<string, string>? env, bool background, TimeSpan timeout, CancellationToken ct)
+    async Task<GitResult> RunOneAsync(string exe, string workDir, IReadOnlyList<string> args, string? stdin, IReadOnlyDictionary<string, string>? env, bool background, TimeSpan timeout, bool lowIntegrity, CancellationToken ct)
     {
         // Process.Start gives the same error for a missing folder and a missing program
         if (!Directory.Exists(workDir)) throw new DirectoryNotFoundException("The folder does not exist: " + workDir);
@@ -126,20 +130,25 @@ public sealed class GitRunner
         if (env is not null) foreach (var (k, v) in env) e[k] = v;
 
         Started?.Invoke(args);
-        Process p;
-        try { p = Process.Start(psi) ?? throw new GitMissingException("Git did not start."); }
+        LowIntegrityProcess.Child child;
+        try
+        {
+            if (lowIntegrity) child = LowIntegrityProcess.Start(psi, background);
+            else { var started = Process.Start(psi) ?? throw new GitMissingException("Git did not start."); child = new(started, started.StandardInput, started.StandardOutput, started.StandardError); }
+        }
         catch (Win32Exception x) { throw new GitMissingException("Git cannot be started: " + x.Message); }
-        using var _ = p;
+        var p = child.Process;
+        using var input = child.In; using var output = child.Out; using var errors = child.Err; using var _ = p;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         stop.CancelAfter(timeout);
         await using var kill = stop.Token.UnsafeRegister(static o => Kill((Process)o!), p);
         if (background) try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception x) when (x is InvalidOperationException or Win32Exception) { } // it has already ended
-        var o = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var r = p.StandardError.ReadToEndAsync(CancellationToken.None);
+        var o = output.ReadToEndAsync(CancellationToken.None);
+        var r = errors.ReadToEndAsync(CancellationToken.None);
         try
         {
-            if (stdin is not null) await p.StandardInput.WriteAsync(stdin.AsMemory(), stop.Token).ConfigureAwait(false);
-            p.StandardInput.Close();
+            if (stdin is not null) await input.WriteAsync(stdin.AsMemory(), stop.Token).ConfigureAwait(false);
+            input.Close();
         }
         catch (IOException) { } // git ended before it read all of its input: the exit code tells the reason
         catch (OperationCanceledException) { }

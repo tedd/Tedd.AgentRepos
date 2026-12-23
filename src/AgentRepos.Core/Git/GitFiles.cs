@@ -321,9 +321,10 @@ internal static partial class GitFiles
         DateTime newest = default;
         var todo = new Queue<DirectoryInfo>(); todo.Enqueue(new(folder));
         var options = new EnumerationOptions { IgnoreInaccessible = true, AttributesToSkip = 0 };
-        while (limit > 0 && todo.TryDequeue(out var d))
+        for (bool top = true; limit > 0 && todo.TryDequeue(out var d); top = false)
             try
             {
+                if (!top && Path.Exists(Path.Combine(d.FullName, ".git"))) continue; // another worktree or repository: not the work of this one
                 foreach (var e in d.EnumerateFileSystemInfos("*", options))
                 {
                     if (--limit < 0) break;

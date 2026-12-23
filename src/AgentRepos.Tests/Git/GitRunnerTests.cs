@@ -68,6 +68,21 @@ public sealed class GitRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_process_that_may_write_only_to_one_folder()
+    {
+        var repo = new GitRepo(_dir); repo.Commit("one", ("a.txt", "text"));
+        LowIntegrityProcess.CreateWritableFolder(_dir["scratch"]);
+        Task<GitResult> Run(string? input, params string[] args) => new GitRunner().RunAsync(repo.Path, args, input, lowIntegrity: true, ct: Ct);
+        Assert.Equal((0, "text"), (await Run(null, "cat-file", "blob", "HEAD:a.txt") is var r ? (r.ExitCode, r.Out) : default));
+        Assert.Equal(repo.Run("rev-parse", "HEAD:a.txt"), (await Run("text", "hash-object", "--stdin")).Out.TrimEnd());
+        foreach (var write in (string[][])[["branch", "new"], ["hash-object", "-w", "--stdin"], ["config", "a.b", "c"], ["init", "-q", "../elsewhere"]]) Assert.NotEqual(0, (await Run("new text", write)).ExitCode);
+        Assert.Equal("", repo.Run("branch", "--list", "new"));
+        Assert.False(Directory.Exists(_dir["elsewhere"]));
+        Assert.Equal(0, (await Run(null, "init", "-q", "../scratch/inner/repo")).ExitCode);
+        Assert.True(File.Exists(_dir["scratch/inner/repo/.git/HEAD"]));
+    }
+
+    [Fact]
     public async Task A_missing_folder_is_not_reported_as_missing_git() =>
         await Assert.ThrowsAsync<DirectoryNotFoundException>(() => new GitRunner().RunAsync(_dir["nothing"], ["status"], ct: Ct));
 

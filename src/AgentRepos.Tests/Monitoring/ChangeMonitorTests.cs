@@ -234,7 +234,7 @@ public sealed class ChangeMonitorTests : IDisposable
         var before = File.GetLastWriteTimeUtc(_dir["agent/state.db-shm"]);
         for (int i = 0; i < 2; i++)
         {
-            Assert.Equal(1L, Core.Agents.ForeignDb.Read(_dir["agent/state.db"], db => { using var c = db.CreateCommand(); c.CommandText = "select count(*) from t"; return (long)c.ExecuteScalar()!; }));
+            using (var db = Core.Agents.ForeignDb.Open(_dir["agent/state.db"], shared: true)) using (var c = db.CreateCommand()) { c.CommandText = "select count(*) from t"; Assert.Equal(1L, c.ExecuteScalar()); }
             Assert.Empty((await m.TakeAsync()).Agents);
         }
         Assert.NotEqual(before, File.GetLastWriteTimeUtc(_dir["agent/state.db-shm"])); // the trap is real: the read did write

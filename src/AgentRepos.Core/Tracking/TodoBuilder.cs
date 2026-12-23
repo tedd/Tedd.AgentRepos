@@ -90,7 +90,8 @@ public static class TodoBuilder
                 Worktree(r, w, b, primary, () => (b?.IsLocalBranch == true ? null : w.Branch) ?? (titles ??= ItemText.WorktreeTitles(s)).GetValueOrDefault(w.Id) ?? w.Id);
                 if (w is { Exists: true, Dirty: true, Branch: { } name } && b?.DroppedTip is null) told.Add(name);
             }
-            foreach (var b in s.Branches) if (!told.Contains(b.Name)) Branch(r, b, b.WorktreeId is null ? null : worktrees.GetValueOrDefault(b.WorktreeId), primary);
+            var tips = s.Branches.ToLookup(b => b.Tip, b => b.Name, StringComparer.Ordinal);
+            foreach (var b in s.Branches) if (!told.Contains(b.Name)) Branch(r, b, b.WorktreeId is null ? null : worktrees.GetValueOrDefault(b.WorktreeId), primary, tips[b.Tip].FirstOrDefault(n => n != b.Name));
             foreach (var x in s.Stashes)
                 Add(r, ItemKeys.Stash(x.Oid), TodoKind.Stash, x.Message.Length > 0 ? ItemText.Cut(x.Message, 100) : "stash@{" + x.Index.ToString(CultureInfo.InvariantCulture) + "}",
                     "A stash" + (x.Branch is null ? "" : " of the branch " + x.Branch) + ". It was made " + ItemText.Age(x.At, _now) + ". Only this computer has it, and dropping it is final.",
@@ -190,7 +191,8 @@ public static class TodoBuilder
             }
         }
 
-        void Branch(RepoView r, BranchInfo b, WorktreeInfo? w, string? primary)
+        /// <param name="twin">Another branch with the same last commit.</param>
+        void Branch(RepoView r, BranchInfo b, WorktreeInfo? w, string? primary, string? twin)
         {
             var a = r.For(b.Key);
             var live = w is { Exists: true } ? _liveAt.GetValueOrDefault(PathNorm.Key(w.Path)) : null;
@@ -221,14 +223,17 @@ public static class TodoBuilder
             string into = primary is null ? "" : " into " + primary;
             var why = new StringBuilder();
             if (local == 0)
-                why.Append(ItemText.Count(all, "commit")).Append(all == 1 ? " is" : " are").Append(" pushed, but not merged").Append(into).Append('.');
+                why.Append(ItemText.Count(all, "commit")).Append(all == 1 ? " was pushed, but is" : " were pushed, but are").Append(" not merged").Append(into).Append('.');
             else if (local < all)
                 why.Append(ItemText.Count(all, "commit")).Append(" are not merged, and ").Append(local.ToString(CultureInfo.InvariantCulture)).Append(" of them ").Append(local == 1 ? "is" : "are").Append(" only on this computer.");
             else
                 why.Append(ItemText.Count(local, "commit")).Append(", not merged and only on this computer.");
             if (b.TipDate is not null) why.Append(" The last commit was ").Append(ItemText.Age(b.TipDate, _now)).Append('.');
-            if (local > 0) why.Append(" Deleting the branch destroys ").Append(local == 1 ? "it." : "them.");
-            else why.Append(" The remote has a copy").Append(r.Snapshot.RemoteStateAsOf is { } f ? ", as of the last fetch " + ItemText.Age(f, _now) + "." : ".");
+            if (local > 0 && twin is not null) why.Append(" The branch ").Append(twin).Append(" has the same last commit.");
+            // A branch that starts on this one also has the commits, and the snapshot does not tell that.
+            else if (local > 0) why.Append(" Deleting the branch destroys ").Append(local == 1 ? "it, if no other branch or tag has it." : "them, if no other branch or tag has them.");
+            // Not the time of the last fetch: a fetch keeps the copy here when the branch is deleted on the server.
+            else why.Append(b.RemoteCopyAt is { } copied ? " The branch was pushed or fetched last on " + ItemText.Date(copied) + "." : "").Append(" The app does not know if the server still has ").Append(all == 1 ? "it." : "them.");
             if (b.UpstreamGone && local > 0) why.Append(" Its branch on the remote was deleted.");
             if (b.Merge == MergeState.Unrelated) why.Append(" It has no common history with ").Append(primary ?? "the local branches").Append('.');
             else if (b.Conflicts == true) why.Append(" Merging it").Append(into).Append(" gives conflicts.");

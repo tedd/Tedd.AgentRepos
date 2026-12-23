@@ -44,7 +44,7 @@ public static class ItemText
     public static string BranchState(BranchInfo b, string? primary = null)
     {
         string into = (b.MergedInto ?? primary) is { Length: > 0 } m ? " into " + m : "";
-        return b.Merge switch
+        return (b.Merge switch
         {
             MergeState.Checking => "Checking if it is merged",
             MergeState.Integration => "Local branch",
@@ -55,7 +55,7 @@ public static class ItemText
             MergeState.NoCommits => "No own commits",
             MergeState.Unrelated => "No common history with " + (primary ?? "the local branches") + ", " + CommitState(b),
             _ => "Not merged, " + CommitState(b) + (b.Conflicts == true ? ", conflicts with " + (primary ?? "the local branch") : "")
-        };
+        }) + (b.DroppedTip is null ? "" : ", a reset removed " + Count(Math.Max(1, b.DroppedCommits), "commit"));
     }
 
     static string CommitState(BranchInfo b)

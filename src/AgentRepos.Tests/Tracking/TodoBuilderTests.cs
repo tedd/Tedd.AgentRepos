@@ -45,7 +45,15 @@ public sealed class TodoBuilderTests
         // The same with a clean worktree: the branch is the item.
         i = Assert.Single(Build(Repo([B("feat/x", MergeState.NotMerged, 3, 3, worktree: "w")], [Home(), W("w", "feat/x")])));
         Assert.Equal((TodoKind.BranchUnpushed, "branch:feat/x", @"D:\work\w\App"), (i.Kind, i.ItemKey, i.Path));
-        Assert.Equal("3 commits, not merged and only on this computer. The last commit was 12 days ago. Deleting the branch destroys them.", i.Why);
+        Assert.Equal("3 commits, not merged and only on this computer. The last commit was 12 days ago. Deleting the branch destroys them, if no other branch or tag has them.", i.Why);
+    }
+
+    [Fact]
+    public void Branch_with_a_twin_is_not_the_only_place_of_its_commits()
+    {
+        var items = Build(Repo([B("one", MergeState.NotMerged, 1, 1), B("two", MergeState.NotMerged, 1, 1) with { Tip = "t-one" }], [Home()]));
+        Assert.Equal(["The branch two has the same last commit.", "The branch one has the same last commit."], items.OrderBy(i => i.Title).Select(i => i.Why[(i.Why.LastIndexOf(". ", StringComparison.Ordinal) + 2)..]));
+        Assert.All(items, i => Assert.DoesNotContain("destroys", i.Why));
     }
 
     [Fact]
@@ -352,11 +360,13 @@ public sealed class TodoBuilderTests
     [Fact]
     public void Pushed_branch_tells_how_old_the_facts_of_the_remote_are()
     {
-        var r = Repo([B("feat/x", MergeState.NotMerged, 5, 0)], [Home()]);
+        // A fetch does not remove a branch that was deleted on the server, so the time of the fetch proves nothing.
+        var r = Repo([B("feat/x", MergeState.NotMerged, 5, 0) with { RemoteCopyAt = Ago(8) }], [Home()]);
         r = r with { Snapshot = r.Snapshot with { RemoteStateAsOf = Ago(3) } };
         var i = Assert.Single(Build(r));
         Assert.Equal((TodoKind.BranchNotMerged, Urgency.NotMerged, 5), (i.Kind, i.Urgency, i.Commits));
-        Assert.Equal("5 commits are pushed, but not merged into main. The last commit was 12 days ago. The remote has a copy, as of the last fetch 3 days ago.", i.Why);
+        Assert.Equal("5 commits were pushed, but are not merged into main. The last commit was 12 days ago. The branch was pushed or fetched last on " + ItemText.Date(Ago(8)) + ". The app does not know if the server still has them.", i.Why);
+        Assert.Equal("1 commit was pushed, but is not merged into main. The last commit was 12 days ago. The app does not know if the server still has it.", Build(Repo([B("feat/x", MergeState.NotMerged, 1, 0)], [Home()])).Single().Why);
         Assert.StartsWith("5 commits are not merged, and 1 of them is only on this computer.", Build(Repo([B("feat/x", MergeState.NotMerged, 5, 1)], [Home()])).Single().Why);
     }
 

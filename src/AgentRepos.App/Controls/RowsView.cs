@@ -8,6 +8,10 @@ namespace AgentRepos.App.Controls;
 /// </summary>
 public sealed class RowsView : CollectionView
 {
+    public static readonly BindableProperty PaddingProperty = BindableProperty.Create(nameof(Padding), typeof(Thickness), typeof(RowsView), default(Thickness));
+
+    /// <summary>Space around the rows. The scroll bar stays at the edge of the list.</summary>
+    public Thickness Padding { get => (Thickness)GetValue(PaddingProperty); set => SetValue(PaddingProperty, value); }
     public event Action<Line>? LineClicked;
 
     public RowsView()
@@ -30,12 +34,19 @@ public sealed class RowsView : CollectionView
         }
     }
 
-    /// <summary>MAUI has only a selection. The control below it has a click, which the keyboard and a screen reader can do too.</summary>
-    internal static void Setup() => CollectionViewHandler2.Mapper.AppendToMapping(nameof(LineClicked), (h, v) =>
+    internal static void Setup()
     {
-        if (v is not RowsView list || h.PlatformView is not Microsoft.UI.Xaml.Controls.ItemsView w || w.IsItemInvokedEnabled) return;
-        w.IsItemInvokedEnabled = true;
-        // The item is a wrapper of MAUI that is not public. Its property "Item" is the line.
-        w.ItemInvoked += (_, e) => { if ((e.InvokedItem as Line ?? e.InvokedItem?.GetType().GetProperty("Item")?.GetValue(e.InvokedItem)) is Line l) list.LineClicked?.Invoke(l); };
-    });
+        // MAUI has only a selection. The control below it has a click, which the keyboard and a screen reader can do too.
+        CollectionViewHandler2.Mapper.AppendToMapping(nameof(LineClicked), (h, v) =>
+        {
+            if (v is not RowsView list || h.PlatformView is not Microsoft.UI.Xaml.Controls.ItemsView w || w.IsItemInvokedEnabled) return;
+            w.IsItemInvokedEnabled = true;
+            // The item is a wrapper of MAUI that is not public. Its property "Item" is the line.
+            w.ItemInvoked += (_, e) => { if ((e.InvokedItem as Line ?? e.InvokedItem?.GetType().GetProperty("Item")?.GetValue(e.InvokedItem)) is Line l) list.LineClicked?.Invoke(l); };
+        });
+        CollectionViewHandler2.Mapper.AppendToMapping(nameof(Padding), (h, v) =>
+        {
+            if (v is RowsView { Padding: var p } && h.PlatformView is Microsoft.UI.Xaml.Controls.ItemsView w) w.Padding = new(p.Left, p.Top, p.Right, p.Bottom);
+        });
+    }
 }

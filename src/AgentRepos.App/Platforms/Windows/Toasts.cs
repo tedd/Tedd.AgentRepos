@@ -29,18 +29,25 @@ static class Toasts
         catch (Exception ex) { Problem = "Windows refused the registration: " + ex.Message; AppLog.Error("toast", ex); }
     }
 
-    public static void UpdateState()
+    /// <summary>The user can switch pop-ups on and off in Windows at any time.</summary>
+    /// <returns>True when <see cref="Problem"/> changed.</returns>
+    public static bool UpdateState()
     {
-        if (!_ready) return;
-        Problem = AppNotificationManager.Default.Setting switch
-        {
-            AppNotificationSetting.Enabled => null,
-            AppNotificationSetting.DisabledForUser => "Pop-ups are off in the Windows settings.",
-            AppNotificationSetting.DisabledForApplication => "Pop-ups of AgentRepos are off in the Windows settings.",
-            AppNotificationSetting.DisabledByGroupPolicy => "A group policy switches pop-ups off.",
-            _ => "Windows does not show pop-ups of this app."
-        };
+        if (!_ready) return false;
+        var before = Problem;
+        try { Problem = ProblemOf(AppNotificationManager.Default.Setting); }
+        catch (Exception ex) { AppLog.Warn("toast", ex.Message); }
+        return Problem != before;
     }
+
+    static string? ProblemOf(AppNotificationSetting s) => s switch
+    {
+        AppNotificationSetting.Enabled => null,
+        AppNotificationSetting.DisabledForUser => "Pop-ups are off in the Windows settings.",
+        AppNotificationSetting.DisabledForApplication => "Pop-ups of AgentRepos are off in the Windows settings.",
+        AppNotificationSetting.DisabledByGroupPolicy => "A group policy switches pop-ups off.",
+        _ => "Windows does not show pop-ups of this app."
+    };
 
     /// <param name="group">A new pop-up with the same group replaces the old one, for example one per repository.</param>
     public static void Show(string title, string text, string? attribution, string route, string group)

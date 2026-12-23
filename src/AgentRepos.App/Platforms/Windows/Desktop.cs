@@ -50,7 +50,12 @@ static class Desktop
         RestorePlacement();
         SetMinimum();
         _app.Changed += (_, _) => SetMinimum(); // the scale changes with the display
-        w.Activated += (_, e) => IsActive = e.WindowActivationState != Microsoft.UI.Xaml.WindowActivationState.Deactivated;
+        w.Activated += (_, e) =>
+        {
+            IsActive = e.WindowActivationState != Microsoft.UI.Xaml.WindowActivationState.Deactivated;
+            // The user can come back from the Windows settings. VisibilityChanged lets the page show the new state.
+            if (IsActive) Task.Run(() => { if (Toasts.UpdateState()) OnUi(() => VisibilityChanged?.Invoke()); });
+        };
         _app.Closing += (_, e) =>
         {
             SavePlacement();

@@ -27,7 +27,7 @@ public sealed class GitRepo
     public static Dictionary<string, string> Environment(TestFolder dir)
     {
         var empty = dir["empty.gitconfig"];
-        if (!File.Exists(empty)) File.WriteAllText(empty, "");
+        if (!File.Exists(empty)) File.WriteAllText(empty, "[maintenance]\n\tauto = false\n"); // else git removes the old lines of the logs
         return new() { ["GIT_CONFIG_GLOBAL"] = empty, ["GIT_CONFIG_NOSYSTEM"] = "1" };
     }
 

@@ -20,7 +20,7 @@ public sealed class MergeMatrix : IDisposable
     public MergeMatrix()
     {
         var r = Repo = new GitRepo(Dir);
-        r.Commit("base", [.. "abcdefghijklmnop".Select(c => ($"{c}.txt", Lines()))]);
+        r.Commit("base", [.. "abcdefghijklmnopqrstv".Select(c => ($"{c}.txt", Lines()))]);
         void Branch(string name, params (string File, string Text)[][] commits)
         {
             r.Run("switch", "-q", "-c", name, "main~0");
@@ -42,6 +42,11 @@ public sealed class MergeMatrix : IDisposable
         Branch("net-empty", [("n.txt", Lines((1, "N")))], [("n.txt", Lines())]);
         Branch("in-develop", [("o.txt", Lines((1, "O")))]);
         Branch("squash-after-main", [("p.txt", Lines((1, "P")))]);
+        Branch("rebase-lost-merge", [("q.txt", Lines((1, "Q")))]);
+        Branch("spaces", [("r.txt", Lines((1, "save()")))]);
+        Branch("rolled-back", [("s.txt", Lines((1, "S")))]);
+        Branch("squash-then-main", [("t.txt", Lines((1, "T")))], [("t.txt", Lines((1, "T"), (9, "T2")))]);
+        Branch("undone-then-main", [("v.txt", Lines((1, "V")))], [("v.txt", Lines())]);
 
         r.Run("merge", "-q", "--no-ff", "-m", "m", "true-merge");
         r.Run("switch", "-q", "-c", "fast-forward"); r.Commit("ff", ("b.txt", Lines((1, "B")))); r.Run("switch", "-q", "main"); r.Run("merge", "-q", "--ff-only", "fast-forward");
@@ -54,6 +59,19 @@ public sealed class MergeMatrix : IDisposable
         Squash("squash-reverted"); r.Run("revert", "--no-edit", "HEAD");
         r.Run("merge", "-q", "--squash", "squash-edited"); r.Commit("edited", ("m.txt", Lines((1, "M edited"), (9, "M2"))));
         r.Run("switch", "-q", "squash-after-main"); r.Run("merge", "-q", "--no-edit", "main"); r.Commit("p2", ("p.txt", Lines((1, "P"), (9, "P2")))); r.Run("switch", "-q", "main"); Squash("squash-after-main");
+        // A rebase leaves out merge commits, and this one has work of its own
+        r.Run("cherry-pick", "rebase-lost-merge");
+        r.Run("switch", "-q", "rebase-lost-merge"); r.Run("merge", "-q", "--no-ff", "--no-commit", "main~1"); r.Commit("merge main, fix the build", ("important.txt", "1")); r.Run("switch", "-q", "main");
+        // Only the white space changed after the pick
+        r.Run("cherry-pick", "spaces");
+        r.Run("switch", "-q", "spaces"); r.Write("r.txt", Lines((1, "    save()"))); r.Run("commit", "-q", "-a", "--amend", "--no-edit"); r.Run("switch", "-q", "main");
+        // The branch takes back what main has from it. The result equals the commit of main before the merge
+        r.Commit("s20", ("s.txt", Lines((20, "S20")))); r.Run("merge", "-q", "--no-ff", "-m", "m", "rolled-back");
+        r.Run("switch", "-q", "rolled-back"); r.Commit("wrong rule", ("s.txt", Lines())); r.Run("switch", "-q", "main");
+        // main comes into the branch after the squash merge, so that there is no difference any more
+        Squash("squash-then-main");
+        foreach (var n in (string[])["squash-then-main", "undone-then-main"]) { r.Run("switch", "-q", n); r.Run("merge", "-q", "--no-edit", "main"); r.Run("switch", "-q", "main"); }
+        r.Run("switch", "-q", "-c", "empty-commit"); r.Commit("start the build"); r.Run("switch", "-q", "main");
         // The branch undoes the last commit, so that it equals an older commit of main
         r.Commit("i1", ("i.txt", Lines((1, "I")))); r.Commit("i2", ("i.txt", Lines((1, "I"), (2, "I2"))));
         r.Run("switch", "-q", "-c", "undo-last"); r.Run("revert", "--no-edit", "HEAD"); r.Run("switch", "-q", "main");
@@ -74,6 +92,8 @@ public sealed class MergeMatrix : IDisposable
 
 public sealed class MergeTests(MergeMatrix matrix) : IClassFixture<MergeMatrix>
 {
+    /// <summary>"cherry" is the comparison of single commits.</summary>
+    internal static string Step(IReadOnlyList<string> args) => args.Contains("--cherry-mark") ? "cherry" : args[0];
     static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Theory]
@@ -85,13 +105,19 @@ public sealed class MergeTests(MergeMatrix matrix) : IClassFixture<MergeMatrix>
     [InlineData("squash-one", MergeState.MergedByRebase)]
     [InlineData("rebase", MergeState.MergedByRebase)]
     [InlineData("squash-many", MergeState.MergedBySquash)]
-    [InlineData("net-empty", MergeState.MergedBySquash)]
+    [InlineData("squash-then-main", MergeState.MergedBySquash)]
+    [InlineData("empty-commit", MergeState.MergedBySquash)]
     [InlineData("squash-after-main", MergeState.MergedBySquash)]
     [InlineData("squash-moved", MergeState.MergedEarlier)]
     [InlineData("squash-reverted", MergeState.MergedEarlier)]
     [InlineData("partial-pick", MergeState.NotMerged, false)]
     [InlineData("conflict", MergeState.NotMerged, true)]
     [InlineData("squash-edited", MergeState.NotMerged, true)]
+    [InlineData("net-empty", MergeState.NotMerged, false)]
+    [InlineData("undone-then-main", MergeState.NotMerged, false)]
+    [InlineData("rebase-lost-merge", MergeState.NotMerged, false)]
+    [InlineData("spaces", MergeState.NotMerged, true)]
+    [InlineData("rolled-back", MergeState.NotMerged, false)]
     [InlineData("unmerged", MergeState.NotMerged, false)]
     [InlineData("in-develop", MergeState.NotMerged, false)]
     [InlineData("develop", MergeState.NotMerged, false)]
@@ -113,7 +139,7 @@ public sealed class MergeTests(MergeMatrix matrix) : IClassFixture<MergeMatrix>
     [Fact]
     public async Task The_cache_answers_without_a_new_test()
     {
-        var reader = GitRepo.Reader(matrix.Dir, out var git); var calls = new ConcurrentQueue<string>(); git.Started = a => calls.Enqueue(a[0]);
+        var reader = GitRepo.Reader(matrix.Dir, out var git); var calls = new ConcurrentQueue<string>(); git.Started = a => calls.Enqueue(Step(a));
         var s = await reader.ReadAsync(matrix.Repo.Config("main"), null, RefreshScope.Everything, matrix.Cache, Ct);
         Assert.Equal(matrix.Result.Branches.Select(b => (b.Name, b.Merge, b.MergedInto, b.MergedCommit, b.Conflicts)), s.Branches.Select(b => (b.Name, b.Merge, b.MergedInto, b.MergedCommit, b.Conflicts)));
         Assert.Same(s, await reader.ResolveMergesAsync(matrix.Repo.Config("main"), s, matrix.Cache, Ct));
@@ -160,7 +186,7 @@ public sealed class MergeRefreshTests : IDisposable
 
     public void Dispose() => _dir.Dispose();
     static CancellationToken Ct => TestContext.Current.CancellationToken;
-    RepoReader Reader() { var r = GitRepo.Reader(_dir, out var git); git.Started = a => _calls.Enqueue(a[0]); return r; }
+    RepoReader Reader() { var r = GitRepo.Reader(_dir, out var git); git.Started = a => _calls.Enqueue(MergeTests.Step(a)); return r; }
 
     async Task<(BranchInfo Open, BranchInfo Squashed)> Refresh(bool resolve = true)
     {
@@ -183,6 +209,7 @@ public sealed class MergeRefreshTests : IDisposable
         Assert.Equal((MergeState.Checking, MergeState.MergedBySquash, _squash, "main"), (open.Merge, squashed.Merge, squashed.MergedCommit, squashed.MergedInto));
         (open, _) = await Refresh();
         Assert.Equal(MergeState.NotMerged, open.Merge);
+        Assert.DoesNotContain(_calls, c => c is "cherry" or "merge-tree" or "diff-tree"); // the cache knows the files of the branch
 
         // A commit that touches no file of the open branch: the old answer is still right
         _repo.Commit("other file", ("c.txt", "2\n"));
@@ -200,7 +227,7 @@ public sealed class MergeRefreshTests : IDisposable
     [Fact]
     public async Task Without_protection_there_is_no_trial_merge()
     {
-        _reader = GitRepo.Reader(_dir, out var git); git.Started = a => _calls.Enqueue(a[0]); git.CanProtect = _ => false;
+        _reader = GitRepo.Reader(_dir, out var git); git.Started = a => _calls.Enqueue(MergeTests.Step(a)); git.CanProtect = _ => false;
         _repo.Run("switch", "-q", "-c", "picked", "main"); _repo.Commit("p", ("c.txt", "9\n")); _repo.Run("switch", "-q", "main"); _repo.Commit("other", ("d.txt", "1\n")); _repo.Run("cherry-pick", "picked");
         var (open, squashed) = await Refresh();
         Assert.Equal((MergeState.NotMerged, null, MergeState.NotMerged, null), (open.Merge, open.Conflicts, squashed.Merge, squashed.Conflicts)); // unknown
@@ -268,6 +295,49 @@ public sealed class MergeRefreshTests : IDisposable
         _repo.Run("merge", "-q", "--squash", "long"); _repo.Commit("squash");
         Assert.Equal(MergeState.MergedBySquash, (await Long()).Merge);
         Assert.DoesNotContain("cherry", _calls);
+    }
+
+    [Theory]
+    [InlineData("info/attributes")] [InlineData("merge.default")] [InlineData("core.attributesFile")] [InlineData(".gitattributes")]
+    public async Task A_merge_program_of_the_user_does_not_change_the_answer(string place)
+    {
+        var marker = _dir["ran.txt"].Replace('\\', '/'); const string rule = "*.txt merge=mine\n";
+        _repo.Run("config", "merge.mine.driver", $"touch '{marker}'; exit 1");
+        if (place == "merge.default") _repo.Run("config", "merge.default", "mine");
+        else if (place == "core.attributesFile") _repo.Run("config", "core.attributesFile", _dir.Write("attributes", rule));
+        else if (place == "info/attributes") _dir.Write("repo/.git/info/attributes", rule);
+        else _repo.Commit("attributes", (place, rule));
+        _repo.Run("switch", "-q", "-c", "work", _start); _repo.Commit("w", ("a.txt", "1\n2\n3\n4\n5\n6\n7\nw\n")); _repo.Commit("w2", ("a.txt", "1\n2\n3\n4\n5\n6\nv\nw\n")); _repo.Run("switch", "-q", "main");
+        // Both sides changed a.txt, thus a merge of its text is necessary
+        var squash = _repo.Commit("squash", ("a.txt", "x\n2\n3\n4\n5\n6\nv\nw\n"));
+        _repo.Run("branch", "-f", "squashed", _start); await Refresh();
+        Assert.Equal((MergeState.MergedBySquash, squash), _last!.Branches.Single(b => b.Name == "work") is var w ? (w.Merge, w.MergedCommit) : default);
+        Assert.False(File.Exists(marker));
+    }
+
+    [Fact]
+    public async Task Only_the_present_answers_stay_in_the_cache()
+    {
+        var gone = (await Refresh()).Squashed.Tip; var key = _cache.Keys.Single();
+        for (int i = 0; i < 3; i++) { _repo.Commit("next", ("c.txt", $"n{i}\n")); await Refresh(); }
+        var tip = _repo.Run("rev-parse", "main");
+        Assert.Equal(2, _cache.Count); Assert.NotNull(_cache.Get(key, gone, tip));                    // one line for each branch
+        _repo.Run("branch", "-D", "squashed"); _repo.Run("branch", "squashed", "open"); _repo.Commit("b", ("b.txt", "7\n")); await Refresh();
+        Assert.Equal(1, _cache.Count); Assert.Null(_cache.Get(key, gone, tip));
+    }
+
+    [Fact]
+    public async Task A_history_that_is_cut_does_not_say_unrelated()
+    {
+        for (int i = 0; i < 3; i++) _repo.Commit("next", ("c.txt", $"n{i}\n"));
+        _repo.RunIn(_dir.Path, "clone", "-q", "--depth", "1", "--no-single-branch", "file:///" + _repo.Path.Replace('\\', '/'), "shallow");
+        var folder = _dir["shallow"]; _repo.RunIn(folder, "branch", "open", "origin/open"); _repo.RunIn(folder, "switch", "-q", "-c", "own", "main"); _repo.CommitIn(folder, "own", ("own.txt", "1"));
+        _repo.RunIn(folder, "switch", "-q", "main"); _repo.RunIn(folder, "merge", "-q", "--squash", "own"); _repo.CommitIn(folder, "squash"); _repo.CommitIn(folder, "own again", ("own.txt", "2"));
+        var c = new RepoConfig { Id = "r2", Path = folder };
+        var s = await _reader.ResolveMergesAsync(c, await _reader.ReadAsync(c, null, RefreshScope.Everything, _cache, Ct), _cache, Ct);
+        Assert.Equal((MergeState.NotMerged, null), s.Branches.Single(b => b.Name == "open") is var o ? (o.Merge, o.Conflicts) : default);
+        Assert.Equal(MergeState.MergedByRebase, s.Branches.Single(b => b.Name == "own").Merge);
+        Assert.Null(_cache.GetOpenBefore(_cache.Keys.Single(), s.Branches.Single(b => b.Name == "open").Tip)); // unknown is not stored: a later fetch can bring the rest
     }
 
     [Fact]

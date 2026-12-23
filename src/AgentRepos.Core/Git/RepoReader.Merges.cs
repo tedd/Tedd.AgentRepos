@@ -25,9 +25,9 @@ public sealed partial class RepoReader
 
     /// <summary>
     /// The key has the name of the local branch. So the cache can tell where the work went, and a verdict for a branch
-    /// that is not a local branch any more does not count.
+    /// that is not a local branch any more does not count. The number changes with the rules of the test: "merged" stays for good, so a wrong old answer would too.
     /// </summary>
-    static string CacheKey(string commonKey, string localBranch) => commonKey + "|" + localBranch;
+    static string CacheKey(string commonKey, string localBranch) => commonKey + "|2|" + localBranch;
 
     static bool IsMerged(MergeVerdict? v) => v?.State is MergeState.Merged or MergeState.MergedByRebase or MergeState.MergedBySquash or MergeState.MergedEarlier;
 
@@ -96,7 +96,7 @@ public sealed partial class RepoReader
                     if (ahead == 0) results.SetForThisRun(key, b.Tip, target.Tip, new(MergeState.Merged, null, null)); // merged since the snapshot
                     else todo.Add((b.Tip, ahead));
                 }
-                await _detector.DetectAsync(WorkDir(at), at.CommonDir, target.Tip, todo, (tip, verdict, store) =>
+                await _detector.DetectAsync(WorkDir(at), at.CommonDir, target.Tip, todo, tip => results.GetOpenBefore(key, tip), (tip, verdict, store) =>
                 {
                     if (store) results.Set(key, tip, target.Tip, verdict); else results.SetForThisRun(key, tip, target.Tip, verdict);
                 }, ct).ConfigureAwait(false);
@@ -104,6 +104,8 @@ public sealed partial class RepoReader
                 branches = await ApplyVerdictsAsync(at, branches, targets, results, ct).ConfigureAwait(false);
             }
             _detector.KeepOnly(at.CommonDir, branches.Select(b => b.Tip));
+            var tips = branches.Select(b => b.Tip).Concat(refs.Branches.Select(b => b.Tip)).ToHashSet();
+            foreach (var group in targets.GroupBy(t => t.Name)) cache.Prune(CacheKey(common, group.Key), tips, [.. group.Select(t => t.Tip)]);
             return snapshot with { Branches = branches };
         }
         catch (Exception x) when (x is not OperationCanceledException)

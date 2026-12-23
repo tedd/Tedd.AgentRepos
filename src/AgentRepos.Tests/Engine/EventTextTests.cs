@@ -28,13 +28,13 @@ public class EventTextTests
     }
 
     [Fact]
-    public void New_commits_in_a_worktree_without_a_branch_have_their_own_words()
+    public void Commits_without_a_branch_have_words_that_fit_new_commits_and_commits_left_behind()
     {
-        var e = E(ActivityKind.WorktreeUpdated, "checkout", "2 new commits: Fix the total", AgentIds.Codex) with { ItemKey = "worktree:checkout" };
-        Assert.Equal("New commits in checkout", EventText.Describe(e));
+        var e = E(ActivityKind.WorktreeUpdated, "checkout", "it moved away from 2 commits", AgentIds.Codex) with { ItemKey = "worktree:checkout" };
+        Assert.Equal("Commits without a branch in checkout", EventText.Describe(e));
         var n = EventText.ToNotice(Repo, [e], T);
-        Assert.Equal(("New commits in shop", "Codex: checkout: 2 new commits: Fix the total", "repo/r1?item=worktree%3Acheckout"), (n.Title, n.Text, n.Route));
-        Assert.Equal("Codex: New commits in checkout; New branch b", EventText.ToNotice(Repo, [e, E(ActivityKind.BranchCreated, "b")], T).Text);
+        Assert.Equal(("Commits without a branch in shop", "Codex: checkout: it moved away from 2 commits", "repo/r1?item=worktree%3Acheckout"), (n.Title, n.Text, n.Route));
+        Assert.Equal("Codex: Commits without a branch in checkout; New branch b", EventText.ToNotice(Repo, [e, E(ActivityKind.BranchCreated, "b")], T).Text);
     }
 
     [Fact]

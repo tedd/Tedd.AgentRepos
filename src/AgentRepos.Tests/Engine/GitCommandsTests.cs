@@ -79,7 +79,7 @@ public sealed class GitCommandsTests : IDisposable
     }
 
     [Fact]
-    public void The_commands_work_in_PowerShell_and_in_bash()
+    public async Task The_commands_work_in_PowerShell_and_in_bash()
     {
         string[] names = ["feature/a", "-x", "+main", "a#b@c+d=e,f", "bl" + (char)0xE5 + "b" + (char)0xE6 + "r"];
         var repo = new GitRepo(_dir, "my repo (x86)");
@@ -93,7 +93,8 @@ public sealed class GitCommandsTests : IDisposable
             foreach (var n in names) repo.Run("update-ref", "refs/heads/" + n, tip);
             var tree = _dir["trees/one (1)"];
             repo.Run("worktree", "add", "-q", "--detach", tree);
-            string[] commands = [.. names.Select(n => GitCommands.Diff(repo.Path, "refs/heads/main", n)!), .. names.Select(n => GitCommands.ForceDeleteBranch(repo.Path, n)!), GitCommands.RemoveWorktree(repo.Path, tree)!, GitCommands.BranchFromCommit(repo.Path, "rescue/12345678", tip)!];
+            File.Delete(Path.Combine(tree, ".git")); // "remove" refuses without this file
+            string[] commands = [.. names.Select(n => GitCommands.Diff(repo.Path, "refs/heads/main", n)!), .. names.Select(n => GitCommands.ForceDeleteBranch(repo.Path, n)!), GitCommands.RepairWorktrees(repo.Path)!, GitCommands.RemoveWorktree(repo.Path, tree)!, GitCommands.BranchFromCommit(repo.Path, "rescue/12345678", tip)!];
             // A script file, because the way through the command line has its own rules for quotation marks. PowerShell 5 needs the mark at the start to know the encoding.
             var file = _dir.Write(shell == bash ? "run.sh" : "run.ps1", (shell == bash ? "" : ((char)0xFEFF).ToString()) + string.Join("\n", commands) + "\n");
             var psi = new ProcessStartInfo(shell, shell == bash ? [file] : ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file]) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -101,8 +102,8 @@ public sealed class GitCommandsTests : IDisposable
             foreach (var (k, v) in GitRepo.Environment(_dir)) psi.Environment[k] = v;
             using var p = Process.Start(psi)!;
             var error = p.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-            var o = p.StandardOutput.ReadToEnd() + error.Result;
-            Assert.True(p.WaitForExit(120_000));
+            var o = await p.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken) + await error;
+            await p.WaitForExitAsync(TestContext.Current.CancellationToken);
             Assert.True("refs/heads/main\nrefs/heads/rescue/12345678" == repo.Run("for-each-ref", "--format=%(refname)", "refs/heads"), shell + ": " + o);
             Assert.False(Directory.Exists(tree), shell + ": " + o);
             repo.Run("branch", "-D", "rescue/12345678");
@@ -189,8 +190,16 @@ public sealed class GitCommandsTests : IDisposable
         foreach (var other in harmful)
         {
             Assert.Empty(For(Merged, Gone, other));
-            Assert.DoesNotContain(For(null, other), c => !c.Label.StartsWith("Keep"));
+            Assert.DoesNotContain(For(null, other), c => !c.Label.StartsWith("Keep") && !c.Label.StartsWith("Write"));
         }
+    }
+
+    [Fact]
+    public void A_folder_without_its_git_file_can_be_connected_again()
+    {
+        var w = Gone with { Missing = WorktreeMissing.NoGitFile };
+        Assert.Equal([new("Write the missing .git file of the folder again", @"git -C 'D:\src\shop' worktree repair")], For(Merged, w));
+        Assert.Equal(["Write the missing .git file of the folder again", "Keep the commits on a branch"], Labels(For(null, w with { Branch = null, UniqueCommits = 1 })));
     }
 
     [Fact]

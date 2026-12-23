@@ -60,6 +60,8 @@ public static class GitCommands
     public static string? ForceDeleteBranch(string path, string branch) => Git(path, "branch -D", branch);
     public static string? RemoveWorktree(string mainPath, string path) => Git(mainPath, "worktree remove", path);
     public static string? PruneWorktrees(string mainPath) => Git(mainPath, "worktree prune -v");
+    /// <summary>Writes the .git file of a worktree again. The index is in the repository, so git then shows the files as before.</summary>
+    public static string? RepairWorktrees(string mainPath) => Git(mainPath, "worktree repair");
     public static string? BranchFromCommit(string mainPath, string name, string oid) => Git(mainPath, "branch", name, oid);
     public static string? ShowStash(string mainPath, int index) => Git(mainPath, "stash show -p", "stash@{" + index.ToString(CultureInfo.InvariantCulture) + "}");
 
@@ -79,6 +81,7 @@ public static class GitCommands
 
         if (w is { Exists: true, Dirty: true }) Add("See the uncommitted files", Status(w.Path));
         else if (w is { Exists: true, StatusError: not null }) Add("See the status of the folder", Status(w.Path));
+        if (w is { Missing: WorktreeMissing.NoGitFile }) Add("Write the missing .git file of the folder again", RepairWorktrees(main));
         // The commits are in the repository, so this works also when the folder is gone.
         if (w is { Branch: null, UniqueCommits: > 0 }) Keep("Keep the commits on a branch", w.Head);
         if (b?.DroppedTip is { } lost) Keep("Keep the removed commits on a branch", lost);

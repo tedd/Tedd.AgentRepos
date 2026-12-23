@@ -94,7 +94,9 @@ public sealed partial class TrackerEngine
         // The user's own local branches move all the time.
         ActivityKind.BranchUpdated or ActivityKind.BranchPushed or ActivityKind.BranchRenamed or ActivityKind.BranchMerged => n.BranchUpdated && e.View.Snapshot.Branches.FirstOrDefault(b => b.Key == x.ItemKey) is not { IsLocalBranch: true },
         ActivityKind.WorktreeCreated => n.WorktreeCreated,
-        ActivityKind.WorktreeDirty or ActivityKind.WorktreeUpdated => n.WorktreeUpdated && x.ItemKey != ItemKeys.Worktree(""),
+        ActivityKind.WorktreeDirty => n.WorktreeUpdated && x.ItemKey != ItemKeys.Worktree(""),
+        // Commits on no branch are at risk in the main folder too.
+        ActivityKind.WorktreeUpdated => n.WorktreeUpdated,
         ActivityKind.BranchDeleted or ActivityKind.WorktreeRemoved => n.Removed,
         _ => false
     };
@@ -127,7 +129,8 @@ public static class EventText
         ActivityKind.WorktreeRemoved => "Worktree removed: " + e.Name,
         ActivityKind.WorktreeDirty => "Uncommitted changes in " + e.Name,
         ActivityKind.WorktreeClean => "No uncommitted changes any more in " + e.Name,
-        ActivityKind.WorktreeUpdated => "New commits in " + e.Name,
+        // Both new commits and commits that the folder left behind.
+        ActivityKind.WorktreeUpdated => "Commits without a branch in " + e.Name,
         _ => e.Name
     };
 
@@ -148,7 +151,7 @@ public static class EventText
             string title = e.Kind switch
             {
                 ActivityKind.BranchCreated => "New branch in ", ActivityKind.WorktreeCreated => "New worktree in ", ActivityKind.BranchDeleted => "Branch deleted in ",
-                ActivityKind.WorktreeRemoved => "Worktree removed in ", ActivityKind.WorktreeDirty => "Uncommitted changes in ", ActivityKind.WorktreeUpdated => "New commits in ", ActivityKind.BranchMerged => "Branch merged in ", _ => "Branch updated in "
+                ActivityKind.WorktreeRemoved => "Worktree removed in ", ActivityKind.WorktreeDirty => "Uncommitted changes in ", ActivityKind.WorktreeUpdated => "Commits without a branch in ", ActivityKind.BranchMerged => "Branch merged in ", _ => "Branch updated in "
             } + repo.DisplayName;
             string text = e.Kind switch
             {

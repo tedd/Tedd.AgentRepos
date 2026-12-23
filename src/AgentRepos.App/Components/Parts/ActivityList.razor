@@ -32,7 +32,10 @@
 
     async Task LoadAsync()
     {
-        var l = await Task.Run(() => Engine.Index.GetActivity(RepoId, _count + 1));
+        int n = _count;
+        var l = await Task.Run(() => Engine.Index.GetActivity(RepoId, n + 1));
+        // "Show older entries" can come during the read.
+        if (n != _count) return;
         _more = l.Count > _count;
         _items = l.Take(_count).ToList();
     }
@@ -40,7 +43,7 @@
     void Open(ActivityEvent e) => Nav.NavigateTo(EventText.RouteOf(e.RepoId, e.ItemKey));
     static string IconOf(ActivityKind k) => k switch
     {
-        ActivityKind.WorktreeCreated or ActivityKind.WorktreeRemoved => "worktree", ActivityKind.WorktreeDirty or ActivityKind.WorktreeClean => "file", ActivityKind.BranchUpdated => "commit",
+        ActivityKind.WorktreeCreated or ActivityKind.WorktreeRemoved => "worktree", ActivityKind.WorktreeDirty or ActivityKind.WorktreeClean => "file", ActivityKind.BranchUpdated or ActivityKind.WorktreeUpdated => "commit",
         ActivityKind.BranchMerged => "merge", ActivityKind.BranchPushed => "push", ActivityKind.BranchDeleted => "trash", _ => "branch"
     };
     public override void Dispose() { Engine.ActivityChanged -= OnActivity; base.Dispose(); }

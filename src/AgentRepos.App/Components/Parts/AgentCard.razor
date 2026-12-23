@@ -21,7 +21,8 @@
         @if (Quota.Count == 0) { <div class="dim" style="font-size:12.5px" data-tip="@(T.Quota.Count == 0 ? "This agent does not store its limits on this computer." : "The last reading is from " + Format.Date(T.Quota.Max(q => q.AsOf)) + ". It says nothing about today.")">Remaining quota: not available</div> }
         @foreach (var q in Quota) { <QuotaMeter @key="q.Window" Quota="q" /> }
     }
-    else if (Agent.Probe.Found) { <div class="dim">Reading the chats.</div> }
+    else if (Agent.Probe.Found && (Agent.Syncing || Agent.LastSync is null && Agent.Error is null)) { <div class="dim">Reading the chats.</div> }
+    else if (Agent.Probe.Found && Agent.Error is null) { <div class="dim">No chats found.</div> }
 </div>
 @code {
     [Parameter, EditorRequired] public AgentStatus Agent { get; set; } = null!;

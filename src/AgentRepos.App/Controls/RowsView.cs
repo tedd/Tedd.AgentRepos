@@ -43,6 +43,11 @@ public sealed class RowsView : CollectionView
             w.IsItemInvokedEnabled = true;
             // The item is a wrapper of MAUI that is not public. Its property "Item" is the line.
             w.ItemInvoked += (_, e) => { if ((e.InvokedItem as Line ?? e.InvokedItem?.GetType().GetProperty("Item")?.GetValue(e.InvokedItem)) is Line l) list.LineClicked?.Invoke(l); };
+            // MAUI does not let the keyboard focus into a list that is a tab stop: it cancels the change and sets the focus on a row a moment later.
+            // So Tab does not come to the buttons in the header. And when the element with the focus is gone, Windows tries two times, which makes an error in MAUI that ends the app.
+            // For a list that is no tab stop MAUI only cancels. Without the cancel, Windows finds the header and the rows itself.
+            w.RegisterPropertyChangedCallback(Microsoft.UI.Xaml.Controls.Control.IsTabStopProperty, (_, _) => w.IsTabStop = false);
+            w.GettingFocus += (_, e) => { if (e.Cancel) e.Cancel = false; };
         });
         CollectionViewHandler2.Mapper.AppendToMapping(nameof(Padding), (h, v) =>
         {

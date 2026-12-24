@@ -1,6 +1,105 @@
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:a="clr-namespace:AgentRepos.App.Controls"
+             xmlns:p="clr-namespace:AgentRepos.App.Pages"
              x:Class="AgentRepos.App.Pages.ChatBrowser">
-  <Label Text="Chats" />
+  <ContentView.Resources>
+    <DataTemplate x:Key="ChatLine" x:DataType="p:ChatLine">
+      <Grid>
+        <BoxView IsVisible="{Binding Data.Selected}" Color="{DynamicResource Selected}" />
+        <Grid ColumnDefinitions="20,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="2" Padding="12,9,12,10">
+          <a:AgentIcon Agent="{Binding Data.Agent}" />
+          <Label Grid.Column="1" Text="{Binding Data.Title}" StyleClass="Strong,Cut" ToolTipProperties.Text="{Binding Data.Title}" />
+          <Label Grid.Column="2" Text="{Binding Data.When}" StyleClass="Small,Dim" VerticalOptions="Center" />
+          <Label Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Data.Facts}" StyleClass="Small,Dim,Cut" ToolTipProperties.Text="{Binding Data.Facts}" />
+        </Grid>
+        <BoxView StyleClass="Hair" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="HitLine" x:DataType="p:HitLine">
+      <Grid>
+        <BoxView IsVisible="{Binding Data.Selected}" Color="{DynamicResource Selected}" />
+        <Grid ColumnDefinitions="20,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="2" Padding="12,9,12,10">
+          <a:AgentIcon Agent="{Binding Data.Agent}" />
+          <Label Grid.Column="1" Text="{Binding Data.Title}" StyleClass="Strong,Cut" ToolTipProperties.Text="{Binding Data.Title}" />
+          <Label Grid.Column="2" Text="{Binding Data.When}" StyleClass="Small,Dim" VerticalOptions="Center" />
+          <a:HitLabel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Snippet="{Binding Data.Snippet}" StyleClass="Small,Dim" MaxLines="3" />
+        </Grid>
+        <BoxView StyleClass="Hair" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="MessageLine" x:DataType="p:MessageLine">
+      <a:MessageText Item="{Binding Data}" AllWanted="OnAllWanted" Margin="0,7" />
+    </DataTemplate>
+    <DataTemplate x:Key="ToolLine" x:DataType="p:ToolLine">
+      <Label Text="{Binding Data}" StyleClass="Mono,Dim,Cut" Padding="0,3" MaximumWidthRequest="860" HorizontalOptions="Start" ToolTipProperties.Text="{Binding Data}" />
+    </DataTemplate>
+  </ContentView.Resources>
+
+  <Grid RowDefinitions="Auto,*" RowSpacing="12">
+    <Grid x:Name="Filters" ColumnDefinitions="Auto,Auto,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+      <SearchBar x:Name="Search" TextChanged="OnText" SearchButtonPressed="OnSearch" AutomationId="chat-search" SemanticProperties.Description="Search the text of the chats" />
+      <a:AgentPicker x:Name="Agents" Grid.Column="1" />
+      <Picker x:Name="Repos" Grid.Column="2" MaximumWidthRequest="230" SelectedIndexChanged="OnRepo" AutomationId="chat-repo" SemanticProperties.Description="Repository" />
+    </Grid>
+
+    <Grid x:Name="Panes" Grid.Row="1" ColumnSpacing="14">
+      <Border x:Name="ListPane" StyleClass="Card">
+        <Grid RowDefinitions="Auto,*">
+          <Label x:Name="Status" StyleClass="Small,Dim" Padding="12,8" IsVisible="False" AutomationId="chat-status" />
+          <a:RowsView x:Name="Rows" Grid.Row="1" AutomationId="chat-list" LineClicked="OnLine" SemanticProperties.Description="Chats" />
+        </Grid>
+      </Border>
+
+      <Border x:Name="ChatPane" StyleClass="Card">
+        <Grid RowDefinitions="Auto,*">
+          <VerticalStackLayout x:Name="NoChat" Grid.RowSpan="2" Padding="24,40" Spacing="4">
+            <Label Text="Select a chat" StyleClass="Strong" HorizontalTextAlignment="Center" />
+            <Label Text="Or search for words in the messages of all agents." StyleClass="Dim" HorizontalTextAlignment="Center" />
+          </VerticalStackLayout>
+
+          <Grid x:Name="Head" IsVisible="False">
+            <VerticalStackLayout Padding="20,8,12,10" Spacing="4">
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" RowDefinitions="Auto,Auto">
+                <Grid x:Name="BackPart" IsVisible="False" Margin="-8,0,4,0"><a:IconButton Kind="Quiet" Icon="back" Clicked="OnBack" ToolTipProperties.Text="Show the list" AutomationId="chat-back" /></Grid>
+                <a:AgentIcon x:Name="Agent" Grid.Column="1" VerticalOptions="Center" />
+                <Label x:Name="Title" Grid.Column="2" StyleClass="H2,Cut" Margin="8,0" VerticalOptions="Center" AutomationId="chat-title" />
+                <CheckBox x:Name="Tools" Grid.Column="3" CheckedChanged="OnTools" HorizontalOptions="Start" VerticalOptions="Center" AutomationId="chat-tools" />
+                <Grid x:Name="FilePart" Grid.Column="4" Padding="8,0,0,0"><a:IconButton x:Name="FileButton" Kind="Quiet" Icon="external" Clicked="OnFile" AutomationId="chat-file" /></Grid>
+              </Grid>
+              <FlexLayout Wrap="Wrap" AutomationId="chat-facts">
+                <Label x:Name="Started" StyleClass="Small,Dim" Margin="0,0,14,2" />
+                <Label x:Name="Model" StyleClass="Small,Dim" Margin="0,0,14,2" />
+                <Label x:Name="Subagents" StyleClass="Small,Dim" Margin="0,0,14,2" />
+                <Label x:Name="Tokens" StyleClass="Small,Dim" Margin="0,0,14,2" />
+                <Label x:Name="Folder" StyleClass="Small,Dim,Cut" Margin="0,0,6,2" />
+              </FlexLayout>
+              <Border x:Name="NotePart" StyleClass="Note" Padding="10,6" Margin="0,2,6,0">
+                <Grid ColumnDefinitions="16,*" ColumnSpacing="9">
+                  <a:Icon Name="info" VerticalOptions="Start" Margin="0,1,0,0" />
+                  <Label x:Name="Note" Grid.Column="1" />
+                </Grid>
+              </Border>
+            </VerticalStackLayout>
+            <BoxView StyleClass="Hair" />
+          </Grid>
+
+          <ScrollView x:Name="View" Grid.Row="1" IsVisible="False" AutomationId="chat-view">
+            <VerticalStackLayout Padding="20,7,20,17">
+              <HorizontalStackLayout x:Name="Earlier" Spacing="8" Padding="0,7">
+                <a:IconButton x:Name="EarlierButton" Clicked="OnEarlier" AutomationId="chat-earlier" />
+                <Label x:Name="EarlierCount" StyleClass="Dim" VerticalOptions="Center" />
+              </HorizontalStackLayout>
+              <VerticalStackLayout x:Name="Messages" AutomationId="chat-messages" />
+              <HorizontalStackLayout x:Name="Later" Spacing="8" Padding="0,7">
+                <a:IconButton x:Name="LaterButton" Clicked="OnLater" AutomationId="chat-later" />
+                <Label x:Name="LaterCount" StyleClass="Dim" VerticalOptions="Center" />
+              </HorizontalStackLayout>
+              <Label x:Name="NoMessages" Text="This chat has no readable messages." StyleClass="Dim" Padding="0,7" />
+            </VerticalStackLayout>
+          </ScrollView>
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
 </ContentView>

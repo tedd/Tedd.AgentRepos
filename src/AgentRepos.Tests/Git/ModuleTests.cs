@@ -57,6 +57,20 @@ public sealed class ModuleTests : IDisposable
         Assert.NotNull(all[1].Work!.NewestChange);
     }
 
+    /// <summary>The monitor needs these folders. Without them each build in a submodule starts a scan.</summary>
+    [Fact]
+    public async Task Ignored_folders_of_a_submodule_have_the_path_in_front()
+    {
+        _lib.Commit("ignore", (".gitignore", "bin/\nobj/\n"), ("tool/bin.txt", "1"));
+        var lib = AddLib();
+        _repo.Write("lib/tool/bin/x.dll", "1"); _repo.Write("lib/obj/x.obj", "1");
+        Assert.Equal(["lib/obj", "lib/tool/bin"], (await Main()).Work!.IgnoredFolders.Order());
+        Assert.True((await Main()).KnownClean);
+        // A tracked file in such a folder is work, so the monitor must look there
+        _repo.RunIn(lib, "add", "-f", "obj/x.obj");
+        Assert.Equal(["lib/tool/bin"], (await Main()).Work!.IgnoredFolders);
+    }
+
     [Fact]
     public async Task A_repository_that_git_add_put_into_the_index_is_one_too()
     {

@@ -8,7 +8,7 @@ public enum TodoKind
     LocalBranchUnpushed,
     /// <summary>A submodule of a clean worktree has commits or stashes that no remote has.</summary>
     SubmoduleUnpushed,
-    /// <summary>A reset removed commits from a branch, and nothing else has them.</summary>
+    /// <summary>A reset or a rebase removed commits from a branch, or a folder moved away from commits without a branch, and nothing else has them.</summary>
     DroppedCommits,
     /// <summary>The status of a worktree cannot be read, so uncommitted work can be there.</summary>
     StatusUnknown,

@@ -17,7 +17,7 @@ public static class DemoData
     /// <param name="Tree">Name of the worktree folder, or null.</param>
     /// <param name="Reason">Why the folder is missing.</param>
     /// <param name="Unread">Why the files of the folder cannot be read.</param>
-    /// <param name="Dropped">Commits that a reset removed from the branch.</param>
+    /// <param name="Dropped">Commits that a reset or a rebase removed from the branch.</param>
     internal sealed record Item(string Branch, string? Agent, double Created, double Last, int Ahead, int Unpushed, string Subject,
         MergeState Merge = MergeState.NotMerged, string? Tree = null, int Dirty = 0, double DirtyAge = 0, bool Missing = false, string? On = null, bool Conflicts = false, string? Chat = null,
         WorktreeMissing Reason = WorktreeMissing.Deleted, string? Unread = null, int Dropped = 0, string[]? Ignored = null, bool Submodules = false);

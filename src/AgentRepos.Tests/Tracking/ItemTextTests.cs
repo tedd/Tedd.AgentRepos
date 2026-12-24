@@ -52,9 +52,9 @@ public sealed class ItemTextTests
     public void Branch_state_tells_about_removed_commits()
     {
         var b = B(MergeState.NoCommits) with { DroppedTip = "0123456789abcdef", DroppedCommits = 2 };
-        Assert.Equal("No own commits, a reset removed 2 commits", ItemText.BranchState(b));
-        Assert.Equal("Merged into main, a reset removed 1 commit", ItemText.BranchState(b with { Merge = MergeState.Merged, MergedInto = "main", DroppedCommits = 1 }));
-        Assert.Equal("Not merged, 1 commit only on this computer, a reset removed 2 commits", ItemText.BranchState(b with { Merge = MergeState.NotMerged, Ahead = 1, Unpushed = 1 }));
+        Assert.Equal("No own commits, a reset or rebase removed 2 commits", ItemText.BranchState(b));
+        Assert.Equal("Merged into main, a reset or rebase removed 1 commit", ItemText.BranchState(b with { Merge = MergeState.Merged, MergedInto = "main", DroppedCommits = 1 }));
+        Assert.Equal("Not merged, 1 commit only on this computer, a reset or rebase removed 2 commits", ItemText.BranchState(b with { Merge = MergeState.NotMerged, Ahead = 1, Unpushed = 1 }));
     }
 
     [Fact]

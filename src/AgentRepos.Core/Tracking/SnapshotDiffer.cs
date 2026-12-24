@@ -101,8 +101,8 @@ public static class SnapshotDiffer
                 }
                 bool local = b.IsLocalBranch || o.IsLocalBranch;
                 // A branch without its own commits looks like a merged one.
-                bool moved = o.Tip != b.Tip, reset = moved && b.DroppedTip is not null && b.DroppedTip != o.DroppedTip;
-                if (moved) Add(ActivityKind.BranchUpdated, b.Key, b.Name, reset ? "a reset removed " + Lost(b.DroppedCommits, b.DroppedTip!) : local ? LocalBranch : NewTip(o, b), reset ? null : b.TipDate, b.Key);
+                bool moved = o.Tip != b.Tip, reset = moved && IsNewLoss(b.DroppedTip, o.DroppedTip, o.OtherDroppedTips);
+                if (moved) Add(ActivityKind.BranchUpdated, b.Key, b.Name, reset ? "a reset or rebase removed " + Lost(b.DroppedCommits, b.DroppedTip!) : local ? LocalBranch : NewTip(o, b), reset ? null : b.TipDate, b.Key);
                 if (local || reset) continue;
                 bool merged = b.IsMerged && o.Merge is MergeState.NotMerged or MergeState.Unrelated && sameLocals;
                 if (merged) Add(ActivityKind.BranchMerged, b.Key, b.Name, ItemText.BranchState(b), null, b.Key);
@@ -130,6 +130,9 @@ public static class SnapshotDiffer
             }
             Add(ActivityKind.BranchDeleted, b.Key, b.Name, parts.Count == 0 ? null : string.Join(", ", parts), null, b.Key);
         }
+
+        /// <summary>An older loss comes to the front when the user brings the newest one back.</summary>
+        static bool IsNewLoss(string? now, string? before, IReadOnlyList<string> others) => now is not null && now != before && !others.Contains(now);
 
         static string Lost(int count, string last) => ItemText.Count(Math.Max(1, count), "commit") + ", last commit " + ItemText.ShortId(last);
 
@@ -180,9 +183,10 @@ public static class SnapshotDiffer
                 if (IsAway(w)) continue;
                 if ((o.Exists || IsAway(o)) && !w.Exists) { Add(ActivityKind.WorktreeRemoved, w.Key, name, "the folder was deleted or moved, git still lists it" + Files(o), null, w.Key); continue; }
                 // During a rebase git works without a branch. Its commits get one at the end.
-                if (w.Branch is null && w.Head != o.Head && w.Operation is not (GitOperation.Rebase or GitOperation.Bisect))
-                    if (w.UniqueCommits > o.UniqueCommits) Add(ActivityKind.WorktreeUpdated, w.Key, name, ItemText.Count(w.UniqueCommits - o.UniqueCommits, "new commit") + " on no branch, last commit " + ItemText.ShortId(w.Head), null, w.Key);
-                    else if (w.DroppedTip is not null && w.DroppedTip != o.DroppedTip) Add(ActivityKind.WorktreeUpdated, w.Key, name, "it moved away from " + Lost(w.DroppedCommits, w.DroppedTip), null, w.Key);
+                if (w.Head != o.Head && w.Operation is not (GitOperation.Rebase or GitOperation.Bisect))
+                    if (w.Branch is null && w.UniqueCommits > o.UniqueCommits) Add(ActivityKind.WorktreeUpdated, w.Key, name, ItemText.Count(w.UniqueCommits - o.UniqueCommits, "new commit") + " on no branch, last commit " + ItemText.ShortId(w.Head), null, w.Key);
+                    // Also when a branch is checked out now: its log does not tell about commits of the time before
+                    else if (IsNewLoss(w.DroppedTip, o.DroppedTip, o.OtherDroppedTips)) Add(ActivityKind.WorktreeUpdated, w.Key, name, "it moved away from " + Lost(w.DroppedCommits, w.DroppedTip!), null, w.Key);
                 if (IsUnsure(o) || IsUnsure(w) || o.Work is not { } was || w.Work is not { } work) continue;
                 if (!was.IsDirty && work.IsDirty) Add(ActivityKind.WorktreeDirty, w.Key, name, ItemText.WorkState(work), work.NewestChange, w.Key);
                 else if (was.IsDirty && !work.IsDirty)

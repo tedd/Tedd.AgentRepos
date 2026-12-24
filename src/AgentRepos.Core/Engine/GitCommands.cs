@@ -92,8 +92,8 @@ public static class GitCommands
         if (w is { Missing: WorktreeMissing.NoGitFile }) Add("Write the missing .git file of the folder again", RepairWorktrees(main));
         // The commits are in the repository, so this works also when the folder is gone.
         if (w is { Branch: null, UniqueCommits: > 0 }) Keep("Keep the commits on a branch", w.Head);
-        if (b?.DroppedTip is { } lost) Keep("Keep the removed commits on a branch", lost);
-        if (w?.DroppedTip is { } gone && gone != b?.DroppedTip) Keep("Keep the removed commits on a branch", gone);
+        // One branch for each row of lost commits, because the first one does not lead to the others
+        foreach (var lost in new[] { b?.DroppedTip, w?.DroppedTip }.OfType<string>().Concat(b?.OtherDroppedTips ?? []).Concat(w?.OtherDroppedTips ?? []).Distinct()) Keep("Keep the removed commits on a branch", lost);
 
         if (b is { HasOpenWork: true } && repo.LocalBranches.FirstOrDefault() is { } local)
             Add("See what the branch adds", Diff(main, (repo.Branches.Any(x => x.Name == local) ? Heads : "refs/remotes/origin/") + local, b.Name));

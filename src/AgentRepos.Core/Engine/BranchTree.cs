@@ -7,7 +7,7 @@ namespace AgentRepos.Core.Engine;
 public enum TreeGroup
 {
     LocalBranches, OpenBranches,
-    /// <summary>The commits are merged or there are none, but the folder has uncommitted files, or its state is not known, or a reset removed commits.</summary>
+    /// <summary>The commits are merged or there are none, but the folder has uncommitted files, or its state is not known, or a reset or a rebase removed commits.</summary>
     MergedWithWork,
     DetachedWorktrees, MissingFolders, Stashes, HiddenSnapshots, MergedBranches
 }

@@ -133,7 +133,7 @@ public static class TodoBuilder
                 Add(r, w.Key, kind, w.IsMain ? ItemText.MainCheckout + " (" + (w.Branch ?? "no branch") + ")" : title(), why, tip, w.Work?.Total ?? 0, kind == TodoKind.StatusUnknown ? w.Work?.ReadAt : w.Work?.NewestChange,
                     busy, last, a, rank, w.Branch, w.Path, commits, w.Exists || away ? risk : null, unmerged, urgency);
             }
-            var left = dropped is null ? "" : " " + (w.IsMain ? "The main checkout" : "The worktree") + " moved away from " + Lost(w.DroppedCommits, dropped, "no branch", w.IsMain ? null : "Removing the worktree");
+            var left = dropped is null ? "" : " " + (w.IsMain ? "The main checkout" : "The worktree") + " moved away from " + Lost(w.DroppedCommits, [dropped, .. w.OtherDroppedTips], "no branch", w.IsMain ? null : "Removing the worktree");
             var tail = (w.ModuleWork.Count == 0 ? "" : " " + Modules(w)) + Unfinished(w) + (live is null ? "" : " " + Session(live));
 
             if (w is { Exists: true, Work: { IsDirty: true } work })
@@ -167,7 +167,7 @@ public static class TodoBuilder
                 }
                 why.Append(left);
                 // A reset without "--hard" puts the work of the commits back into the files, thus this is one item and not two.
-                if (b?.DroppedTip is { } removed) why.Append(" A reset removed ").Append(Lost(b.DroppedCommits, removed, "no other branch", null, " from the branch")).Append(b.DroppedCommits > 1 ? " Their changes can be in these files." : " Its changes can be in these files.");
+                if (b?.DroppedTip is { } removed) why.Append(" A reset or rebase removed ").Append(Lost(b.DroppedCommits, [removed, .. b.OtherDroppedTips], "no other branch", null, " from the branch")).Append(b.DroppedCommits > 1 ? " Their changes can be in these files." : " Its changes can be in these files.");
                 if (live is not null) why.Append(' ').Append(Session(live));
                 Item(w.IsMain ? TodoKind.MainUncommitted : TodoKind.WorktreeUncommitted, why.ToString(), commits, merged ? 1 : 0, open);
                 return;
@@ -217,7 +217,7 @@ public static class TodoBuilder
             int local = ItemText.OwnUnpushed(b), all = Math.Max(b.Ahead, local);
             if (b.DroppedTip is { } dropped)
             {
-                Item(TodoKind.DroppedCommits, "A reset removed " + Lost(b.DroppedCommits, dropped, "no other branch", b.IsLocalBranch ? null : "Deleting the branch", " from the branch")
+                Item(TodoKind.DroppedCommits, "A reset or rebase removed " + Lost(b.DroppedCommits, [dropped, .. b.OtherDroppedTips], "no other branch", b.IsLocalBranch ? null : "Deleting the branch", " from the branch")
                     + (!open ? "" : " The branch also has " + ItemText.Count(all, "commit") + (all == 1 ? " that is" : " that are") + " not merged" + (local == 0 ? "." : local == all ? ", only on this computer." : ", " + local.ToString(CultureInfo.InvariantCulture) + " of them only on this computer."))
                     + (w is { Exists: true } ? Unfinished(w) : "") + (live is null ? "" : " " + Session(live)), Math.Max(1, b.DroppedCommits), tip: open ? dropped + "|" + b.Tip : dropped);
                 return;
@@ -321,10 +321,11 @@ public static class TodoBuilder
 
         /// <summary>Commits that only a reflog has.</summary>
         /// <param name="end">What the user must not do. Null: nothing ends the reflog but its age.</param>
-        static string Lost(int count, string last, string nobody, string? end, string from = "")
+        /// <param name="last">The last commit of each row of lost commits.</param>
+        static string Lost(int count, IReadOnlyList<string> last, string nobody, string? end, string from = "")
         {
             var them = count > 1 ? "them" : "it";
-            return ItemText.Count(Math.Max(1, count), "commit") + from + ", and " + nobody + ", remote or tag has " + them + ". The last one is " + ItemText.ShortId(last) + ". " + (end is null ? "Git deletes " + them + " later." : end + " destroys the last trace of " + them + ".");
+            return ItemText.Count(Math.Max(1, count), "commit") + from + ", and " + nobody + ", remote or tag has " + them + ". The last " + (last.Count == 1 ? "one is " + ItemText.ShortId(last[0]) : "ones are " + string.Join(", ", last.Take(last.Count > 4 ? 3 : last.Count - 1).Select(ItemText.ShortId)) + " and " + (last.Count > 4 ? last.Count - 3 + " more" : ItemText.ShortId(last[^1]))) + ". " + (end is null ? "Git deletes " + them + " later." : end + " destroys the last trace of " + them + ".");
         }
 
         static string Gone(WorktreeInfo w) => w.Missing switch

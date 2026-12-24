@@ -119,7 +119,7 @@ public sealed class SnapshotDifferTests
         RepoSnapshot before = S([B("x", "0123456789abcdef", ahead: 2, unpushed: 2)]);
         var reset = B("x", "m", state, state == MergeState.NotMerged ? 1 : 0, 0) with { DroppedTip = "0123456789abcdef", DroppedCommits = 2 };
         var e = Diff(before, S([reset]));
-        Assert.Equal("BranchUpdated x (a reset removed 2 commits, last commit 0123456789)", Show(e));
+        Assert.Equal("BranchUpdated x (a reset or rebase removed 2 commits, last commit 0123456789)", Show(e));
         // The last commit of the branch is now an old commit of main. Its time is not the time of the reset.
         Assert.Equal(Now, e[0].At);
         // Later work on the same branch can be merged and pushed.
@@ -133,7 +133,7 @@ public sealed class SnapshotDifferTests
         Assert.Equal("BranchUpdated x (it has no own commits any more)", Show(Diff(S([B("x", ahead: 2)]), S([B("x", "m", MergeState.NoCommits, 0, 0)]))));
         // Also in the local branch of the user, where commits are removed instead of added.
         var main = B("main", "m2", MergeState.Integration, 0, 0, -9999) with { DroppedTip = "m", DroppedCommits = 1 };
-        Assert.Equal("BranchUpdated main (a reset removed 1 commit, last commit m)", Show(Diff(S([]), S([]) with { Branches = [main] })));
+        Assert.Equal("BranchUpdated main (a reset or rebase removed 1 commit, last commit m)", Show(Diff(S([]), S([]) with { Branches = [main] })));
     }
 
     [Fact]
@@ -247,13 +247,19 @@ public sealed class SnapshotDifferTests
         Assert.Equal("WorktreeUpdated Main checkout (2 new commits on no branch, last commit 9)", Show(Diff(S([]), S([]) with { Worktrees = [Home with { Branch = null, Head = "9", UniqueCommits = 2 }] })));
         // A reset removed them.
         Assert.Equal("WorktreeUpdated w (it moved away from 5 commits, last commit 2)", Show(Diff(S([], D("2", 5)), S([], D("m", 0) with { DroppedTip = "2", DroppedCommits = 5 }))));
+        // A switch to a branch leaves them behind too, and the next commits there do not tell it again.
+        var left = W("w", "x", head: "m") with { DroppedTip = "2", DroppedCommits = 5 };
+        Assert.Equal("WorktreeUpdated w (it moved away from 5 commits, last commit 2)", Show(Diff(S([B("x")], D("2", 5)), S([B("x")], left))));
+        Assert.Empty(Diff(S([B("x")], left), S([B("x")], left with { Head = "n" })));
+        // The user brought the newest ones back, and the older ones are no news.
+        Assert.Empty(Diff(S([B("x")], left with { OtherDroppedTips = ["1"] }), S([B("x")], left with { Head = "n", DroppedTip = "1", DroppedCommits = 1 })));
     }
 
     [Fact]
     public void Removed_item_tells_how_to_find_commits_that_only_its_log_had()
     {
         const string tip = "0123456789abcdef";
-        Assert.Equal("BranchDeleted x (No own commits, a reset removed 2 commits, last removed commit 0123456789)", Show(Diff(S([B("x", merge: MergeState.NoCommits) with { DroppedTip = tip, DroppedCommits = 2 }]), S([]))));
+        Assert.Equal("BranchDeleted x (No own commits, a reset or rebase removed 2 commits, last removed commit 0123456789)", Show(Diff(S([B("x", merge: MergeState.NoCommits) with { DroppedTip = tip, DroppedCommits = 2 }]), S([]))));
         Assert.Equal("BranchDeleted x (last commit fedcba9876, last removed commit 0123456789)", Show(Diff(S([B("x", "fedcba9876543210", MergeState.Checking, 1, 1) with { DroppedTip = tip }]), S([]))));
         Assert.Equal("WorktreeRemoved w (no branch, it moved away from 2 commits, last commit 0123456789)", Show(Diff(S([], W("w", null) with { DroppedTip = tip, DroppedCommits = 2 }), S([]))));
     }

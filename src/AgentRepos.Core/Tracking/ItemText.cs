@@ -55,7 +55,7 @@ public static class ItemText
             MergeState.NoCommits => "No own commits",
             MergeState.Unrelated => "No common history with " + (primary ?? "the local branches") + ", " + CommitState(b),
             _ => "Not merged, " + CommitState(b) + (b.Conflicts == true ? ", conflicts with " + (primary ?? "the local branch") : "")
-        }) + (b.DroppedTip is null ? "" : ", a reset removed " + Count(Math.Max(1, b.DroppedCommits), "commit"));
+        }) + (b.DroppedTip is null ? "" : ", a reset or rebase removed " + Count(Math.Max(1, b.DroppedCommits), "commit"));
     }
 
     static string CommitState(BranchInfo b)

@@ -264,7 +264,7 @@ public sealed class TodoBuilderTests
         {
             var i = Assert.Single(Build(Repo([trees.Length == 1 ? b with { WorktreeId = null } : b], trees)));
             Assert.Equal((TodoKind.DroppedCommits, Urgency.AtRisk, "branch:x", "x", 2, false), (i.Kind, i.Urgency, i.ItemKey, i.Title, i.Commits, i.Unmerged));
-            Assert.StartsWith("A reset removed 2 commits from the branch, and no other branch, remote or tag has them. The last one is 0123456789. " + (state == MergeState.Integration ? "Git deletes them later." : "Deleting the branch destroys the last trace of them."), i.Why);
+            Assert.StartsWith("A reset or rebase removed 2 commits from the branch, and no other branch, remote or tag has them. The last one is 0123456789. " + (state == MergeState.Integration ? "Git deletes them later." : "Deleting the branch destroys the last trace of them."), i.Why);
         }
     }
 
@@ -274,17 +274,22 @@ public sealed class TodoBuilderTests
         var b = B("x", MergeState.NotMerged, 3, 1, worktree: "w") with { DroppedTip = "0123456789abcdef", DroppedCommits = 1 };
         var i = Assert.Single(Build(Repo([b], [Home(), W("w", "x")])));
         Assert.Equal((TodoKind.DroppedCommits, true), (i.Kind, i.Unmerged));
-        Assert.StartsWith("A reset removed 1 commit from the branch, and no other branch, remote or tag has it. The last one is 0123456789. Deleting the branch destroys the last trace of it. The branch also has 3 commits that are not merged, 1 of them only on this computer.", i.Why);
+        Assert.StartsWith("A reset or rebase removed 1 commit from the branch, and no other branch, remote or tag has it. The last one is 0123456789. Deleting the branch destroys the last trace of it. The branch also has 3 commits that are not merged, 1 of them only on this computer.", i.Why);
         // A reset without "--hard" puts the work into the files, so uncommitted files and removed commits are one item.
         var both = Assert.Single(Build(Repo([b], [Home(), W("w", "x", Dirty(4))])));
         Assert.Equal((TodoKind.WorktreeUncommitted, true), (both.Kind, both.Unmerged));
-        Assert.Contains("A reset removed 1 commit from the branch, and no other branch, remote or tag has it. The last one is 0123456789. Git deletes it later. Its changes can be in these files.", both.Why);
+        Assert.Contains("A reset or rebase removed 1 commit from the branch, and no other branch, remote or tag has it. The last one is 0123456789. Git deletes it later. Its changes can be in these files.", both.Why);
         Assert.NotEqual(both.Fingerprint, Assert.Single(Build(Repo([b with { DroppedTip = null }], [Home(), W("w", "x", Dirty(4))]))).Fingerprint);
         // Done is for these removed commits. The tip counts only as long as it has work of its own.
         string Print(BranchInfo x) => Build(Repo([x], [Home()])).Single().Fingerprint;
         Assert.NotEqual(Print(b), Print(b with { Tip = "other" }));
         Assert.NotEqual(Print(b), Print(b with { DroppedTip = "ffff" }));
         Assert.Equal(Print(b with { Merge = MergeState.Merged }), Print(b with { Merge = MergeState.Merged, Tip = "other" }));
+        // Losses of more than one time: one branch for the last commit does not keep the others
+        string Why(params string[] others) => Build(Repo([b with { DroppedCommits = 9, OtherDroppedTips = others }], [Home()])).Single().Why;
+        Assert.Contains("The last ones are 0123456789 and aaaa.", Why("aaaa"));
+        Assert.Contains("The last ones are 0123456789, aaaa, bbbb and cccc.", Why("aaaa", "bbbb", "cccc"));
+        Assert.Contains("The last ones are 0123456789, aaaa, bbbb and 2 more.", Why("aaaa", "bbbb", "cccc", "dddd"));
     }
 
     [Fact]
@@ -299,6 +304,9 @@ public sealed class TodoBuilderTests
         // The main folder has the same problem, but nobody removes it.
         i = Assert.Single(Build(Repo([], [Home(branch: null) with { DroppedTip = "0123456789abcdef", DroppedCommits = 1 }])));
         Assert.Equal("The main checkout moved away from 1 commit, and no branch, remote or tag has it. The last one is 0123456789. Git deletes it later.", i.Why);
+        // Commits from the time before the folder had a branch
+        i = Assert.Single(Build(Repo([B("done", MergeState.Merged, worktree: "w")], [Home(), w with { Branch = "done" }])));
+        Assert.Equal((TodoKind.DroppedCommits, "worktree:w"), (i.Kind, i.ItemKey));
         // One item per folder
         foreach (var x in (WorktreeInfo[])[w with { Work = Dirty(1) }, w with { UniqueCommits = 3 }, w with { StatusError = "x" }])
             Assert.Contains("moved away from 2 commits", Assert.Single(Build(Repo([], [Home(), x]))).Why);

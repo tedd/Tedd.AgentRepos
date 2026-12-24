@@ -221,6 +221,9 @@ public sealed class GitCommandsTests : IDisposable
         Assert.Equal([keep], For(null, Detached with { DroppedTip = Lost, DroppedCommits = 2 }));
         Assert.Equal([keep], For(null, Detached with { DroppedTip = Lost, DroppedCommits = 2, Exists = false, Missing = WorktreeMissing.Deleted, Work = null }));
         Assert.Contains(keep, For(Open with { DroppedTip = Lost, DroppedCommits = 2 }, Tree));
+        // Each row of lost commits needs a branch, also when both items have some
+        var other = new CopyCommand(keep.Label, @"git -C 'D:\src\shop' branch rescue/" + Tip[..8] + " " + Tip);
+        Assert.Equal([keep, other], For(Merged with { DroppedTip = Lost, DroppedCommits = 3, OtherDroppedTips = [Tip] }, Tree with { DroppedTip = Tip, DroppedCommits = 1 }));
     }
 
     [Fact]

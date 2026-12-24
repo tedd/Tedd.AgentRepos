@@ -1,4 +1,3 @@
-using AgentRepos.App;
 using AgentRepos.Core.Engine;
 using AgentRepos.Core.Model;
 using AgentRepos.Core.Tracking;

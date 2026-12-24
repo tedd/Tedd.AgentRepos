@@ -50,7 +50,7 @@ public partial class TodoPage : Screen
     void OnRepo(object? sender, EventArgs e) => Use(_filter with { Repo = RepoBox.SelectedIndex > 0 ? _shown!.Repos[RepoBox.SelectedIndex - 1].Name : "" });
     void OnKind(object? sender, EventArgs e) => Use(_filter with { Kind = KindBox.SelectedIndex < 0 ? "" : TodoFilter.Kinds[KindBox.SelectedIndex].Key });
     void OnText(object? sender, TextChangedEventArgs e) => Use(_filter with { Text = e.NewTextValue ?? "" });
-    void OnClosed(object? sender, CheckedChangedEventArgs e) => Use(_filter with { Closed = e.Value });
+    void OnClosed(object? sender, bool on) => Use(_filter with { Closed = on });
 
     public override void Refresh()
     {

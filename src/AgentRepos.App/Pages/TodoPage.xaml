@@ -84,7 +84,7 @@
   <Grid RowDefinitions="Auto,Auto,*" Padding="24,12,24,20" RowSpacing="12">
     <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" RowSpacing="2">
       <Label Text="To-do" StyleClass="H1" />
-      <a:TextCheckBox x:Name="ClosedBox" Grid.Column="1" HeightRequest="28" CheckedChanged="OnClosed" AutomationId="todo-closed" />
+      <a:Check x:Name="ClosedBox" Grid.Column="1" HeightRequest="28" Toggled="OnClosed" AutomationId="todo-closed" />
       <Label Grid.Row="1" Grid.ColumnSpan="2" Text="Branches, worktrees and stashes with work that is not in your local branches." StyleClass="Dim" />
     </Grid>
     <a:Flow Grid.Row="1" Spacing="10" LineSpacing="8">

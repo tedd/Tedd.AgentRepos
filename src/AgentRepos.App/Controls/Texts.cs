@@ -21,6 +21,7 @@ public sealed class HitLabel : Label
             {
                 var hit = new Span { Text = part[..end] };
                 hit.SetDynamicResource(Span.BackgroundColorProperty, "Mark");
+                hit.SetDynamicResource(Span.TextColorProperty, "Ink"); // else black, also on the dark mark of the dark theme
                 f.Spans.Add(hit);
             }
             if (part.Length > end + 1) f.Spans.Add(new() { Text = part[(end + 1)..] });

@@ -13,6 +13,8 @@ public sealed class RowsView : CollectionView
     public RowsView()
     {
         SelectionMode = SelectionMode.None;
+        // The default brings the first row into view after each change. In a list that is not on the screen this call of MAUI fails and ends the app.
+        ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepScrollOffset;
         ItemTemplate = new ByClassName(this);
     }
 
@@ -33,7 +35,8 @@ public sealed class RowsView : CollectionView
     /// <summary>MAUI has only a selection. The control below it has a click, which the keyboard and a screen reader can do too.</summary>
     internal static void Setup() => CollectionViewHandler2.Mapper.AppendToMapping(nameof(LineClicked), (h, v) =>
     {
-        if (v is not RowsView list || h.PlatformView is not Microsoft.UI.Xaml.Controls.ItemsView w || w.IsItemInvokedEnabled) return;
+        // In a list without a click, Enter and the space key belong to the fields in the rows.
+        if (v is not RowsView list || list.LineClicked is null || h.PlatformView is not Microsoft.UI.Xaml.Controls.ItemsView w || w.IsItemInvokedEnabled) return;
         w.IsItemInvokedEnabled = true;
         // The item is a wrapper of MAUI that is not public. Its property "Item" is the line.
         w.ItemInvoked += (_, e) => { if ((e.InvokedItem as Line ?? e.InvokedItem?.GetType().GetProperty("Item")?.GetValue(e.InvokedItem)) is Line l) list.LineClicked?.Invoke(l); };

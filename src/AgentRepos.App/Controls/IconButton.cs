@@ -7,7 +7,7 @@ namespace AgentRepos.App.Controls;
 /// <summary>Quiet: no field until the mouse is on it. Link: the same with little space and the accent colour, to stand in a text. Card: a field for other content, which lies above it with InputTransparent.</summary>
 public enum ButtonKind { Normal, Primary, Quiet, Link, Card }
 
-/// <summary>A button of Windows with a picture, a text, or both. The tooltip is its name for a screen reader when it has no text.</summary>
+/// <summary>A button of Windows with a picture, a text, or both. Its name for a screen reader is the description, the text or the first line of the tooltip.</summary>
 public sealed class IconButton : View
 {
     public static readonly BindableProperty TextProperty = BindableProperty.Create(nameof(Text), typeof(string), typeof(IconButton));
@@ -48,6 +48,7 @@ sealed class IconButtonHandler() : ViewHandler<IconButton, WC.Button>(Map)
         [nameof(IconButton.Text)] = (h, v) => h.SetContent(v),
         [nameof(IconButton.Icon)] = (h, v) => h.SetContent(v),
         [nameof(IconButton.Color)] = (h, v) => h.SetColor(v.Color),
+        [nameof(IconButton.IsEnabled)] = (h, v) => { ViewMapper.UpdateProperty(h, v, nameof(IconButton.IsEnabled)); h._path.Opacity = v.IsEnabled ? 1 : 0.4; },
         ["ToolTip"] = (h, v) => { ViewMapper.UpdateProperty(h, v, "ToolTip"); h.SetName(v); }
     };
     readonly Microsoft.UI.Xaml.Shapes.Path _path = Draw.NewPath(16, 1.5);
@@ -59,7 +60,6 @@ sealed class IconButtonHandler() : ViewHandler<IconButton, WC.Button>(Map)
         _picture = new() { Width = 16, Height = 16, VerticalAlignment = W.VerticalAlignment.Center, Children = { _path } };
         var b = new WC.Button { MinWidth = 0, MinHeight = 0, CornerRadius = new(6), Content = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, Spacing = 6, Children = { _picture, _text } } };
         _path.SetBinding(W.Shapes.Shape.StrokeProperty, new W.Data.Binding { Source = b, Path = new(nameof(b.Foreground)) });
-        b.IsEnabledChanged += (_, _) => _path.Opacity = b.IsEnabled ? 1 : 0.4;
         return b;
     }
 
@@ -88,8 +88,9 @@ sealed class IconButtonHandler() : ViewHandler<IconButton, WC.Button>(Map)
 
     void SetName(IconButton v)
     {
-        if (string.IsNullOrEmpty(v.Text) && string.IsNullOrEmpty(SemanticProperties.GetDescription(v)) && ToolTipProperties.GetText(v) is string { Length: > 0 } tip)
-            W.Automation.AutomationProperties.SetName(PlatformView, tip.Split('\n')[0]);
+        if (!string.IsNullOrEmpty(SemanticProperties.GetDescription(v))) return;
+        // Windows finds the name only in a content that is one text, and here the content is a picture and a text.
+        W.Automation.AutomationProperties.SetName(PlatformView, !string.IsNullOrEmpty(v.Text) ? v.Text : (ToolTipProperties.GetText(v) as string ?? "").Split('\n')[0]);
     }
 
     void SetColor(Color? c)

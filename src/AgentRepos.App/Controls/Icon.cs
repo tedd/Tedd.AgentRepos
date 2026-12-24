@@ -27,7 +27,7 @@ public sealed class Icon : View
 }
 
 /// <summary>The Path of MAUI makes a drawing surface for each picture, and a list has hundreds of them. So this is a path of WinUI.</summary>
-sealed class IconHandler() : ViewHandler<Icon, WC.Grid>(Map)
+sealed class IconHandler() : ViewHandler<Icon, WC.Canvas>(Map)
 {
     static readonly PropertyMapper<Icon, IconHandler> Map = new(ViewMapper)
     {
@@ -38,12 +38,13 @@ sealed class IconHandler() : ViewHandler<Icon, WC.Grid>(Map)
     readonly WPath _path = Draw.NewPath(16);
 
     // With a background the whole field answers to the mouse, for the tooltip. The lines alone are thin.
-    protected override WC.Grid CreatePlatformView() => new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Children = { _path } };
+    protected override WC.Canvas CreatePlatformView() => new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent), Children = { _path } };
 }
 
 /// <summary>Parts that the own controls share.</summary>
 static class Draw
 {
+    /// <summary>A path on a field of 16. For another size put it into a Canvas: the layout does not know the scale, and a Grid that is smaller than 16 cuts the path.</summary>
     public static WPath NewPath(double size, double stroke = 1.6)
     {
         var p = new WPath

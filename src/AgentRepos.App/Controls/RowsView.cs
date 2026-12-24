@@ -13,6 +13,7 @@ public sealed class RowsView : CollectionView
     public RowsView()
     {
         SelectionMode = SelectionMode.None;
+        ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepScrollOffset; // the default goes to the first line at each new line
         ItemTemplate = new ByClassName(this);
     }
 

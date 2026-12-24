@@ -13,6 +13,8 @@ public sealed class RowsView : CollectionView
     public RowsView()
     {
         SelectionMode = SelectionMode.None;
+        // The other modes scroll to the first or the last line when a line is new.
+        ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepScrollOffset;
         ItemTemplate = new ByClassName(this);
     }
 

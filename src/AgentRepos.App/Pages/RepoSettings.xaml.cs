@@ -153,7 +153,11 @@ public partial class RepoSettings : ContentView
         await ChangeAsync(() => Engine.RemoveRepo(row.Id));
     }
 
-    void OnFilter(object? sender, TextChangedEventArgs e) => Refresh();
+    void OnFilter(object? sender, TextChangedEventArgs e)
+    {
+        Refresh();
+        Rows.ToTop();
+    }
 
     // ---------- add ----------
 

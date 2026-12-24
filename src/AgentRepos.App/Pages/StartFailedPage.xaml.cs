@@ -7,7 +7,8 @@ public partial class StartFailedPage : ContentPage
     {
         InitializeComponent();
         Reason.Text = MauiProgram.StartupError?.Message;
-        Help.Text = $"The data folder is {AppFolders.Data}. The log file is in its folder logs. If the index is damaged, exit the app and delete index.db. The app then reads the agent data again. Your settings stay.";
+        Folder.Text = AppFolders.Data;
+        Logs.Text = Path.Combine(AppFolders.Data, "logs");
     }
 
     static void OnFolder(object? sender, EventArgs e) => Desktop.OpenInExplorer(AppFolders.Data);

@@ -89,6 +89,10 @@
               <VerticalStackLayout Grid.Column="1" Spacing="2">
                 <Label x:Name="ProblemTitle" StyleClass="Strong" />
                 <a:SelectableLabel x:Name="ProblemText" />
+                <Grid x:Name="Trust" ColumnDefinitions="*,Auto" ColumnSpacing="10" Margin="0,6,0,0" IsVisible="False">
+                  <a:SelectableLabel x:Name="TrustCommand" StyleClass="Mono" VerticalOptions="Center" />
+                  <a:IconButton x:Name="CopyTrust" Grid.Column="1" Icon="copy" Text="Copy" Clicked="OnCopyTrust" VerticalOptions="Center" />
+                </Grid>
               </VerticalStackLayout>
             </Grid>
           </Border>

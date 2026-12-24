@@ -92,7 +92,7 @@ public sealed partial class RepoReader : IRepoReader
 
     static (RepoState State, string Error) Explain(Exception x) => x switch
     {
-        GitFailedException { IsDubiousOwnership: true } => (RepoState.DubiousOwnership, "The folder belongs to another Windows account, so git refuses to read it (dubious ownership). Only facts from the files are shown."),
+        GitFailedException { IsDubiousOwnership: true } => (RepoState.DubiousOwnership, "The folder belongs to another Windows account, so git refuses to read it (dubious ownership)."),
         GitFailedException { IsNotARepository: true } => (RepoState.NotAGitRepository, NoRepository),
         GitFailedException g when g.Message.Contains("unknown field name", StringComparison.Ordinal) => (RepoState.Error, "This version of git is too old. Version 2.41 or newer is needed."),
         _ => (RepoState.Error, x.Message)

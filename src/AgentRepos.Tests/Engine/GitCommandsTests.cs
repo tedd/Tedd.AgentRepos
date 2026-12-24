@@ -112,6 +112,11 @@ public sealed class GitCommandsTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(@"D:\Code\my repo\", "git config --global --add safe.directory 'D:/Code/my repo'")]
+    [InlineData(@"D:\Code\a&b", null)]
+    public void A_folder_of_another_account_can_be_trusted(string path, string? command) => Assert.Equal(command, GitCommands.Trust(path));
+
     // ---------- the commands for one item ----------
 
     [Fact]

@@ -69,6 +69,7 @@ public partial class RepoPage : Screen
             _lines.Clear();
             _toTop = true;
             Search.Text = "";
+            CopyTrust.Text = "Copy";
             Agents.Selected = new HashSet<string>();
         }
         // The address names the item: from a pop-up, the to-do list or the activity list. Then "tab" is a part of the dialog.
@@ -124,6 +125,8 @@ public partial class RepoPage : Screen
         Problem.IsVisible = !first && (s.State != RepoState.Ok || s.Error is not null);
         ProblemTitle.Text = !data ? "This repository cannot be read." : s.State != RepoState.Ok ? "The last read failed. You see the state from before." : "The last read was not complete.";
         ProblemText.Text = s.State == RepoState.Ok ? s.Error : Reason(s);
+        TrustCommand.Text = s.State == RepoState.DubiousOwnership ? GitCommands.Trust(s.Path) : null;
+        Trust.IsVisible = TrustCommand.Text is { Length: > 0 };
         Guess.IsVisible = data && s is { LocalBranchGuessed: true, LocalBranches.Count: > 0 } && view.Config.LocalBranches.Count == 0;
         if (Guess.IsVisible)
         {
@@ -139,9 +142,15 @@ public partial class RepoPage : Screen
     {
         RepoState.Missing => "The folder does not exist now. It can be on a drive that is not connected.",
         RepoState.NotAGitRepository => "The folder is not a git repository.",
-        RepoState.DubiousOwnership => "Another Windows account owns the folder, for example the sandbox account of an agent. Git refuses to read such folders. AgentRepos does not change this setting for you. " + s.Error,
+        RepoState.DubiousOwnership => "Another Windows account owns the folder, for example the sandbox account of an agent, so git refuses to read it. When you trust this folder, run this command in a terminal. Then press Refresh.",
         _ => s.Error ?? "Unknown reason."
     };
+
+    async void OnCopyTrust(object? sender, EventArgs e)
+    {
+        try { await Clipboard.Default.SetTextAsync(TrustCommand.Text); CopyTrust.Text = "Copied"; }
+        catch (Exception x) { AppLog.Warn("clipboard", x.Message); } // another program holds the clipboard
+    }
 
     async void ReadTree()
     {

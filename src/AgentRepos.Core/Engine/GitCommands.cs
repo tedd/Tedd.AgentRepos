@@ -70,6 +70,8 @@ public static class GitCommands
     /// <summary>Writes the .git file of a worktree again. The index is in the repository, so git then shows the files as before.</summary>
     public static string? RepairWorktrees(string mainPath) => Git(mainPath, "worktree repair");
     public static string? BranchFromCommit(string mainPath, string name, string oid) => Git(mainPath, "branch", name, oid);
+    /// <summary>For a folder of another Windows account, which git refuses to read. It changes only the settings of the user.</summary>
+    public static string? Trust(string path) => IsSafe(path) ? "git config --global --add safe.directory " + Quote(Path.TrimEndingDirectorySeparator(path).Replace('\\', '/')) : null;
     public static string? ShowStash(string mainPath, int index) => Git(mainPath, "stash show -p", "stash@{" + index.ToString(CultureInfo.InvariantCulture) + "}");
 
     /// <summary>

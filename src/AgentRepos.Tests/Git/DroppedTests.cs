@@ -78,20 +78,20 @@ public sealed class DroppedTests : IDisposable
         void Branch(string name, string title, params (string File, string Text)[] files) { _repo.Run("switch", "-q", "-c", name, "main"); _repo.Commit(title, files); }
         string Drop() { var tip = _repo.Run("rev-parse", "HEAD"); _repo.Run("reset", "-q", "--hard", "main"); return tip; }
 
-        // A rebase or a new author: the same title and author time, although the content became another one
+        // A rebase or an amend: the same title and author time, although the content became another one
         Branch("rewritten", "Write the report", ("a.txt", Feature())); _repo.Run("cherry-pick", Drop()); _repo.Write("a.txt", Lines((1, "x"))); _repo.Run("commit", "-q", "-a", "--amend", "--no-edit");
-        Branch("same-title", "Export the invoices", ("b.txt", Feature())); Drop(); _repo.Commit("Export the invoices", ("b.txt", Lines((1, "x"))));
+        Branch("same-title", "Export the invoices", ("b.txt", Feature())); Drop(); _repo.Commit("Export the invoices", ("b.txt", Feature("the end")));
         Branch("same-files", "First try of the import", ("c.txt", Feature())); Drop(); _repo.Commit("Import", ("c.txt", Feature())); _repo.Commit("Other content", ("c.txt", Lines((1, "x"))));
         _repo.Run("switch", "-q", "main"); _repo.Run("branch", "side"); _repo.Run("switch", "-q", "side"); _repo.Commit("side", ("d.txt", Feature())); _repo.Run("switch", "-q", "-c", "only-merge", "main"); _repo.Commit("Own", ("e.txt", "1\n"));
         _repo.Run("merge", "-q", "--no-ff", "-m", "Merge side", "side"); _repo.Run("reset", "-q", "--hard", "HEAD~1");
-        // The title says nothing, and the content is another one
-        Branch("wip", "wip", ("f.txt", Feature())); var wip = Drop(); _repo.Commit("wip", ("f.txt", Lines((1, "x"))));
+        // The title is the same, and the content is another one
+        Branch("title-only", "Export the numbers", ("f.txt", Feature())); var title = Drop(); _repo.Commit("Export the numbers", ("f.txt", Lines((1, "x"))));
         // One of two commits has a copy
-        Branch("half", "Read the settings", ("g.txt", Feature())); _repo.Commit("Write the settings", ("g2.txt", Feature())); var half = Drop(); _repo.Commit("Read the settings", ("g.txt", Lines((1, "x"))));
+        Branch("half", "Read the settings", ("g.txt", Feature())); _repo.Commit("Write the settings", ("g2.txt", Feature())); var half = Drop(); _repo.Commit("Read the settings", ("g.txt", Feature()));
         _repo.Run("switch", "-q", "main");
 
         var s = await Scan();
-        Assert.Equal([("half", half), ("wip", wip)], s.Branches.Where(b => b.DroppedTip is not null).Select(b => (b.Name, b.DroppedTip!)));
+        Assert.Equal([("half", half, 1), ("title-only", title, 1)], s.Branches.Where(b => b.DroppedTip is not null).Select(b => (b.Name, b.DroppedTip!, b.DroppedCommits)));
         await Scan(s); Assert.DoesNotContain("log", _calls);
     }
 
@@ -112,9 +112,9 @@ public sealed class DroppedTests : IDisposable
         s = await Scan(s, RefreshParts.Refs | RefreshParts.Status); Check();
         _repo.Run("branch", "rescue", left); s = await Scan(s);
         Assert.Equal([reset], s.Worktrees.Select(w => w.DroppedTip).OfType<string>());
-        // A branch in the folder: the log of the branch counts
+        // A branch in the folder does not bring the commits back
         At("reset", "switch", "-q", "-c", "new"); s = await Scan(s);
-        Assert.Empty(s.Worktrees.Select(w => w.DroppedTip).OfType<string>());
+        Assert.Equal([reset], s.Worktrees.Select(w => w.DroppedTip).OfType<string>());
     }
 
     [Fact]
@@ -125,7 +125,11 @@ public sealed class DroppedTests : IDisposable
         File.SetAttributes(Path.Combine(_repo.Git, "objects", first[..2], first[2..]), FileAttributes.Normal); File.Delete(Path.Combine(_repo.Git, "objects", first[..2], first[2..]));
         var s = await Scan();
         Assert.Equal((RepoState.Ok, null), (s.State, s.Error));
-        Assert.Equal([("bad", MergeState.NoCommits, null), ("good", MergeState.NoCommits, good), ("main", MergeState.Integration, null)], s.Branches.Select(b => (b.Name, b.Merge, b.DroppedTip)));
+        void Check() => Assert.Equal([("bad", MergeState.NoCommits, null), ("good", MergeState.NoCommits, good), ("main", MergeState.Integration, null)], s.Branches.Select(b => (b.Name, b.Merge, b.DroppedTip)));
+        Check();
+        // The search for the bad one is done only once
+        _repo.Run("switch", "-q", "main"); _repo.Commit("next"); s = await Scan(s); Check();
+        Assert.Equal(1, _calls.Count(c => c == "rev-list"));
     }
 
     [Fact]
@@ -138,10 +142,16 @@ public sealed class DroppedTests : IDisposable
     }
 
     [Fact]
-    public void Changed_lines_of_a_patch()
+    public void Changes_in_the_answer_of_diff_tree()
     {
-        var c = RepoReader.ChangedLines("diff --git a/x b/x\nindex 1..2\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n---- old\n+  new\n+\n\\ No newline at end of file\ndiff --git a/y b/y\nBinary files a/y and b/y differ\n");
-        Assert.Equal(["---- old", "+new"], c["diff --git a/x b/x"].Order(StringComparer.Ordinal).Reverse());
-        Assert.Empty(c["diff --git a/y b/y"]);
+        string one = new('1', 40), two = new('2', 40), blob = new('a', 40);
+        var c = RepoReader.ParsePatches($"{one}\ndiff --git a/x y b/x y\nindex {two}..{blob} 100644\n--- a/x y\n+++ b/x y\n@@ -1 +1,3 @@\n---- old\n+  new\n+\n+}}\n\\ No newline at end of file\ndiff --git a/y b/y\nindex {two}..{blob} 100644\nBinary files a/y and b/y differ\n"
+            + $"{two}\ndiff --cc z\nindex {one},{two}..{blob}\n--- a/z\n+++ b/z\n@@@ -5,1 -5,1 +5,3 @@@\n- ours\n -theirs\n++both\n+ ours too\n{one}\n");
+        Assert.Equal([one, two, one], c.Select(x => x.Commit));
+        Assert.Equal(["x y", "y"], c[0].Files.Keys);
+        Assert.Equal((true, "+new", "---- old", blob), c[0].Files["x y"] is var x ? (x.IsText, string.Join('|', x.Added), string.Join('|', x.Removed), x.Blob) : default);
+        Assert.Equal((false, 0, blob), c[0].Files["y"] is var y ? (y.IsText, y.Work.Count, y.Blob) : default);
+        Assert.Equal((true, "+both", 0, blob), c[1].Files["z"] is var z ? (z.IsText, string.Join('|', z.Added), z.Removed.Count, z.Blob) : default);
+        Assert.Empty(c[2].Files);
     }
 }

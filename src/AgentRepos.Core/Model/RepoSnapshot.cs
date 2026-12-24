@@ -96,10 +96,13 @@ public sealed record BranchInfo
     /// <summary>For squash merges: the commit in the local branch.</summary>
     public string? MergedCommit { get; init; }
     /// <summary>
-    /// A reset moved the branch away from this commit, and no local branch, other branch, remote or tag has its work. Only the reflog keeps it.
+    /// A reset or a rebase moved the branch away from this commit, and no local branch, other branch, remote or tag has its work. Only the reflog keeps it.
     /// </summary>
     public string? DroppedTip { get; init; }
+    /// <summary>All lost commits, also the ones of <see cref="OtherDroppedTips"/>.</summary>
     public int DroppedCommits { get; init; }
+    /// <summary>Lost commits of earlier times that are not in the history of <see cref="DroppedTip"/>, the newest first.</summary>
+    public IReadOnlyList<string> OtherDroppedTips { get; init; } = [];
     /// <summary>A merge into the primary local branch gives conflicts. Null when unknown.</summary>
     public bool? Conflicts { get; init; }
     public DateTimeOffset? CreatedAt { get; init; }
@@ -146,9 +149,11 @@ public sealed record WorktreeInfo
     public IReadOnlyList<ModuleWork> ModuleWork { get; init; } = [];
     /// <summary>For a detached HEAD: commits that no branch, remote or tag has.</summary>
     public int UniqueCommits { get; init; }
-    /// <summary>For a detached HEAD that moved away from own commits: the last of these commits, if no branch, remote or tag has it. Only the reflog of the worktree keeps it.</summary>
+    /// <summary>For a HEAD that was detached and moved away from own commits: the last of these commits, if no branch, remote or tag has it. Only the reflog of the worktree keeps it. HEAD can be on a branch now.</summary>
     public string? DroppedTip { get; init; }
     public int DroppedCommits { get; init; }
+    /// <summary>As in <see cref="BranchInfo.OtherDroppedTips"/>.</summary>
+    public IReadOnlyList<string> OtherDroppedTips { get; init; } = [];
     /// <summary>Thread id from &lt;admin&gt;/codex-thread.json, if present.</summary>
     public string? CodexThreadId { get; init; }
     /// <summary>The admin folder has the marker file of the Claude desktop app.</summary>

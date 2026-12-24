@@ -17,17 +17,14 @@ internal sealed record GitLayout(string MainPath, string GitDir, string CommonDi
     public bool IsReftable => Directory.Exists(Path.Combine(CommonDir, "reftable"));
 }
 
-internal sealed record ReflogEntry(string OldOid, string NewOid, DateTimeOffset At, string Message);
+/// <param name="Mail">Mail address of the committer of the line, thus an identity of this computer.</param>
+internal sealed record ReflogEntry(string OldOid, string NewOid, DateTimeOffset At, string Message, string Mail);
 
 /// <param name="At">Creation time. Null when git has no creation line any more.</param>
 /// <param name="From">Start point, from "branch: Created from X".</param>
 /// <param name="FirstEntry">Oldest line that is left. The branch is not younger than this.</param>
 /// <param name="HadCommits">False: the branch only moved to commits that existed already.</param>
-internal sealed record BranchBirth(DateTimeOffset? At, string? From, IReadOnlyList<string> FormerNames, DateTimeOffset? FirstEntry, bool StartsWithForeignWork, bool HadCommits, Drop? Drop = null);
-
-/// <summary>The last time that a reset took a branch or a detached HEAD away from commits that were made there.</summary>
-/// <param name="Later">Commits that were made after the reset.</param>
-internal sealed record Drop(string Tip, IReadOnlyList<string> Later);
+internal sealed record BranchBirth(DateTimeOffset? At, string? From, IReadOnlyList<string> FormerNames, DateTimeOffset? FirstEntry, bool StartsWithForeignWork, bool HadCommits, Trail Trail);
 
 /// <summary>What &lt;common&gt;/worktrees/&lt;id&gt; tells about a worktree. For the main checkout the common folder itself has the same files.</summary>
 /// <param name="Missing">None: the folder and its .git file are there.</param>
@@ -272,14 +269,15 @@ internal static partial class GitFiles
         int gt = head.LastIndexOf('>'); // names can contain spaces: go on behind the mail address
         if (b < 0 || gt < b) return null;
         var when = head[(gt + 1)..].Trim().Split(' ');
-        return Unix(when[0]) is { } t ? new(head[..a], head[(a + 1)..b], t, tab < 0 ? "" : line[(tab + 1)..]) : null;
+        return Unix(when[0]) is { } t ? new(head[..a], head[(a + 1)..b], t, tab < 0 ? "" : line[(tab + 1)..], head[(head.LastIndexOf('<', gt) + 1)..gt]) : null;
     }
 
     /// <summary>Creation line, former names and activity of a branch. Renames keep the file, so follow them.</summary>
-    public static BranchBirth BirthOf(string branch, List<ReflogEntry> log)
+    /// <param name="logs">Gets what the log tells about commits.</param>
+    public static BranchBirth BirthOf(string branch, List<ReflogEntry> log, RepoLogs logs)
     {
         const string renamed = "Branch: renamed refs/heads/", copied = "Branch: copied refs/heads/", created = "branch: Created from ";
-        if (log.Count == 0) return new(null, null, [], null, false, true);
+        if (log.Count == 0) return new(null, null, [], null, false, true, new([], 0));
         var former = new List<string>(); int first = 0; bool isCopy = false;
         for (int i = 0; i < log.Count; i++)
         {
@@ -296,48 +294,18 @@ internal static partial class GitFiles
         bool foreign = entry.Message.StartsWith("fetch", StringComparison.Ordinal) || entry.Message.StartsWith("clone", StringComparison.Ordinal)
             || from is not null && former.Append(branch).Any(n => from.EndsWith("/" + n, StringComparison.Ordinal) && (from.StartsWith("refs/remotes/", StringComparison.Ordinal) || from.Count(c => c == '/') == n.Count(c => c == '/') + 1));
         bool commits = entry.Message.StartsWith("commit", StringComparison.Ordinal) || log.Skip(first + 1).Any(e => e.OldOid != e.NewOid && !OnlyMoves(e.Message));
-        return new(known ? entry.At : null, from, former.Distinct().ToList(), entry.At, foreign, commits, DropOf(log.Skip(first), false));
+        return new(known ? entry.At : null, from, former.Distinct().ToList(), entry.At, foreign, commits, logs.OfBranch(log, first));
     }
 
-    /// <param name="head">The log is from a detached HEAD. A checkout of another commit leaves commits behind, too.</param>
-    public static Drop? DropOf(IEnumerable<ReflogEntry> log, bool head)
-    {
-        const string checkout = "checkout: moving from ";
-        bool own = false; string? tip = null; List<string> later = [];
-        (string? Tip, List<string> Later, int Count) before = (null, later, 0); // at the last checkout
-        foreach (var e in log)
-        {
-            bool leaves = head && e.Message.StartsWith(checkout, StringComparison.Ordinal);
-            if (leaves && !(e.Message[checkout.Length..].Split(' ')[0] is { Length: 40 or 64 } from && from.All(char.IsAsciiHexDigit)))
-            {
-                // HEAD was on a branch since the last checkout, and the log of that branch tells about these commits
-                (tip, later, own) = (before.Tip, before.Later, false);
-                later.RemoveRange(before.Count, later.Count - before.Count);
-                continue;
-            }
-            if (HasMoved(e))
-            {
-                if (leaves || IsReset(e.Message)) { if (own) (tip, later, own) = (e.OldOid, [], false); }
-                else if (MakesCommits(e.Message)) { own = true; later.Add(e.NewOid); }
-            }
-            if (leaves) before = (tip, later, later.Count);
-        }
-        return tip is null ? null : new(tip, later);
-    }
-
-    /// <summary>The commits that were made here. A fetch or a checkout also brings new commits, but others made them.</summary>
-    public static IEnumerable<ReflogEntry> OwnCommits(IEnumerable<ReflogEntry> log) => log.Where(e => HasMoved(e) && MakesCommits(e.Message));
-
-    /// <summary>False: nothing moved, or this line is the creation.</summary>
-    static bool HasMoved(ReflogEntry e) => e.OldOid != e.NewOid && !(IsZero(e.OldOid) && !e.Message.StartsWith("commit", StringComparison.Ordinal));
-    static bool MakesCommits(string m) => !OnlyMoves(m) && !FromOthers(m);
-    static bool FromOthers(string m) => m.StartsWith("fetch", StringComparison.Ordinal) || m.StartsWith("clone", StringComparison.Ordinal) || m.StartsWith("branch: Created from", StringComparison.Ordinal)
-        || m.StartsWith("checkout", StringComparison.Ordinal) || m.Contains("(start): ", StringComparison.Ordinal) || m.Contains("(abort): ", StringComparison.Ordinal);
     static bool IsReset(string m) => m.StartsWith("branch: Reset to", StringComparison.Ordinal) || m.StartsWith("reset: moving to", StringComparison.Ordinal) || m.EndsWith(": forced-update", StringComparison.Ordinal);
 
     /// <summary>These messages say that the branch went to a commit that existed already.</summary>
-    static bool OnlyMoves(string m) => IsReset(m) || m.StartsWith("Branch: ", StringComparison.Ordinal) || m.StartsWith("rebase finished", StringComparison.Ordinal)
+    internal static bool OnlyMoves(string m) => IsReset(m) || m.StartsWith("Branch: ", StringComparison.Ordinal) || m.StartsWith("rebase finished", StringComparison.Ordinal)
         || m.Contains("(finish): ", StringComparison.Ordinal) /* "rebase" and "pull --rebase" */ || m.EndsWith(": Fast-forward", StringComparison.Ordinal);
+
+    /// <summary>git works without a branch during a rebase of a branch. The commits still belong to the branch.</summary>
+    /// <param name="dir">The git folder of the checkout.</param>
+    public static bool RebasesBranch(string dir) => new[] { "rebase-merge", "rebase-apply" }.Any(d => ReadLine(Path.Combine(dir, d, "head-name"))?.StartsWith(Heads, StringComparison.Ordinal) == true);
 
     public static List<ReflogEntry> ReadBranchLog(string common, string branch) => ReadReflog(LogOf(common, Heads + branch));
     public static string LogOf(string common, string refName) => Path.Combine(common, "logs", refName.Replace('/', Path.DirectorySeparatorChar));

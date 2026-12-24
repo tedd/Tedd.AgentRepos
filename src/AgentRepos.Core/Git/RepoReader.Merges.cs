@@ -105,26 +105,27 @@ public sealed partial class RepoReader
             // The tips again, because a verdict belongs to an exact pair of commits. Costs one process when nothing moved.
             var refs = await ReadRefsAsync(at, ct).ConfigureAwait(false);
             var (locals, _) = LocalBranchesOf(snapshot.LocalBranches, refs, snapshot, null);
-            var detached = snapshot.Worktrees.Where(w => w.Branch is null && w.Head.Length > 0).ToList();
-            var (drops, left) = (DropsOf(await ReadBirthsAsync(at, refs.Branches, ct).ConfigureAwait(false)), ReadDetachedDrops(at, detached.Select(w => w.Id)));
-            var facts = await ReadFactsAsync(at, refs, locals, detached.Select(w => w.Head), drops.Values.Concat(left.Values), ct).ConfigureAwait(false);
+            static bool Detached(WorktreeInfo w) => w.Branch is null && w.Head.Length > 0;
+            var logs = await ReadLogsAsync(at, refs.Branches, snapshot.Worktrees.Select(w => (w.Id, Detached(w))), ct).ConfigureAwait(false);
+            var facts = await ReadFactsAsync(at, refs, locals, snapshot.Worktrees.Where(Detached).Select(w => w.Head), logs, ct).ConfigureAwait(false);
             var targets = Targets(locals, facts);
             var results = new RunCache(cache);
             // A branch that waits only for the answer about its reset has no commits. When it moved since the snapshot, the next scan has the answer.
             int Ahead(BranchInfo b, string target) => refs.Oids.GetValueOrDefault(Heads + b.Name) == b.Tip && facts.AheadBehind.GetValueOrDefault(b.Name) is { } c && c.TryGetValue(target, out var n) ? n.Ahead : b.Ahead == 0 ? -1 : b.Ahead;
             var branches = await TestMergesAsync(at, snapshot.Branches, targets, Ahead, results, ct).ConfigureAwait(false);
             // A log belongs to the present place of the branch
-            foreach (var b in branches) if (refs.Oids.GetValueOrDefault(Heads + b.Name) != b.Tip) drops.Remove(b.Name);
-            var worktrees = snapshot.Worktrees;
-            try { (branches, worktrees) = await SettleDropsAsync(at, branches, worktrees, snapshot.Branches, drops, left, facts, targets, results, test: true, ct).ConfigureAwait(false); }
+            foreach (var b in branches) if (refs.Oids.GetValueOrDefault(Heads + b.Name) != b.Tip) logs.Births.Remove(b.Name);
+            var (tested, worktrees) = (branches, snapshot.Worktrees);
+            Task<(IReadOnlyList<BranchInfo>, List<WorktreeInfo>)> Settle(bool test) => SettleDropsAsync(at, tested, snapshot.Worktrees, snapshot.Branches, logs, facts, targets, results, test, ct);
+            try { (branches, worktrees) = await Settle(test: true).ConfigureAwait(false); }
             catch (TimeoutException x)
             {
-                // The branches after a reset must wait. Without the answer an empty one looks like a merged one.
+                // The branches with an open question must wait. Without the answer an empty one looks like a merged one.
                 results.Problem ??= x.Message;
-                branches = [.. branches.Zip(snapshot.Branches, (now, before) => drops.ContainsKey(now.Name) ? before : now)];
+                (branches, worktrees) = await Settle(test: false).ConfigureAwait(false);
             }
 
-            var tips = branches.Concat(refs.Branches).Select(b => b.Tip).Concat(facts.Dropped.Keys).ToHashSet(StringComparer.Ordinal);
+            var tips = branches.Concat(refs.Branches).Select(b => b.Tip).Concat(facts.Emptied.Values).ToHashSet(StringComparer.Ordinal);
             _detector.KeepOnly(at.CommonDir, tips);
             var common = PathNorm.Key(GitFiles.FinalPath(at.CommonDir));
             foreach (var group in targets.GroupBy(t => t.Name)) cache.Prune(CacheKey(common, group.Key), tips, [.. group.Select(t => t.Tip)]);

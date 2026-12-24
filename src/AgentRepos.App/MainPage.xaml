@@ -57,7 +57,7 @@
       <BoxView Color="{DynamicResource Dim}">
         <BoxView.GestureRecognizers><TapGestureRecognizer Tapped="OnOutside" /></BoxView.GestureRecognizers>
       </BoxView>
-      <p:ItemDialog x:Name="Dialog" Margin="24" MaximumWidthRequest="900" />
+      <p:ItemDialog x:Name="Dialog" />
     </Grid>
 
     <VerticalStackLayout x:Name="Toasts" Grid.ColumnSpan="2" Margin="18" Spacing="9" WidthRequest="360" HorizontalOptions="End" VerticalOptions="End" AutomationId="messages" BindableLayout.ItemTemplate="{StaticResource ToastLine}" />

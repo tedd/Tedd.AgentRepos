@@ -20,6 +20,13 @@ public sealed class RowsView : CollectionView
         ItemTemplate = new ByClassName(this);
     }
 
+    /// <summary>MAUI takes the name of a row for a screen reader from the line, but only when it makes the row. With this binding the name changes with the data.</summary>
+    protected override void OnChildAdded(Element child)
+    {
+        base.OnChildAdded(child);
+        if (child != Header) child.SetBinding(SemanticProperties.DescriptionProperty, new Binding("Data", stringFormat: "{0}"));
+    }
+
     sealed class ByClassName(RowsView list) : DataTemplateSelector
     {
         readonly Dictionary<Type, DataTemplate> _found = [];

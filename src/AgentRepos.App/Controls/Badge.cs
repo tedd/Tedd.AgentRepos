@@ -41,7 +41,13 @@ sealed class BadgeHandler : ViewHandler<Badge, WC.Border>
 {
     static readonly PropertyMapper<Badge, BadgeHandler> Map = new(ViewMapper)
     {
-        [nameof(Badge.Text)] = (h, v) => { h._text.Text = v.Text ?? ""; h._text.Visibility = string.IsNullOrEmpty(v.Text) ? W.Visibility.Collapsed : W.Visibility.Visible; },
+        [nameof(Badge.Text)] = (h, v) =>
+        {
+            bool none = string.IsNullOrEmpty(v.Text);
+            h._text.Text = v.Text ?? "";
+            h._text.Visibility = none ? W.Visibility.Collapsed : W.Visibility.Visible;
+            h._picture.Margin = new(0, 0, none ? 0 : 4, 0);
+        },
         [nameof(Badge.Icon)] = (h, v) => { Draw.SetPicture(h._path, v.Icon); h._picture.Visibility = h._path.Visibility; },
         [nameof(Badge.Kind)] = (h, v) => h.PlatformView.Padding = v.Kind == BadgeKind.Plain ? new(0) : new(6, 1, 7, 2),
         [nameof(Badge.Fill)] = (h, v) => h.PlatformView.Background = Draw.Brush(v.Fill),
@@ -53,6 +59,10 @@ sealed class BadgeHandler : ViewHandler<Badge, WC.Border>
 
     public BadgeHandler() : base(Map) => _picture = new() { Width = 13, Height = 13, VerticalAlignment = W.VerticalAlignment.Center, Children = { _path } };
 
-    protected override WC.Border CreatePlatformView() =>
-        new() { CornerRadius = new(5), Child = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, Spacing = 4, Children = { _picture, _text } } };
+    /// <summary>A grid and not a stack: a stack gives the text all the width that it wants, and then a long text has no dots at its end.</summary>
+    protected override WC.Border CreatePlatformView()
+    {
+        WC.Grid.SetColumn(_text, 1);
+        return new() { CornerRadius = new(5), Child = new WC.Grid { ColumnDefinitions = { new() { Width = W.GridLength.Auto }, new() }, Children = { _picture, _text } } };
+    }
 }

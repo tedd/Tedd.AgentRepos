@@ -1,0 +1,116 @@
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:a="clr-namespace:AgentRepos.App.Controls"
+             xmlns:p="clr-namespace:AgentRepos.App.Pages"
+             x:Class="AgentRepos.App.Pages.RepoSettings">
+  <ContentView.Resources>
+    <DataTemplate x:Key="RepoSetLine" x:DataType="p:RepoSetLine">
+      <Grid>
+        <a:Cells Padding="14,8" Spacing="12" MinimumHeightRequest="56">
+          <a:Check a:Cells.Size="84" IsChecked="{Binding Data.Monitored}" Toggled="OnMonitor" SemanticProperties.Description="{Binding Data.MonitorName}" VerticalOptions="Center" />
+          <a:Halves a:Cells.Size="*">
+            <VerticalStackLayout VerticalOptions="Center" Spacing="1">
+              <Label Text="{Binding Data.Name}" StyleClass="Strong,Cut" ToolTipProperties.Text="{Binding Data.Name}" />
+              <Label Text="{Binding Data.Path}" StyleClass="Faint,Small,Cut" ToolTipProperties.Text="{Binding Data.Path}" />
+              <a:Badge Kind="Warning" Icon="warning" Text="{Binding Data.Problem}" IsVisible="{Binding Data.HasProblem}" ToolTipProperties.Text="{Binding Data.ProblemTip}" HorizontalOptions="Start" Margin="0,3,0,0" />
+            </VerticalStackLayout>
+            <VerticalStackLayout VerticalOptions="Center" Spacing="4">
+              <a:BranchBox Text="{Binding Data.Branches}" Placeholder="{Binding Data.Placeholder}" Names="{Binding Names}" Committed="OnBranches" SemanticProperties.Description="{Binding Data.BranchesName}" ToolTipProperties.Text="Your own branches, separated by commas&#10;Work that is in none of them counts as not merged. The first one is the main one." />
+              <Grid IsVisible="{Binding Data.HasHint}" ColumnDefinitions="13,*" ColumnSpacing="6">
+                <a:Icon Name="warning" Size="13" Color="{DynamicResource Warning}" VerticalOptions="Start" Margin="0,2,0,0" />
+                <Label Grid.Column="1" Text="{Binding Data.Hint}" StyleClass="Small" TextColor="{DynamicResource Warning}" />
+              </Grid>
+              <a:Badge Kind="Warning" Icon="warning" Text="{Binding Data.Wrong}" IsVisible="{Binding Data.HasWrong}" ToolTipProperties.Text="{Binding Data.Wrong}" HorizontalOptions="Start" />
+            </VerticalStackLayout>
+          </a:Halves>
+          <Grid a:Cells.Size="76" a:Cells.From="420">
+            <a:IconButton Kind="Link" Text="{Binding Data.NotMerged}" IsVisible="{Binding Data.HasWork}" Clicked="OnOpenRepo" ToolTipProperties.Text="{Binding Data.NotMergedTip}" SemanticProperties.Description="{Binding Data.OpenName}" HorizontalOptions="End" VerticalOptions="Center" Margin="0,0,-4,0" />
+            <Label Text="{Binding Data.NotMerged}" IsVisible="{Binding Data.NoWork}" StyleClass="Faint,Num" VerticalOptions="Center" />
+          </Grid>
+          <a:IconButton a:Cells.Size="30" Kind="Quiet" Icon="trash" Clicked="OnRemove" ToolTipProperties.Text="Remove from the list&#10;The files stay as they are." SemanticProperties.Description="{Binding Data.RemoveName}" VerticalOptions="Center" />
+        </a:Cells>
+        <BoxView StyleClass="Hair" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="FoundLine" x:DataType="p:FoundLine">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Padding="14,18,14,8">
+        <VerticalStackLayout Spacing="2">
+          <Label Text="{Binding Data.Title}" StyleClass="H2" />
+          <Label Text="These folders are in the chats of your agents, but not in the list above." StyleClass="Dim" />
+        </VerticalStackLayout>
+        <a:IconButton Grid.Column="1" Text="{Binding Data.Add}" Icon="plus" IsEnabled="{Binding Data.Any}" Clicked="OnAddPicked" AutomationId="add-suggested" VerticalOptions="Center" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="PickAllLine" x:DataType="p:PickAllLine">
+      <Grid HeightRequest="36">
+        <a:Check Text="Select all" IsChecked="{Binding Data.State}" Toggled="OnPickAll" Margin="14,0" />
+        <BoxView StyleClass="Hair" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="PickLine" x:DataType="p:PickLine">
+      <Grid HeightRequest="36">
+        <a:Check IsChecked="{Binding Data.Picked}" Toggled="OnPick" ToolTipProperties.Text="{Binding Data.Tip}" SemanticProperties.Description="{Binding Data.Path}" Margin="14,0" />
+        <a:Cells Padding="42,0,14,0" InputTransparent="True">
+          <Label a:Cells.Size="*" Text="{Binding Data.Path}" StyleClass="Cut" VerticalOptions="Center" />
+          <HorizontalStackLayout a:Cells.From="420" Spacing="3" BindableLayout.ItemsSource="{Binding Data.Agents}">
+            <BindableLayout.ItemTemplate><DataTemplate x:DataType="x:String"><a:AgentIcon Agent="{Binding .}" Size="18" /></DataTemplate></BindableLayout.ItemTemplate>
+          </HorizontalStackLayout>
+          <Label a:Cells.From="420" Text="{Binding Data.Detail}" StyleClass="Dim" VerticalOptions="Center" LineBreakMode="NoWrap" />
+        </a:Cells>
+        <BoxView StyleClass="Hair" />
+      </Grid>
+    </DataTemplate>
+  </ContentView.Resources>
+
+  <Grid>
+    <Border x:Name="ListPart" StyleClass="Card">
+      <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
+        <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8" Padding="14,11">
+          <a:IconButton x:Name="AddButton" Kind="Primary" Icon="plus" Text="Add a folder" Clicked="OnAdd" AutomationId="add-folder" />
+          <a:IconButton x:Name="FindButton" Grid.Column="1" Icon="search" Text="Find in a folder" Clicked="OnFind" AutomationId="find-repos" ToolTipProperties.Text="Find repositories&#10;Select a folder. AgentRepos looks for all repositories in it." />
+          <SearchBar x:Name="Filter" Grid.Column="2" HeightRequest="32" Placeholder="Find" IsVisible="False" TextChanged="OnFilter" AutomationId="find" SemanticProperties.Description="Find a repository" IsSpellCheckEnabled="False" />
+        </Grid>
+        <Label x:Name="Message" Grid.Row="1" StyleClass="Dim" IsVisible="False" Padding="14,0,14,11" AutomationId="message" />
+        <Grid x:Name="Elsewhere" Grid.Row="2" IsVisible="False" Padding="10,0,14,9"><a:IconButton x:Name="ToFound" Kind="Link" Clicked="OnToFound" HorizontalOptions="Start" /></Grid>
+        <Grid x:Name="Head" Grid.Row="3" IsVisible="False">
+          <BoxView StyleClass="Hair" VerticalOptions="Start" />
+          <a:Cells Padding="14,0" Spacing="12" HeightRequest="38">
+            <Grid a:Cells.Size="84">
+              <a:Check x:Name="MonitorAll" Toggled="OnMonitorAll" AutomationId="monitor-all" />
+              <Label Text="Monitor" StyleClass="ColumnHead" Margin="28,0,0,0" VerticalOptions="Center" InputTransparent="True" />
+            </Grid>
+            <a:Halves a:Cells.Size="*">
+              <Label Text="Repository" StyleClass="ColumnHead" VerticalOptions="Center" />
+              <Label x:Name="BranchHead" Text="Local branches" StyleClass="ColumnHead" VerticalOptions="Center" ToolTipProperties.Text="Your own branches, separated by commas&#10;Work that is in none of them counts as not merged. The first one is the main one." />
+            </a:Halves>
+            <Grid a:Cells.Size="76" a:Cells.From="420"><Label Text="Not merged" StyleClass="ColumnHead,Num" VerticalOptions="Center" ToolTipProperties.Text="Branches with work that is not in your local branches" /></Grid>
+            <Grid a:Cells.Size="30" />
+          </a:Cells>
+          <BoxView StyleClass="Hair" />
+        </Grid>
+        <a:RowsView x:Name="Rows" Grid.Row="4" AutomationId="repos" SemanticProperties.Description="Repositories" />
+      </Grid>
+    </Border>
+
+    <Border x:Name="FindPart" StyleClass="Card" IsVisible="False" AutomationId="find-part">
+      <Grid RowDefinitions="Auto,*,Auto">
+        <VerticalStackLayout Padding="14,12" Spacing="2">
+          <Label x:Name="FindTitle" StyleClass="H2,Cut" />
+          <HorizontalStackLayout Spacing="8">
+            <ActivityIndicator x:Name="Finding" WidthRequest="16" HeightRequest="16" VerticalOptions="Center" />
+            <Label x:Name="FindState" StyleClass="Dim" AutomationId="find-state" />
+          </HorizontalStackLayout>
+        </VerticalStackLayout>
+        <Grid Grid.Row="1">
+          <BoxView StyleClass="Hair" VerticalOptions="Start" />
+          <a:RowsView x:Name="FindRows" AutomationId="found" SemanticProperties.Description="Repositories that were found" Margin="0,1,0,0" />
+          <BoxView StyleClass="Hair" />
+        </Grid>
+        <HorizontalStackLayout Grid.Row="2" Padding="14,11" Spacing="8" HorizontalOptions="End">
+          <a:IconButton x:Name="CancelFind" Text="Cancel" Clicked="OnCancelFind" AutomationId="cancel-find" />
+          <a:IconButton x:Name="AddFound" Kind="Primary" Text="Add" Clicked="OnAddFound" AutomationId="add-found" />
+        </HorizontalStackLayout>
+      </Grid>
+    </Border>
+  </Grid>
+</ContentView>

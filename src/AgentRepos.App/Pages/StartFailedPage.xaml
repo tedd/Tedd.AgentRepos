@@ -3,15 +3,30 @@
              xmlns:a="clr-namespace:AgentRepos.App.Controls"
              x:Class="AgentRepos.App.Pages.StartFailedPage"
              BackgroundColor="{DynamicResource Page}">
-  <Border StyleClass="Card" MaximumWidthRequest="640" Padding="24" Margin="24" VerticalOptions="Center">
-    <VerticalStackLayout Spacing="12">
-      <Label Text="AgentRepos cannot start" StyleClass="H1" />
-      <a:SelectableLabel x:Name="Reason" StyleClass="Dim" AutomationId="reason" />
-      <a:SelectableLabel x:Name="Help" />
-      <HorizontalStackLayout Spacing="8">
-        <a:IconButton Text="Open the data folder" Icon="folder" Clicked="OnFolder" />
-        <a:IconButton Text="Exit" Clicked="OnExit" />
-      </HorizontalStackLayout>
-    </VerticalStackLayout>
-  </Border>
+  <ScrollView>
+    <Grid Padding="24">
+      <Border StyleClass="Card" MaximumWidthRequest="640" Padding="24" VerticalOptions="Center" AutomationId="start-failed">
+        <VerticalStackLayout Spacing="14">
+          <Label Text="AgentRepos cannot start" StyleClass="H1" />
+          <Border StyleClass="Note,NoteCritical">
+            <Grid ColumnDefinitions="16,*" ColumnSpacing="8">
+              <a:Icon Name="warning" Color="{DynamicResource Critical}" VerticalOptions="Start" Margin="0,1,0,0" />
+              <a:SelectableLabel x:Name="Reason" Grid.Column="1" AutomationId="reason" />
+            </Grid>
+          </Border>
+          <Label Text="If the index is damaged, exit the app and delete the file index.db in the data folder. The app then reads the agent data again. Your settings stay." />
+          <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="6">
+            <Label Text="Data folder" StyleClass="Dim" />
+            <a:SelectableLabel x:Name="Folder" Grid.Column="1" StyleClass="Mono" Margin="0,2,0,0" LineBreakMode="CharacterWrap" AutomationId="data-folder" />
+            <Label Grid.Row="1" Text="Log files" StyleClass="Dim" />
+            <a:SelectableLabel x:Name="Logs" Grid.Row="1" Grid.Column="1" StyleClass="Mono" Margin="0,2,0,0" LineBreakMode="CharacterWrap" AutomationId="log-folder" />
+          </Grid>
+          <HorizontalStackLayout Spacing="8" Margin="0,4,0,0">
+            <a:IconButton Kind="Primary" Text="Open the data folder" Icon="folder" Clicked="OnFolder" AutomationId="open-folder" />
+            <a:IconButton Text="Exit" Clicked="OnExit" AutomationId="exit" />
+          </HorizontalStackLayout>
+        </VerticalStackLayout>
+      </Border>
+    </Grid>
+  </ScrollView>
 </ContentPage>

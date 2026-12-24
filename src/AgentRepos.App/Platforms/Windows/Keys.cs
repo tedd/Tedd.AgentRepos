@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Windows.System;
 using KeyboardAccelerator = Microsoft.UI.Xaml.Input.KeyboardAccelerator;
 
@@ -28,6 +30,24 @@ static class Keys
         };
         // The mouse button for "back".
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => { if (e.GetCurrentPoint(root).Properties.IsXButton1Pressed) { e.Handled = true; back(); } }), true);
+    }
+
+    /// <summary>Moves the focus to the next row of a list, or from the last row to the one above it.</summary>
+    public static void ToNextRow(VisualElement list)
+    {
+        if (list.Handler?.PlatformView is not UIElement root) return;
+        var inside = new FindNextElementOptions { SearchRoot = root };
+        if (FocusManager.TryMoveFocus(FocusNavigationDirection.Down, inside)) return;
+        // The row itself can have the focus too, so the way up can need two steps.
+        var row = Row();
+        while (FocusManager.TryMoveFocus(FocusNavigationDirection.Up, inside) && Row() == row) { }
+
+        ItemContainer? Row()
+        {
+            var e = FocusManager.GetFocusedElement(root.XamlRoot) as DependencyObject;
+            while (e is not null and not ItemContainer) e = VisualTreeHelper.GetParent(e);
+            return e as ItemContainer;
+        }
     }
 
     /// <summary>Moves the focus into a dialog that covers the page, and keeps the Tab key in it.</summary>

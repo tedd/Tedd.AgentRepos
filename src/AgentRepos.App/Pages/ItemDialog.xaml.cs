@@ -38,11 +38,11 @@ public partial class ItemDialog : ContentView
         Paint();
     }
 
-    /// <summary>Data changed, or a minute passed. Reads again only when the repository has a new state.</summary>
+    /// <summary>Data changed, or a minute passed. Reads again only when the repository has a new state, or when a read of it was not at its end the last time.</summary>
     public void Refresh()
     {
         if (_item is null) return;
-        if (!ReferenceEquals(Engine.GetRepo(_item.RepoId), _repo)) Load();
+        if (!ReferenceEquals(Engine.GetRepo(_item.RepoId), _repo) || _details is { Reading: true } && !Engine.IsScanning(_item.RepoId)) Load();
         Paint();
     }
 

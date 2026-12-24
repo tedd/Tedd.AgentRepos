@@ -64,6 +64,28 @@ public class ItemLinesTests
         Assert.Equal("This work is on no branch", Assert.Single(Notes(new() { Repo = Repo(), ItemKey = "hidden:h", Hidden = new("refs/codex/h", "c", At, "Snapshot", 1) })).Title);
     }
 
+    [Fact]
+    public void Shows_the_work_that_a_push_of_this_repository_does_not_take_along()
+    {
+        var w = Tree() with { ModuleWork = [new("lib", "m", 2, 1, At), new("docs", "n", 0, 1, At)] };
+        var n = Assert.Single(Notes(Item(Branch(MergeState.Merged), w)));
+        Assert.Equal(("Critical", "lib: 2 commits and 1 stash that no remote has\ndocs: 1 stash that no remote has\nOnly this folder has them."), (n.Tone, n.Text));
+        Assert.EndsWith("A push of this repository does not push them.", Notes(Item(Branch(MergeState.Integration), w with { IsMain = true }))[0].Text);
+        n = Assert.Single(Notes(Item(Branch(MergeState.Integration, unpushed: 2) with { MovedAt = At })));
+        Assert.Equal(("Warning", "2 commits not pushed", "Only this computer has them. The branch changed last on " + Format(At) + "."), (n.Tone, n.Title, n.Text));
+    }
+
+    [Fact]
+    public void Shows_the_removed_commits_of_the_branch_and_of_its_folder()
+    {
+        var d = Item(Branch(MergeState.Merged) with { DroppedTip = "b", DroppedCommits = 2 }, Tree() with { DroppedTip = "c", DroppedCommits = 1 });
+        Assert.Equal(["2 commits removed by a reset or rebase", "1 commit left behind"], Notes(d).Select(n => n.Title));
+    }
+
+    [Fact]
+    public void Says_that_the_state_can_be_old_while_the_repository_is_read() =>
+        Assert.Equal(("Info", "AgentRepos reads this repository now. This state can be old."), Notes(Item(Branch(MergeState.Merged)) with { Reading = true }).Select(n => (n.Tone, n.Text)).Single());
+
     static string Format(DateTimeOffset at) => AgentRepos.AppParts.Format.Date(at);
 
     // ---------- facts ----------
@@ -194,7 +216,7 @@ public class ItemLinesTests
     public void A_name_that_is_not_safe_has_no_command()
     {
         var c = ((CommandLine)ItemLines.CommandsOf(Item(Branch(ahead: 1) with { Name = "what's-new" }))[0]).Data;
-        Assert.True(c is { IsUnsafe: true, Copied: false });
+        Assert.True(c is { HasText: false, HasReason: true, Reason.Length: > 0, Copied: false });
     }
 
     [Fact]

@@ -36,7 +36,7 @@ public static class Program
 
         Microsoft.UI.Xaml.Application.Start(_ =>
         {
-            SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
+            SynchronizationContext.SetSynchronizationContext(new Safe.Context(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread())));
             new App();
         });
         return 0;

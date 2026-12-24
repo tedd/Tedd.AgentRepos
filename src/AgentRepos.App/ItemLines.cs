@@ -35,11 +35,11 @@ public sealed record FactRow(string? Text = null, string? Mono = null, string? D
 }
 public sealed class FactLine(string key, FactRow r) : Line<FactRow>(key, r);
 
-/// <param name="Text">Null: there is no safe command.</param>
-public sealed record CommandRow(string Label, string? Text, bool Copied)
+/// <param name="Text">Null: there is nothing to copy, and <paramref name="Reason"/> says why.</param>
+public sealed record CommandRow(string Label, string? Text, string? Reason, bool Copied)
 {
-    public bool IsSafe => Text is not null;
-    public bool IsUnsafe => Text is null;
+    public bool HasText => Text is not null;
+    public bool HasReason => Text is null;
     public string Icon => Copied ? "check" : "copy";
     public string Button => Copied ? "Copied" : "Copy";
     /// <summary>For a screen reader: which of the commands.</summary>
@@ -114,7 +114,7 @@ static class ItemLines
             [.. d.Commits.Select(c => new CommitLine(new(d.CommitAgents.GetValueOrDefault(c.Oid), d.CommitAgents.TryGetValue(c.Oid, out var agent) ? AgentIds.DisplayName(agent) + " made this commit\nIts own record has the commit number." : "No agent record for this commit",
                 c.Oid, c.Subject, c.Author, Format.Ago(c.AuthoredAt), Format.Date(c.AuthoredAt)))),
              .. d.CommitsCut ? [new RemarkLine("Older commits are not shown.")] : Array.Empty<Line>()]),
-        Files when d.Worktree?.Work is { } w => (null, [.. w.Files.Select(f => FileOf(d, f)), .. w.Total > w.Files.Count ? [new RemarkLine("and " + Format.Number(w.Total - w.Files.Count) + " more files")] : Array.Empty<Line>()]),
+        Files when d.Worktree?.Work is { } w => (w.Remark, [.. w.Files.Select(f => FileOf(d, f)), .. w.Total > w.Files.Count ? [new RemarkLine("and " + Format.Number(w.Total - w.Files.Count) + " more files")] : Array.Empty<Line>()]),
         Chats => (null, [.. d.Conversations.Select(c => new ChatLine(new(c.Row.Id, c.Row.Agent, c.Row.Title ?? "Chat without a title", c.Relation, Format.Ago(c.Row.LastActiveAt), Format.Date(c.Row.LastActiveAt))))]),
         Evidence => ("What AgentRepos found in the records of git and of the agents, strongest first.",
             [.. d.Attribution.Evidence.Select((e, i) => new EvidenceTextLine("" + i, new(e.Agent, e.Text, e.ConversationId, e.At is null ? "" : Format.Date(e.At))))]),
@@ -141,9 +141,12 @@ static class ItemLines
         var (b, w) = (d.Branch, d.Worktree);
         void Add(string key, string tone, string icon, string? title, string text) => l.Add(new NoteLine(key, new(tone, icon, title, text)));
 
+        if (d.Reading) Add("reading", "Info", "clock", null, "AgentRepos reads this repository now. This state can be old.");
         if (MainRisk(d) is { } main) Add("main", main.Tone, "alert", main.Title, main.Text);
         if (b?.DroppedTip is not null) Add("dropped", "Critical", "alert", Format.DroppedTitle(b.DroppedCommits), Format.Dropped(b.DroppedCommits));
-        else if (w?.DroppedTip is not null) Add("dropped", "Critical", "alert", Format.DroppedTitle(w.DroppedCommits, "left behind"), Format.Dropped(w.DroppedCommits));
+        if (w?.DroppedTip is not null) Add("left", "Critical", "alert", Format.DroppedTitle(w.DroppedCommits, "left behind"), (w.IsMain ? "The main folder" : "This worktree") + " was on them and moved away. " + Format.Dropped(w.DroppedCommits));
+        if (w is { ModuleWork.Count: > 0 }) Add("modules", "Critical", "alert", "Work in a submodule is only on this computer",
+            string.Join("\n", w.ModuleWork.Select(Format.Module)) + "\n" + (w.IsMain ? "A push of this repository does not push them." : "Only this folder has them."));
         if (w is { Exists: true, StatusError: not null }) Add("status", "Warning", "alert", "The state of the files is not known", Format.Files(w));
         if (w is { Exists: false, Missing: not (WorktreeMissing.None or WorktreeMissing.Deleted) }) Add("missing", "Warning", "alert", "AgentRepos cannot read this folder", Format.Missing(w).Text);
         if (d.DeletionRisk is { } at && w is { Exists: true }) Add("deletion", "Warning", "clock", "The agent application can delete this folder by itself after " + Format.Date(at) + ".", "The chat is archived. Commit or copy what you need before that date.");
@@ -164,6 +167,7 @@ static class ItemLines
         if (d.Hidden is not null) return ("Critical", "This work is on no branch", "Codex saved it before it changed the repository. Normal git tools do not show it.");
         if (local > 0) return ("Critical", ItemText.Count(local, "commit") + " only on this computer", "The branch is not merged into " + into + " and " + (local == b!.Ahead ? "is not pushed." : "is pushed only in part."));
         if (b is { HasOpenWork: true, Merge: not MergeState.Checking }) return ("Warning", "Not merged into " + into, "All commits are pushed. " + Format.RemoteCopy(b));
+        if (b is { IsLocalBranch: true, Unpushed: > 0 }) return ("Warning", ItemText.Count(b.Unpushed, "commit") + " not pushed", "Only this computer has " + (b.Unpushed == 1 ? "it." : "them.") + (b.MovedAt is null ? "" : " The branch changed last on " + Format.Date(b.MovedAt) + "."));
         return null;
     }
 
@@ -207,8 +211,9 @@ static class ItemLines
             Add("Folder", new(Mono: w.Path) { First = canOpen ? new(FactAction.OpenFolder, w.Path, "Open", "folder") : copy, Second = canOpen ? copy : null }, openProblem is null ? null : new(openProblem + "."));
             if (!w.IsMain) Add("Folder created", new FactRow(Format.Date(w.CreatedAt), Dim: "(" + Format.DateSourceText(w.CreatedSource) + ")"));
             Add("Files", new(Format.Files(w), Dim: w is { StatusError: null, Work: { IsDirty: true, NewestChange: { } at } } ? "last change " + Format.Ago(at) : null),
+                w is { StatusError: null, Work.Remark: { } remark } ? new(Dim: remark) : null,
                 w is { IsMain: false, Work: { IgnoredTotal: > 0 } work } ? Ignored(work) : null,
-                w is { Exists: true, HasSubmodules: true } ? new("The folder has submodules. AgentRepos does not look for uncommitted files in them.") : null,
+                w is { Exists: true, IsMain: false, HasSubmodules: true } ? new("It has submodules, so git removes it only with --force.") : null,
                 w.Operation != GitOperation.None ? new(ItemText.Operation(w.Operation)) : null);
         }
         if (d.Stash is { } s) Add("Stashed", new FactRow(Format.Date(s.At) + (s.Branch is null ? "" : " on " + s.Branch)));
@@ -233,5 +238,5 @@ static class ItemLines
     }
 
     public static IReadOnlyList<Line> CommandsOf(ItemDetails d, string? copied = null) =>
-        [.. GitCommands.For(d).Select((c, i) => new CommandLine("" + i, new(c.Label, c.Text, c.Text is not null && c.Text == copied)))];
+        [.. GitCommands.For(d).Select((c, i) => new CommandLine("" + i, new(c.Label, c.Text, c.Reason, c.Text is not null && c.Text == copied)))];
 }

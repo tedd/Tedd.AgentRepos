@@ -1,16 +1,24 @@
 namespace AgentRepos.App;
 
-public sealed record SideRow(string Route, string? Icon, string Text, string? Count = null, BadgeKind Kind = BadgeKind.Plain, bool Unreadable = false, bool Selected = false, string? Tip = null)
+/// <param name="Wide">False: there is room only for the picture. The words are in the tooltip, and a dot stands for the number.</param>
+public sealed record SideRow(string Route, string? Icon, string Text, string? Count = null, BadgeKind Kind = BadgeKind.Plain, bool Unreadable = false, bool Selected = false, string? Tip = null, bool Wide = true)
 {
     public bool HasIcon => Icon is not null;
-    public bool HasCount => Count is not null;
+    public bool HasCount => Wide && Count is not null;
+    public bool HasDot => !Wide && Count is not null;
+    public string? Hint => Wide ? Tip : Tip is null ? Text : Text + "\n" + Tip;
     public double Height => HasIcon ? 34 : 29;
     public override string ToString() => Text + (Tip is null ? "" : ", " + Tip) + (Selected ? ", open" : "");
 }
 public sealed class SideLine(SideRow r) : Line<SideRow>(r.Route, r);
 
 /// <param name="Icon">Null with <paramref name="Busy"/>.</param>
-public sealed record FootRow(string Text, string? Icon, string? Tip = null) { public bool Busy => Icon is null; }
+public sealed record FootRow(string Text, string? Icon, string? Tip = null, bool Wide = true)
+{
+    public bool Busy => Icon is null;
+    public string? Hint => Wide ? Tip : Tip is null || Tip.Contains(Text) ? Tip ?? Text : Text + "\n" + Tip;
+    public override string ToString() => Text;
+}
 public sealed class FootLine(string key, FootRow r) : Line<FootRow>(key, r);
 
 public sealed record ToastRow(string Title, string Text, string? Agent, string Route) { public bool HasAgent => Agent is not null; public string? Icon => HasAgent ? null : Route.Length == 0 ? "info" : "branch"; }
@@ -26,6 +34,8 @@ public partial class MainPage : ContentPage
     readonly LineList _nav = [], _repos = [], _foot = [], _toasts = [];
     readonly IDispatcherTimer _wait;
     Screen? _open;
+    /// <summary>In a narrow window the side bar has only pictures, and the pages get its room.</summary>
+    bool _wide = true;
 
     public MainPage()
     {
@@ -39,12 +49,13 @@ public partial class MainPage : ContentPage
         _wait = Dispatcher.CreateTimer();
         _wait.Interval = TimeSpan.FromMilliseconds(120);
         _wait.IsRepeating = false;
-        _wait.Tick += (_, _) => Refresh();
-        Ui.Changed += () => Dispatcher.Dispatch(() => { if (!_wait.IsRunning) _wait.Start(); });
-        Ui.ItemChanged += () => Dispatcher.Dispatch(ShowItem);
+        _wait.Tick += (_, _) => Safe.Run(Refresh);
+        Ui.Changed += () => Dispatcher.Later(() => { if (!_wait.IsRunning) _wait.Start(); });
+        Ui.ItemChanged += () => Dispatcher.Later(ShowItem);
         Nav.Changed += OnRoute;
         Desktop.RouteRequested += Nav.Go;
-        Loaded += (_, _) => Keys.Attach(Root, OnEscape, () => _open?.SearchField?.Focus(), Nav.Back);
+        Loaded += (_, _) => Keys.Attach(Root, OnEscape, () => Keys.GoTo(_open?.SearchField), Nav.Back);
+        SizeChanged += (_, _) => Fit();
         // The page of the command line or of a pop-up, else the overview.
         Nav.Go(Desktop.TakePendingRoute() ?? "");
     }
@@ -67,8 +78,22 @@ public partial class MainPage : ContentPage
     {
         ReadSide();
         ReadMessages();
+        SettingsProblem.Text = string.Join("\n", new[] { Engine.Settings.LoadProblem, Engine.Settings.SaveProblem }.Where(p => p is not null));
+        SettingsNote.IsVisible = SettingsProblem.Text.Length > 0;
         _open?.Refresh();
         if (Overlay.IsVisible) Dialog.Refresh();
+    }
+
+    void Fit()
+    {
+        Toasts.WidthRequest = Math.Clamp(Width - 36, 200, 360);
+        bool wide = Width >= 760;
+        if (wide == _wide) return;
+        _wide = wide;
+        Root.ColumnDefinitions[0].Width = wide ? 236 : 52;
+        RepoTitle.IsVisible = RepoList.IsVisible = wide;
+        SettingsNote.Margin = wide ? new(24, 8, 24, 0) : new(16, 8, 16, 0);
+        ReadSide();
     }
 
     // ---------- side bar ----------
@@ -78,7 +103,7 @@ public partial class MainPage : ContentPage
         var risks = Engine.Todo.Where(t => t.State == TodoState.Open && t.Urgency == Urgency.AtRisk).ToList();
         var per = risks.CountBy(t => t.RepoId).ToDictionary();
         var page = Nav.Current.Page;
-        SideRow Main(string route, string icon, string text) => new(route, icon, text, Selected: page == route);
+        SideRow Main(string route, string icon, string text) => new(route, icon, text, Selected: page == route, Wide: _wide);
         _nav.Set([new SideLine(Main("", "overview", "Overview")),
             new SideLine(Main("todo", "todo", "To-do") with { Count = risks.Count > 0 ? "" + risks.Count : null, Kind = BadgeKind.Critical, Tip = risks.Count > 0 ? ItemText.Count(risks.Count, "item") + " at risk\nThe only copy of this work is on this computer." : null }),
             new SideLine(Main("chats", "chat", "Chats")), new SideLine(Main("activity", "activity", "Activity")), new SideLine(Main("settings", "settings", "Settings"))]);
@@ -91,7 +116,7 @@ public partial class MainPage : ContentPage
                 Tip: bad ? "This repository cannot be read. Open it for the reason." + (risk is null ? "" : "\n" + risk + " at the last read") : risk));
         })]);
 
-        var foot = new List<Line>();
+        var foot = new List<FootLine>();
         var coverage = Ui.Coverage;
         int scans = Engine.ScansRunning;
         if (scans > 0) foot.Add(new FootLine("scan", new("Reading " + ItemText.Count(scans, "repository", "repositories"), null)));
@@ -102,7 +127,7 @@ public partial class MainPage : ContentPage
         var tip = volumes.Count == 0 ? null : "Change detection\n" + string.Join("\n", volumes.Select(v => $"{v.Volume} {v.Method}{(v.Problem is null ? "" : ": " + v.Problem)}"));
         if (volumes.Any(v => v.Problem is not null)) foot.Add(new FootLine("monitor", new("Monitoring has a problem", "warning", tip)));
         else if (scans == 0 && syncing.Count == 0 && coverage.Complete) foot.Add(new FootLine("monitor", new(tip is null ? "Not watching for changes" : "Watching for changes", tip is null ? "warning" : "check", tip)));
-        _foot.Set(foot);
+        _foot.Set([.. foot.Select(l => _wide ? l : new FootLine(l.Key, l.Data with { Wide = false }))]);
     }
 
     static void OnSide(Line l) => Nav.Go(((SideLine)l).Data.Route);

@@ -49,10 +49,10 @@
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
           <VerticalStackLayout Spacing="2" VerticalOptions="Center">
             <Label Text="{Binding Data.Label}" />
-            <a:SelectableLabel Text="{Binding Data.Text}" IsVisible="{Binding Data.IsSafe}" StyleClass="Mono,Dim" />
-            <Label Text="The name has special characters, so there is no safe command to copy." IsVisible="{Binding Data.IsUnsafe}" StyleClass="Dim" />
+            <a:SelectableLabel Text="{Binding Data.Text}" IsVisible="{Binding Data.HasText}" StyleClass="Mono,Dim" />
+            <Label Text="{Binding Data.Reason}" IsVisible="{Binding Data.HasReason}" StyleClass="Dim" />
           </VerticalStackLayout>
-          <a:IconButton Grid.Column="1" Text="{Binding Data.Button}" Icon="{Binding Data.Icon}" IsVisible="{Binding Data.IsSafe}" Clicked="OnCopyCommand" VerticalOptions="Center" SemanticProperties.Description="{Binding Data.ButtonName}" />
+          <a:IconButton Grid.Column="1" Text="{Binding Data.Button}" Icon="{Binding Data.Icon}" IsVisible="{Binding Data.HasText}" Clicked="OnCopyCommand" VerticalOptions="Center" SemanticProperties.Description="{Binding Data.ButtonName}" />
         </Grid>
       </Border>
     </DataTemplate>
@@ -88,7 +88,7 @@
       </Grid>
     </DataTemplate>
     <DataTemplate x:Key="ChatLine" x:DataType="l:ChatLine">
-      <Grid>
+      <Grid StyleClass="Row">
         <a:Cells Padding="20,8">
           <a:AgentIcon Agent="{Binding Data.Agent}" />
           <VerticalStackLayout a:Cells.Size="*" Spacing="1" VerticalOptions="Center">

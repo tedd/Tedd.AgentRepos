@@ -49,6 +49,14 @@ public sealed class AgentTextsTests
         Assert.Contains("(estimated from earlier weeks)", q.Tip);
     }
 
+    /// <summary>Without a number and without a limit, a window has nothing to show.</summary>
+    [Fact]
+    public void AWindowWithoutANumberIsShownOnlyWhileItsLimitIsReached()
+    {
+        QuotaReading empty = Quota(null, Now.AddHours(1)), reached = Quota(null, Now.AddHours(1), reached: true), over = Quota(null, Now.AddHours(-1), reached: true);
+        Assert.Equal([reached], AgentTexts.CurrentQuota(Totals(null, empty, reached, over)));
+    }
+
     [Fact]
     public void OldReadingsAreNotShown()
     {

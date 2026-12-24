@@ -7,21 +7,24 @@
              BackgroundColor="{DynamicResource Page}">
   <ContentPage.Resources>
     <DataTemplate x:Key="SideLine" x:DataType="app:SideLine">
-      <Grid HeightRequest="{Binding Data.Height}" ToolTipProperties.Text="{Binding Data.Tip}">
-        <Border IsVisible="{Binding Data.Selected}" BackgroundColor="{DynamicResource Selected}" StrokeThickness="0" StrokeShape="RoundRectangle 6" />
-        <a:Cells Padding="10,0">
-          <Grid IsVisible="{Binding Data.HasIcon}"><a:Icon Name="{Binding Data.Icon}" /></Grid>
-          <Label a:Cells.Size="*" Text="{Binding Data.Text}" StyleClass="Cut" VerticalOptions="Center" />
-          <Grid IsVisible="{Binding Data.Unreadable}"><a:Icon Name="warning" Color="{DynamicResource Warning}" /></Grid>
-          <Grid IsVisible="{Binding Data.HasCount}"><a:Badge Text="{Binding Data.Count}" Kind="{Binding Data.Kind}" /></Grid>
-        </a:Cells>
-      </Grid>
+      <Border HeightRequest="{Binding Data.Height}" StyleClass="RowBox" BackgroundColor="Transparent" StrokeThickness="0" StrokeShape="RoundRectangle 6" ToolTipProperties.Text="{Binding Data.Hint}">
+        <Grid>
+          <Border IsVisible="{Binding Data.Selected}" BackgroundColor="{DynamicResource Selected}" StrokeThickness="0" StrokeShape="RoundRectangle 6" />
+          <a:Cells Padding="10,0">
+            <Grid IsVisible="{Binding Data.HasIcon}"><a:Icon Name="{Binding Data.Icon}" /></Grid>
+            <Label a:Cells.Size="*" Text="{Binding Data.Text}" IsVisible="{Binding Data.Wide}" StyleClass="Cut" VerticalOptions="Center" />
+            <Grid IsVisible="{Binding Data.Unreadable}"><a:Icon Name="warning" Color="{DynamicResource Warning}" /></Grid>
+            <Grid IsVisible="{Binding Data.HasCount}"><a:Badge Text="{Binding Data.Count}" Kind="{Binding Data.Kind}" /></Grid>
+          </a:Cells>
+          <BoxView IsVisible="{Binding Data.HasDot}" Color="{DynamicResource Critical}" WidthRequest="8" HeightRequest="8" CornerRadius="4" HorizontalOptions="End" VerticalOptions="Start" Margin="0,5,4,0" />
+        </Grid>
+      </Border>
     </DataTemplate>
     <DataTemplate x:Key="FootLine" x:DataType="app:FootLine">
-      <Grid ColumnDefinitions="16,*" ColumnSpacing="8" ToolTipProperties.Text="{Binding Data.Tip}">
+      <Grid ColumnDefinitions="16,*" ColumnSpacing="8" BackgroundColor="Transparent" ToolTipProperties.Text="{Binding Data.Hint}">
         <ActivityIndicator IsRunning="{Binding Data.Busy}" IsVisible="{Binding Data.Busy}" WidthRequest="14" HeightRequest="14" VerticalOptions="Start" Margin="0,2,0,0" />
         <a:Icon Name="{Binding Data.Icon}" Size="14" VerticalOptions="Start" Margin="0,2,0,0" />
-        <Label Grid.Column="1" Text="{Binding Data.Text}" StyleClass="Small,Dim" />
+        <Label Grid.Column="1" Text="{Binding Data.Text}" IsVisible="{Binding Data.Wide}" StyleClass="Small,Dim" />
       </Grid>
     </DataTemplate>
     <DataTemplate x:Key="ToastLine" x:DataType="app:ToastLine">
@@ -43,7 +46,7 @@
   <Grid x:Name="Root" ColumnDefinitions="236,*">
     <Grid RowDefinitions="Auto,Auto,*,Auto" Padding="8,4,8,8">
       <a:RowsView x:Name="NavList" HeightRequest="172" AutomationId="nav" LineClicked="OnSide" VerticalScrollBarVisibility="Never" SemanticProperties.Description="Main" />
-      <Label Grid.Row="1" Text="Repositories" StyleClass="ColumnHead" Padding="10,14,10,6" SemanticProperties.HeadingLevel="Level2" />
+      <Label x:Name="RepoTitle" Grid.Row="1" Text="Repositories" StyleClass="ColumnHead" Padding="10,14,10,6" SemanticProperties.HeadingLevel="Level2" />
       <a:RowsView x:Name="RepoList" Grid.Row="2" AutomationId="nav-repos" LineClicked="OnSide" SemanticProperties.Description="Repositories" />
       <Grid Grid.Row="3" Padding="10,8,10,2" Margin="0,6,0,0">
         <BoxView StyleClass="Hair" VerticalOptions="Start" Margin="-10,-8,-10,0" />
@@ -51,7 +54,15 @@
       </Grid>
     </Grid>
     <BoxView Color="{DynamicResource Line}" WidthRequest="1" HorizontalOptions="End" />
-    <Grid x:Name="Host" Grid.Column="1" AutomationId="page" />
+    <Grid Grid.Column="1" RowDefinitions="Auto,*">
+      <Border x:Name="SettingsNote" StyleClass="Note,NoteWarning" Margin="24,8,24,0" IsVisible="False" AutomationId="settings-problem">
+        <Grid ColumnDefinitions="16,*" ColumnSpacing="9">
+          <a:Icon Name="warning" Color="{DynamicResource Warning}" VerticalOptions="Start" Margin="0,1,0,0" />
+          <a:SelectableLabel x:Name="SettingsProblem" Grid.Column="1" />
+        </Grid>
+      </Border>
+      <Grid x:Name="Host" Grid.Row="1" AutomationId="page" />
+    </Grid>
 
     <Grid x:Name="Overlay" Grid.ColumnSpan="2" IsVisible="False" AutomationId="overlay">
       <BoxView Color="{DynamicResource Dim}">

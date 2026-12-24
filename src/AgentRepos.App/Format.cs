@@ -63,8 +63,12 @@ static class Format
         : w.StatusError is { } e ? "The files cannot be read: " + e.Trim().TrimEnd('.') + "." + (w.Work is { } old ? $" Last known state, {Ago(old.ReadAt)}: {ItemText.WorkState(old)}." : "")
         : ItemText.WorkState(w.Work);
 
+    /// <summary>"lib: 2 commits and 1 stash that no remote has".</summary>
+    public static string Module(ModuleWork m) => m.Path + ": " + (m.Commits > 0 ? ItemText.Count(m.Commits, "commit") : "") + (m is { Commits: > 0, Stashes: > 0 } ? " and " : "")
+        + (m.Stashes > 0 ? ItemText.Count(m.Stashes, "stash", "stashes") : "") + " that no remote has";
+
     /// <summary>The number can be unknown (zero). There is at least one commit.</summary>
-    public static string DroppedTitle(int commits, string how = "removed by a reset") => ItemText.Count(Math.Max(1, commits), "commit") + " " + how;
+    public static string DroppedTitle(int commits, string how = "removed by a reset or rebase") => ItemText.Count(Math.Max(1, commits), "commit") + " " + how;
     public static string Dropped(int commits) => commits < 2 ? "No branch, remote or tag has it. Git can delete it after some weeks." : "No branch, remote or tag has them. Git can delete them after some weeks.";
 
     public static string Guessed(string branch) => $"AgentRepos took {branch} as your local branch. Select yours.";

@@ -244,7 +244,7 @@ public sealed class SnapshotDifferTests
         // git works without a branch during a rebase.
         Assert.Empty(Diff(S([B("x")], W("w", "x")), S([B("x")], D("3", 4) with { Operation = GitOperation.Rebase })));
         // The main folder too
-        Assert.Equal("WorktreeUpdated Main checkout (2 new commits on no branch, last commit 9)", Show(Diff(S([]), S([]) with { Worktrees = [Home with { Branch = null, Head = "9", UniqueCommits = 2 }] })));
+        Assert.Equal("WorktreeUpdated Main folder (2 new commits on no branch, last commit 9)", Show(Diff(S([]), S([]) with { Worktrees = [Home with { Branch = null, Head = "9", UniqueCommits = 2 }] })));
         // A reset removed them.
         Assert.Equal("WorktreeUpdated w (it moved away from 5 commits, last commit 2)", Show(Diff(S([], D("2", 5)), S([], D("m", 0) with { DroppedTip = "2", DroppedCommits = 5 }))));
         // A switch to a branch leaves them behind too, and the next commits there do not tell it again.

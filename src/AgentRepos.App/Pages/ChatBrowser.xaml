@@ -5,7 +5,7 @@
              x:Class="AgentRepos.App.Pages.ChatBrowser">
   <ContentView.Resources>
     <DataTemplate x:Key="ChatLine" x:DataType="p:ChatLine">
-      <Grid>
+      <Grid StyleClass="Row">
         <BoxView IsVisible="{Binding Data.Selected}" Color="{DynamicResource Selected}" />
         <Grid ColumnDefinitions="20,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="2" Padding="12,9,12,10">
           <a:AgentIcon Agent="{Binding Data.Agent}" />
@@ -17,7 +17,7 @@
       </Grid>
     </DataTemplate>
     <DataTemplate x:Key="HitLine" x:DataType="p:HitLine">
-      <Grid>
+      <Grid StyleClass="Row">
         <BoxView IsVisible="{Binding Data.Selected}" Color="{DynamicResource Selected}" />
         <Grid ColumnDefinitions="20,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="2" Padding="12,9,12,10">
           <a:AgentIcon Agent="{Binding Data.Agent}" />

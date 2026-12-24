@@ -6,7 +6,7 @@ namespace AgentRepos.Core.Tracking;
 /// <summary>Short texts that the window, the to-do list and the pop-ups share. Always English, independent of the Windows language.</summary>
 public static class ItemText
 {
-    public const string NoRecord = "No agent record found", MainCheckout = "Main checkout";
+    public const string NoRecord = "No agent record found", MainFolder = "Main folder";
 
     // ---------- numbers and times ----------
 
@@ -106,7 +106,7 @@ public static class ItemText
         var children = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var w in s.Worktrees)
         {
-            if (w.IsMain) { titles[w.Id] = MainCheckout; continue; }
+            if (w.IsMain) { titles[w.Id] = MainFolder; continue; }
             var p = Split(w.Path);
             if (p.Length > 2 && string.Equals(p[^1], repo, StringComparison.OrdinalIgnoreCase)) p = p[..^1];
             if (p.Length == 0) { titles[w.Id] = w.Id; continue; }

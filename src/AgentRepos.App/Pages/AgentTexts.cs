@@ -67,8 +67,8 @@ static class AgentTexts
 
     static string Split(TokenSum t) => $"{Format.Short(t.Output)} output, {Format.Short(t.Input)} new input, {Format.Short(t.CacheWrite)} written to cache, {Format.Short(t.CacheRead)} read from cache";
 
-    /// <summary>A window that was reset long ago tells nothing about now.</summary>
-    public static IEnumerable<QuotaReading> CurrentQuota(AgentTotals t) => t.Quota.Where(q => q.ResetsAt is { } r ? r > DateTimeOffset.Now.AddHours(-12) : q.AsOf > DateTimeOffset.Now.AddDays(-7));
+    /// <summary>A window that was reset long ago tells nothing about now. A window without a number is known only while its limit is reached.</summary>
+    public static IEnumerable<QuotaReading> CurrentQuota(AgentTotals t) => t.Quota.Where(q => (q.UsedPercent is not null || q.LimitReached && !(q.ResetsAt < DateTimeOffset.Now)) && (q.ResetsAt is { } r ? r > DateTimeOffset.Now.AddHours(-12) : q.AsOf > DateTimeOffset.Now.AddDays(-7)));
 
     /// <summary>A reading can be old. After its reset time the percentage says nothing any more.</summary>
     public static QuotaRow Quota(QuotaReading q)

@@ -564,7 +564,7 @@ public sealed class AttributorTests : IDisposable
         Assert.DoesNotContain(a.Evidence, e => e.Text.Contains('@'));
     }
 
-    // ---------- links, main checkout, texts ----------
+    // ---------- links, main folder, texts ----------
 
     [Fact]
     public void Session_on_a_branch_is_work_but_not_creation()

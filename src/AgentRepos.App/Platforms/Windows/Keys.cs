@@ -32,6 +32,14 @@ static class Keys
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => { if (e.GetCurrentPoint(root).Properties.IsXButton1Pressed) { e.Handled = true; back(); } }), true);
     }
 
+    /// <summary>Moves the focus to a search field and selects its text, so that new words replace the old ones.</summary>
+    public static void GoTo(VisualElement? field)
+    {
+        if (field?.Handler?.PlatformView is not UIElement e) return;
+        field.Focus();
+        (FocusManager.GetFocusedElement(e.XamlRoot) as Microsoft.UI.Xaml.Controls.TextBox)?.SelectAll();
+    }
+
     /// <summary>Moves the focus to the next row of a list, or from the last row to the one above it.</summary>
     public static void ToNextRow(VisualElement list)
     {

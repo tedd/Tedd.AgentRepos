@@ -54,7 +54,7 @@ public static class TodoBuilder
             _repos = repos; _live = live; _marks = marks; _idle = idle; _now = now;
             _agentWorktrees = agentWorktrees.Where(w => w.DeletionRisk is not null).ToLookup(w => w.PathKey, StringComparer.Ordinal);
             foreach (var r in repos) if (IsKnown(r.Snapshot)) foreach (var w in r.Snapshot.Worktrees) _known.Add(PathNorm.Key(w.Path));
-            // A session belongs to the innermost worktree. A worktree inside the main checkout must not make the main checkout busy.
+            // A session belongs to the innermost worktree. A worktree inside the main folder must not make the main folder busy.
             foreach (var s in live)
                 for (var k = PathNorm.Key(s.Folder); k.Length > 0; k = k.LastIndexOf('/') is > 0 and var i ? k[..i] : "")
                     if (_known.Contains(k)) { _liveAt.TryAdd(k, s.Agent); break; }
@@ -130,10 +130,10 @@ public static class TodoBuilder
             {
                 // Bad news that is added to the text must open a done item again.
                 var tip = string.Concat(kind is TodoKind.DroppedCommits or TodoKind.SubmoduleUnpushed ? "" : w.Head, string.Concat(w.ModuleWork.Select(m => "|" + m.Tip)), dropped is null ? "" : "|" + dropped, w.Dirty && b?.DroppedTip is { } reset ? "|" + reset : "", unknown ? "|?" : away ? "|" + w.Missing : "");
-                Add(r, w.Key, kind, w.IsMain ? ItemText.MainCheckout + " (" + (w.Branch ?? "no branch") + ")" : title(), why, tip, w.Work?.Total ?? 0, kind == TodoKind.StatusUnknown ? w.Work?.ReadAt : w.Work?.NewestChange,
+                Add(r, w.Key, kind, w.IsMain ? ItemText.MainFolder + " (" + (w.Branch ?? "no branch") + ")" : title(), why, tip, w.Work?.Total ?? 0, kind == TodoKind.StatusUnknown ? w.Work?.ReadAt : w.Work?.NewestChange,
                     busy, last, a, rank, w.Branch, w.Path, commits, w.Exists || away ? risk : null, unmerged, urgency);
             }
-            var left = dropped is null ? "" : " " + (w.IsMain ? "The main checkout" : "The worktree") + " moved away from " + Lost(w.DroppedCommits, [dropped, .. w.OtherDroppedTips], "no branch", w.IsMain ? null : "Removing the worktree");
+            var left = dropped is null ? "" : " " + (w.IsMain ? "The main folder" : "The worktree") + " moved away from " + Lost(w.DroppedCommits, [dropped, .. w.OtherDroppedTips], "no branch", w.IsMain ? null : "Removing the worktree");
             var tail = (w.ModuleWork.Count == 0 ? "" : " " + Modules(w)) + Unfinished(w) + (live is null ? "" : " " + Session(live));
 
             if (w is { Exists: true, Work: { IsDirty: true } work })
@@ -141,7 +141,7 @@ public static class TodoBuilder
                 bool merged = b?.IsMerged == true, open = b?.Merge is MergeState.NotMerged or MergeState.Unrelated;
                 bool one = work.Total == 1;
                 var files = ItemText.Count(work.Total, work.Untracked == work.Total ? "new file" : "changed file");
-                var why = new StringBuilder(merged ? "Merged" + Into(b!, primary) + ", but has uncommitted changes: " + files + "." : files + (w.IsMain ? " in the main checkout, not committed." : ", not committed."));
+                var why = new StringBuilder(merged ? "Merged" + Into(b!, primary) + ", but has uncommitted changes: " + files + "." : files + (w.IsMain ? " in the main folder, not committed." : ", not committed."));
                 why.Append(work.NewestChange is { } n ? " The last change was " + ItemText.Age(n, _now) + "." : " The time of the last change is not known.");
                 why.Append(w.IsMain ? " Discarding the changes destroys " : " Deleting the folder destroys ").Append(one ? "it." : "them.");
                 if (w.StatusError is not null) why.Append(" This can be old or not complete, because the files cannot be read: ").Append(Reason(w)).Append('.');

@@ -23,7 +23,7 @@ static class Desktop
     static TrayIcon? _tray;
     static DispatcherQueueTimer? _hiddenTimer;
     static bool _exiting;
-    static string? _pendingRoute;
+    static string? _pendingRoute = Program.Command.Route;
     /// <summary>The window waits in the taskbar for the icon, and hides then.</summary>
     static bool _hideLater;
     static volatile string _tip = "AgentRepos";
@@ -38,7 +38,7 @@ static class Desktop
     public static bool IsActive { get; private set; }
 
     public static string? TakePendingRoute() { var r = _pendingRoute; _pendingRoute = null; return r; }
-    public static void OnUi(Action work) => _ui?.TryEnqueue(() => work());
+    public static void OnUi(Action work) => _ui?.TryEnqueue(() => Safe.Run(work));
 
     // ---------- window ----------
 
@@ -71,7 +71,6 @@ static class Desktop
         _hiddenTimer.Tick += (_, _) => { if (!IsVisible) GC.Collect(2, GCCollectionMode.Aggressive, true, true); };
 
         // Queued before the tray window exists, so that a second start in this moment shows the window after it was hidden.
-        _pendingRoute = Program.Command.Route;
         if (Program.Command.Action is StartAction.Tray or StartAction.Hide) _ui.TryEnqueue(HideAtStart);
         // Without an engine there is no UiState that sets the text.
         if (MauiProgram.StartupError is not null) _tip = "AgentRepos cannot start";
@@ -85,6 +84,8 @@ static class Desktop
         if (!_tray.Added) AppLog.Warn("tray", "The icon was not added, error " + _tray.LastError);
 
         ApplyTheme(MauiProgram.Settings?.Current.Theme ?? "auto");
+        // Else Windows paints them in the accent colour of the user. This grey is readable on both themes.
+        if (AppWindowTitleBar.IsCustomizationSupported()) _app.TitleBar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(255, 125, 125, 130);
         if (MauiProgram.Settings is { } s) s.Changed += (old, now) => { if (old.Theme != now.Theme) OnUi(() => ApplyTheme(now.Theme)); if (old.StartWithWindows != now.StartWithWindows) SetAutostart(now.StartWithWindows); };
         RepairAutostart();
         IsVisible = true;
@@ -208,7 +209,8 @@ static class Desktop
     public static void ApplyTheme(string theme)
     {
         if (Microsoft.Maui.Controls.Application.Current is { } app)
-            app.UserAppTheme = theme switch { "light" => AppTheme.Light, "dark" => AppTheme.Dark, _ => AppTheme.Unspecified };    }
+            app.UserAppTheme = theme switch { "light" => AppTheme.Light, "dark" => AppTheme.Dark, _ => AppTheme.Unspecified };
+    }
 
     public static async Task<string?> PickFolderAsync()
     {

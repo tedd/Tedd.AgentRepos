@@ -55,6 +55,10 @@ public class TodoListTests
     [InlineData("main", TodoKind.WorktreeUncommitted, false)]
     [InlineData("notmerged", TodoKind.BranchNotMerged, true)]
     [InlineData("notmerged", TodoKind.WorktreeUncommitted, false)]
+    [InlineData("notpushed", TodoKind.BranchUnpushed, true)]
+    [InlineData("notpushed", TodoKind.LocalBranchUnpushed, true)]
+    [InlineData("notpushed", TodoKind.SubmoduleUnpushed, true)]
+    [InlineData("notpushed", TodoKind.BranchNotMerged, false)]
     [InlineData("nobranch", TodoKind.Stash, true)]
     [InlineData("nobranch", TodoKind.HiddenSnapshot, true)]
     [InlineData("nobranch", TodoKind.OrphanFolder, false)]
@@ -81,8 +85,8 @@ public class TodoListTests
     public void The_groups_stand_in_the_order_of_their_urgency()
     {
         TodoItem[] all = [Item("c", TodoKind.CleanupEmptyBranch, Urgency.Cleanup), Item("n", urgency: Urgency.NotMerged), Item("a"), Item("b")];
-        Assert.Equal("[At risk 2+] a b [Not merged 1+] n [Cleanup 1-]", Text(Make(all)));
-        Assert.Equal("[At risk 2-] [Not merged 1-] [Cleanup 1+] c", Text(Make(all, open: new HashSet<string> { TodoList.KeyOf(Urgency.Cleanup) })));
+        Assert.Equal("[At risk 2+] a b [Not merged or not pushed 1+] n [Cleanup 1-]", Text(Make(all)));
+        Assert.Equal("[At risk 2-] [Not merged or not pushed 1-] [Cleanup 1+] c", Text(Make(all, open: new HashSet<string> { TodoList.KeyOf(Urgency.Cleanup) })));
         Assert.Equal("[Cleanup 1+] c", Text(Make(all, new() { Text = "c" }))); // a hit in a closed group
     }
 

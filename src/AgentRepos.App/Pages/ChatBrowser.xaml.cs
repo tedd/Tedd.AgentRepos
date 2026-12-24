@@ -103,7 +103,7 @@ public partial class ChatBrowser : ContentView
         var wait = _lastRead + BetweenReads - DateTime.UtcNow;
         if (wait <= TimeSpan.Zero) { _ = ReadNewAsync(); return; }
         _waits = true;
-        Dispatcher.DispatchDelayed(wait, () => { _waits = false; Refresh(); });
+        Dispatcher.DispatchDelayed(wait, () => Safe.Run(() => { _waits = false; Refresh(); }));
     }
 
     async Task ReadNewAsync() { await LoadAsync(); await FollowAsync(); }
@@ -266,7 +266,7 @@ public partial class ChatBrowser : ContentView
         Grid.SetColumnSpan(Tools, small ? 5 : 1);
         ListPane.IsVisible = two || !_chatInFront;
         ChatPane.IsVisible = two || _chatInFront;
-        Dispatcher.Dispatch(ShowMessages); // after the layout
+        Dispatcher.Later(ShowMessages); // after the layout
 
         // One row, or the search above the other filters.
         double others = 10 + 134 + (repos ? 10 + 200 : 0);

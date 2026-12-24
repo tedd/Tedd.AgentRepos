@@ -31,8 +31,6 @@ public partial class SettingsPage : Screen
 
     public override void Refresh()
     {
-        SaveText.Text = Engine.Settings.SaveProblem;
-        SaveNote.IsVisible = SaveText.Text is not null;
         if (Repos.IsVisible) Repos.Refresh(); else _options!.Refresh();
     }
 
@@ -46,7 +44,7 @@ public partial class SettingsPage : Screen
     void Select(string part)
     {
         bool app = part == "app";
-        if (app && _options is null) { _options = new(); Grid.SetRow(_options, 2); Body.Add(_options); }
+        if (app && _options is null) { _options = new(); Grid.SetRow(_options, 1); Body.Add(_options); }
         Parts.Selected = part;
         Repos.IsVisible = !app;
         if (_options is not null) _options.IsVisible = app;

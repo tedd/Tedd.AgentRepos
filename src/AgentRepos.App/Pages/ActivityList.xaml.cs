@@ -1,6 +1,10 @@
 namespace AgentRepos.App.Pages;
 
-public sealed record ActivityRow(string Time, string? Agent, ClaimLevel Level, string AgentTip, string Icon, string Text, string Repo, string Route) { public override string ToString() => Time + ", " + Text + ", " + Repo + ", " + AgentTip; }
+public sealed record ActivityRow(string Time, string? Agent, ClaimLevel Level, string AgentTip, string Icon, string Text, string Repo, string Route) {
+    /// <summary>The list of one repository has no name in its rows.</summary>
+    public GridLength RepoWidth => Repo.Length > 0 ? 180 : 0;
+    public override string ToString() => string.Join(", ", new[] { Time, Text, Repo, AgentTip }.Where(t => t.Length > 0));
+}
 public sealed class ActivityLine(string key, ActivityRow r) : Line<ActivityRow>(key, r);
 
 /// <summary>What happened, by day: for all repositories, or for one.</summary>
@@ -12,13 +16,13 @@ public partial class ActivityList : ContentView
     readonly LineList _lines = [];
     string? _repoId;
     int _count = Page, _read;
-    bool _open;
+    bool _open, _more;
 
     public ActivityList()
     {
         InitializeComponent();
         Rows.ItemsSource = _lines;
-        Engine.ActivityChanged += () => Dispatcher.Dispatch(Refresh);
+        Engine.ActivityChanged += () => Dispatcher.Later(Refresh);
     }
 
     /// <param name="repoId">Null for all repositories.</param>
@@ -49,13 +53,14 @@ public partial class ActivityList : ContentView
         }
         if (next.Count == 0) next.Add(new EmptyLine("No activity yet", "New branches and worktrees, new commits and uncommitted work appear here when they happen."));
         if (events.Count > n) next.Add(new MoreLine("Show older entries"));
-        _lines.Set(next);
+        _lines.Set(next, _more);
+        _more = false;
     }
 
     void OnLine(Line l)
     {
         if (l is ActivityLine a) Nav.Go(a.Data.Route);
-        if (l is MoreLine) { _count += Page; Refresh(); }
+        if (l is MoreLine) { _count += Page; _more = true; Refresh(); }
     }
 
     static string IconOf(ActivityKind k) => k switch

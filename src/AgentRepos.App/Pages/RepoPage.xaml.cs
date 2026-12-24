@@ -56,7 +56,7 @@ public partial class RepoPage : Screen
         Agents.Changed += Filter;
         SizeChanged += (_, _) => Fit();
         // The row of the item in the dialog has another colour.
-        Ui.ItemChanged += () => Dispatcher.Dispatch(ReadTree);
+        Ui.ItemChanged += () => Dispatcher.Later(ReadTree);
     }
 
     public override VisualElement? SearchField => _part switch { "tree" => Search, "chats" => Chats.SearchField, _ => null };

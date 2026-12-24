@@ -53,13 +53,14 @@ public static class TreeText
             if (w.Detached) l.Add(new("no branch", Tip: "No branch is checked out here"));
             else if (w.Exists && s.Branches.All(x => x.Name != w.Branch)) l.Add(new("no commit yet", Tip: $"The branch {w.Branch} has no commit yet."));
             if (w.DroppedTip is not null) l.Add(Dropped(w.DroppedCommits, "left behind"));
+            if (w.ModuleWork.Count > 0) l.Add(new("submodule not pushed", "push", BadgeKind.Critical, string.Join("\n", w.ModuleWork.Select(Format.Module))));
             if (w.Operation != GitOperation.None) l.Add(new(ItemText.Operation(w.Operation).ToLowerInvariant(), "warning", BadgeKind.Warning));
             if (w.Locked) l.Add(new("locked", Tip: w.LockReason));
         }
         return l;
     }
 
-    static Mark Dropped(int n, string how = "removed by a reset") => new(ItemText.Count(Math.Max(1, n), "commit") + " " + how.Split(' ')[0], "commit", BadgeKind.Critical,
+    static Mark Dropped(int n, string how = "removed by a reset or rebase") => new(ItemText.Count(Math.Max(1, n), "commit") + " " + how.Split(' ')[0], "commit", BadgeKind.Critical,
         Format.DroppedTitle(n, how) + "\n" + Format.Dropped(n) + " Open the details for the command that brings " + (n < 2 ? "it" : "them") + " back.");
 
     /// <summary>The uncommitted files of a worktree. A closed branch shows those of its folder, so that the work is visible all the same.</summary>
@@ -72,9 +73,9 @@ public static class TreeText
             null => Mark.None,
             // The row of the worktree has the reason after its title.
             { Exists: false } => n.Worktree is not null ? Mark.None : Fit(new("folder", "warning", BadgeKind.Warning, Format.Files(tree)), words),
-            { Dirty: true, Work: { } w } => Number(w.Total, "file", tree.StatusError is null ? "file" : "warning", BadgeKind.Warning, tree.StatusError is null ? null : Format.Files(tree), words),
+            { Dirty: true, Work: { } w } => Number(w.Total, "file", tree.StatusError is null ? "file" : "warning", BadgeKind.Warning, tree.StatusError is null ? w.Remark : Format.Files(tree), words),
             { StatusError: not null } => Fit(new("unknown", "warning", BadgeKind.Warning, Format.Files(tree)), words),
-            { KnownClean: true } => new("clean", Kind: BadgeKind.Plain),
+            { KnownClean: true } => new("clean", Kind: BadgeKind.Plain, Tip: tree.Work!.Remark),
             _ => new("not read", Kind: BadgeKind.Plain, Tip: "The files were not read yet.")
         };
     }
@@ -91,6 +92,7 @@ public static class TreeText
     public static Mark Pushed(TreeNode n, bool words) => n.Branch switch
     {
         { HasOpenWork: true, Unpushed: > 0 } b => Number(ItemText.OwnUnpushed(b), "commit", "push", BadgeKind.Critical, ItemText.Count(ItemText.OwnUnpushed(b), "commit") + " only on this computer", words, repeat: false),
+        { IsLocalBranch: true, Unpushed: > 0 } b => Number(b.Unpushed, "commit", "push", BadgeKind.Warning, ItemText.Count(b.Unpushed, "commit") + " of your local branch, not pushed", words, repeat: false),
         { HasOpenWork: true } b => new("pushed", Kind: BadgeKind.Plain, Tip: "Pushed\n" + Format.RemoteCopy(b)),
         _ => Mark.None
     };
@@ -172,7 +174,7 @@ public static class TreeText
     {
         TreeGroup.LocalBranches => ("Local branches", "Your own branches from Settings. All other work is compared with them."),
         TreeGroup.OpenBranches => ("Not merged", "Branches with commits that are not in your local branches"),
-        TreeGroup.MergedWithWork => ("Merged or empty, with open work", "The commits of these branches are in your local branches, or there are none. But the folder has uncommitted files or cannot be read, or a reset removed commits."),
+        TreeGroup.MergedWithWork => ("Merged or empty, with open work", "The commits of these branches are in your local branches, or there are none. But the folder has uncommitted files or cannot be read, or a reset or rebase removed commits."),
         TreeGroup.DetachedWorktrees => ("Worktrees without a branch", "Folders of the repository in which no branch is checked out"),
         TreeGroup.MissingFolders => ("Worktree folders that cannot be read", "Git lists these worktrees, but AgentRepos cannot read their folders"),
         TreeGroup.Stashes => ("Stashes", "Changes that were put aside with 'git stash'"),

@@ -10,7 +10,7 @@ public sealed record TodoFilter
     /// <summary>The key is the value "show" of the address.</summary>
     public static readonly (string Key, string Text)[] Kinds =
     [
-        ("", "All kinds"), ("uncommitted", "Uncommitted files"), ("notmerged", "Branches"), ("nobranch", "Commits without a branch, stashes"),
+        ("", "All kinds"), ("uncommitted", "Uncommitted files"), ("notmerged", "Branches"), ("notpushed", "Commits that are not pushed"), ("nobranch", "Commits without a branch, stashes"),
         ("unknown", "Folders that cannot be read"), ("folders", "Folders without a repository"), ("main", "Main folders")
     ];
 
@@ -39,6 +39,7 @@ public sealed record TodoFilter
             "uncommitted" => t.Kind is TodoKind.WorktreeUncommitted or TodoKind.MainUncommitted,
             // The same branches that the overview counts, also when the first problem of the item is another one
             "notmerged" => t.Kind is TodoKind.BranchUnpushed or TodoKind.BranchNotMerged || t is { Unmerged: true, Branch: not null },
+            "notpushed" => t.Kind is TodoKind.BranchUnpushed or TodoKind.LocalBranchUnpushed or TodoKind.SubmoduleUnpushed,
             "nobranch" => t.Kind is TodoKind.DetachedCommits or TodoKind.DroppedCommits or TodoKind.HiddenSnapshot or TodoKind.Stash,
             "unknown" => t.Kind is TodoKind.StatusUnknown or TodoKind.WorktreeUnreachable,
             "folders" => t.Kind == TodoKind.OrphanFolder, "main" => t.Kind == TodoKind.MainUncommitted, _ => true
@@ -130,7 +131,7 @@ public sealed record TodoList(List<Line> Lines, Dictionary<string, List<TodoItem
     static TodoGroupRow Group(Urgency u, int count, bool open) => u switch
     {
         Urgency.AtRisk => new("At risk", "Work that is only on this computer or that cannot be checked. Nobody works on it now.", "alert", count, true, open),
-        Urgency.NotMerged => new("Not merged", "Not in your local branches. It was pushed, somebody works on it now, or its folder cannot be reached.", "branch", count, false, open),
+        Urgency.NotMerged => new("Not merged or not pushed", "Not in your local branches: it was pushed, somebody works on it now, or its folder cannot be reached. Or in a local branch that is not pushed.", "branch", count, false, open),
         _ => new("Cleanup", "Merged, empty or without a folder. Read the line below the name before you remove something.", "broom", count, false, open)
     };
 

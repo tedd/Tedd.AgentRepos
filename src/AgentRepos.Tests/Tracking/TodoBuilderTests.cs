@@ -127,7 +127,7 @@ public sealed class TodoBuilderTests
         Assert.Equal(
         [
             "WorktreeUncommitted dirty", "WorktreeUncommitted done", "DetachedCommits detached", "HiddenSnapshot Save", "OrphanFolder x", "BranchUnpushed big", "BranchUnpushed small", "BranchUnpushed open",
-            "MainUncommitted Main checkout (main)", "Stash WIP on main", "WorktreeUncommitted busy", "BranchNotMerged pushed", "CleanupMergedWorktree done2", "CleanupMissingFolder gone", "CleanupIdleWorktree idle"
+            "MainUncommitted Main folder (main)", "Stash WIP on main", "WorktreeUncommitted busy", "BranchNotMerged pushed", "CleanupMergedWorktree done2", "CleanupMissingFolder gone", "CleanupIdleWorktree idle"
         ], items.Select(i => i.Kind + " " + i.Title));
         Assert.Equal((10, 2, 3), (items.Count(i => i.Urgency == Urgency.AtRisk), items.Count(i => i.Urgency == Urgency.NotMerged), items.Count(i => i.Urgency == Urgency.Cleanup)));
         Assert.Equal(items.Count, items.Select(i => i.Key).Distinct().Count());
@@ -153,13 +153,13 @@ public sealed class TodoBuilderTests
         Assert.Equal((TodoKind.LocalBranchUnpushed, Urgency.NotMerged, "branch:main", "main", 5, false, false), (i.Kind, i.Urgency, i.ItemKey, i.Title, i.Commits, i.Unmerged, i.InProgress));
         Assert.Equal("5 commits of your local branch are not pushed, and only this computer has them. The last commit was 12 days ago. The branch was pushed or fetched last on " + ItemText.Date(Ago(20)) + ".", i.Why);
         Assert.StartsWith("1 commit of your local branch is not pushed, and only this computer has it.", Build(Ahead(12, unpushed: 1)).Single().Why);
-        // Another commit is a new fact, a session in the main checkout is not
+        // Another commit is a new fact, a session in the main folder is not
         Assert.NotEqual(i.Fingerprint, Build(Ahead(12) is var r ? r with { Snapshot = r.Snapshot with { Branches = [r.Snapshot.Branches[0] with { Tip = "next" }] } } : r).Single().Fingerprint);
         Assert.Equal(i.Fingerprint, Build(Ahead(12), [new(AgentIds.Claude, "s", null, @"D:\src\App", false, Now)]).Single().Fingerprint);
 
         // The usual work of the day: no item. A merge without a commit of its own brings old commits, and then the time of the merge counts.
         Assert.Empty(Build(Ahead(0.5))); Assert.Empty(Build(Ahead(12, moved: Ago(0.1)))); Assert.Empty(Build(Ahead(12, unpushed: 0)));
-        // The main checkout with uncommitted files tells about its branch
+        // The main folder with uncommitted files tells about its branch
         i = Assert.Single(Build(Ahead(12, Home(Dirty(3)))));
         Assert.Equal((TodoKind.MainUncommitted, 5, false), (i.Kind, i.Commits, i.Unmerged));
         Assert.EndsWith("Discarding the changes destroys them. The branch also has 5 commits that are not pushed.", i.Why);
@@ -199,7 +199,7 @@ public sealed class TodoBuilderTests
         var r = Repo([B("done", MergeState.Merged, worktree: "a")], [Home() with { Work = null }, W("a", "done") with { Work = null }, W("b", null) with { Work = null }, W("new", null, created: 0.01) with { Work = null }]);
         var items = Build(r);
         // A worktree that was made now is read some seconds later. That is no warning.
-        Assert.Equal([("Main checkout (main)", Urgency.AtRisk), ("b", Urgency.AtRisk), ("done", Urgency.AtRisk), ("new", Urgency.NotMerged)], items.Select(i => (i.Title, i.Urgency)).OrderBy(i => i.Title, StringComparer.Ordinal));
+        Assert.Equal([("Main folder (main)", Urgency.AtRisk), ("b", Urgency.AtRisk), ("done", Urgency.AtRisk), ("new", Urgency.NotMerged)], items.Select(i => (i.Title, i.Urgency)).OrderBy(i => i.Title, StringComparer.Ordinal));
         Assert.All(items, i => Assert.Equal((TodoKind.StatusUnknown, "The folder was not read yet, so it is not known if it has uncommitted files."), (i.Kind, i.Why)));
     }
 
@@ -303,7 +303,7 @@ public sealed class TodoBuilderTests
         Assert.Equal(TodoKind.DroppedCommits, Build(Repo([], [Home(), w with { Exists = false, Work = null }])).Single().Kind);
         // The main folder has the same problem, but nobody removes it.
         i = Assert.Single(Build(Repo([], [Home(branch: null) with { DroppedTip = "0123456789abcdef", DroppedCommits = 1 }])));
-        Assert.Equal("The main checkout moved away from 1 commit, and no branch, remote or tag has it. The last one is 0123456789. Git deletes it later.", i.Why);
+        Assert.Equal("The main folder moved away from 1 commit, and no branch, remote or tag has it. The last one is 0123456789. Git deletes it later.", i.Why);
         // Commits from the time before the folder had a branch
         i = Assert.Single(Build(Repo([B("done", MergeState.Merged, worktree: "w")], [Home(), w with { Branch = "done" }])));
         Assert.Equal((TodoKind.DroppedCommits, "worktree:w"), (i.Kind, i.ItemKey));
@@ -334,7 +334,7 @@ public sealed class TodoBuilderTests
         Assert.Equal((TodoKind.SubmoduleUnpushed, Urgency.AtRisk, "worktree:w", "done", 2, false), (i.Kind, i.Urgency, i.ItemKey, i.Title, i.Commits, i.Unmerged));
         Assert.Equal("The repository in lib has 2 commits that only this computer has. Removing the worktree destroys them.", i.Why);
         Assert.Equal((Urgency.NotMerged, true), Build(Repo([], [Home(), Lib(W("w", null), M("lib", 2, days: 0.1))])).Select(x => (x.Urgency, x.InProgress)).Single());
-        // The main checkout stays, but a push of its branch leaves the commits here
+        // The main folder stays, but a push of its branch leaves the commits here
         i = Assert.Single(Build(Repo([], [Lib(Home(), M("lib", 1, 1), M("ext/a", 0, 1), M("b", 1), M("c", 1), M("d", 1))])));
         Assert.Equal("The repositories in lib, ext/a, b and 2 more have 4 commits and 2 stashes that only this computer has. A push of this repository does not push them.", i.Why);
         // One item for each worktree. The other items tell about the commits too, and new ones open a done item again.
@@ -386,7 +386,7 @@ public sealed class TodoBuilderTests
     {
         var i = Assert.Single(Build(Repo([B("feat/x", MergeState.NotMerged, 2, 1, worktree: "")], [Home(Dirty(3), "feat/x")])));
         Assert.Equal(TodoKind.MainUncommitted, i.Kind);
-        Assert.Equal("3 changed files in the main checkout, not committed. The last change was 12 days ago. Discarding the changes destroys them. The branch also has 1 commit that is only on this computer.", i.Why);
+        Assert.Equal("3 changed files in the main folder, not committed. The last change was 12 days ago. Discarding the changes destroys them. The branch also has 1 commit that is only on this computer.", i.Why);
     }
 
     [Fact]
@@ -394,11 +394,11 @@ public sealed class TodoBuilderTests
     {
         var main = Home(branch: null) with { Head = "h", UniqueCommits = 2, Work = new() { ReadAt = Ago(9) } };
         var i = Assert.Single(Build(Repo([], [main])));
-        Assert.Equal((TodoKind.DetachedCommits, Urgency.AtRisk, "worktree:", "Main checkout (no branch)", 2), (i.Kind, i.Urgency, i.ItemKey, i.Title, i.Commits));
+        Assert.Equal((TodoKind.DetachedCommits, Urgency.AtRisk, "worktree:", "Main folder (no branch)", 2), (i.Kind, i.Urgency, i.ItemKey, i.Title, i.Commits));
         Assert.Equal("2 commits that are on no branch. After a switch to a branch nothing leads to them, and git deletes them later.", i.Why);
         // One item when it also has uncommitted files
         i = Assert.Single(Build(Repo([], [main with { Work = Dirty(3) }])));
-        Assert.Equal((TodoKind.MainUncommitted, "Main checkout (no branch)", 2), (i.Kind, i.Title, i.Commits));
+        Assert.Equal((TodoKind.MainUncommitted, "Main folder (no branch)", 2), (i.Kind, i.Title, i.Commits));
         Assert.EndsWith("It also has 2 commits that are on no branch.", i.Why);
         Assert.Empty(Build(Repo([], [main with { UniqueCommits = 0 }])));
     }
@@ -411,7 +411,7 @@ public sealed class TodoBuilderTests
             B("alone", MergeState.NotMerged, 2, 2), B("pushed", MergeState.NotMerged, 2, 0, worktree: "p"), B("home", MergeState.Unrelated, 2, 0, worktree: ""), B("done", MergeState.Merged, worktree: "d"), B("check", MergeState.Checking, 1, 1, worktree: "c")
         ], [Home(Dirty(3), "home"), W("p", "pushed", Dirty(1)), W("d", "done", Dirty(1)), W("c", "check", Dirty(1)), W("x", null, unique: 2)]));
         Assert.Equal(["alone", "home", "pushed"], items.Where(i => i.Unmerged).Select(i => i.Branch!).Order());
-        Assert.Contains("Main checkout (home)", items.Select(i => i.Title));
+        Assert.Contains("Main folder (home)", items.Select(i => i.Title));
         Assert.Contains("The branch was pushed, but is not merged.", items.Single(i => i.Branch == "pushed").Why);
     }
 
@@ -434,7 +434,7 @@ public sealed class TodoBuilderTests
         var r = Repo([B("x", MergeState.NotMerged, 1, 1), B("done", MergeState.Merged, worktree: "d"), B("empty", MergeState.NoCommits)],
             [Home(Dirty(3)), W("d", "done"), W("gone", null) with { Exists = false, Work = null }, W("unread", null) with { Work = null }], RepoState.Error);
         // "unread" is not a fact: the scan did not come to it.
-        Assert.Equal(["Main checkout (main)", "x"], Build(r).Select(i => i.Title).Order());
+        Assert.Equal(["Main folder (main)", "x"], Build(r).Select(i => i.Title).Order());
         // The folder of the worktree is still known, so it is no orphan, and a session in it does not count for the main folder.
         var known = Build(r with { Snapshot = r.Snapshot with { Worktrees = [Home(Dirty(3)), W("in", null, Dirty(1)) with { Path = @"D:\src\App\.claude\worktrees\in" }] } }, [new(AgentIds.Claude, "s", null, @"D:\src\App\.claude\worktrees\in", true, Now)],
             orphans: [new(@"D:\src\App\.claude\worktrees\in", null, null, Ago(5), "Listed")]);

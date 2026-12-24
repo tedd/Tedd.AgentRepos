@@ -6,7 +6,7 @@
           x:Class="AgentRepos.App.Pages.TodoPage">
   <p:Screen.Resources>
     <DataTemplate x:Key="TodoGroupLine" x:DataType="l:TodoGroupLine">
-      <Grid>
+      <Grid StyleClass="Row">
         <a:Cells Padding="14,14,14,10">
           <Grid WidthRequest="20" VerticalOptions="Start"><a:Icon Name="{Binding Data.Chevron}" Size="14" Color="{DynamicResource Ink3}" HorizontalOptions="Center" Margin="0,4" /></Grid>
           <VerticalStackLayout a:Cells.Size="*" Spacing="1">
@@ -27,7 +27,7 @@
     </DataTemplate>
 
     <DataTemplate x:Key="TodoLine" x:DataType="l:TodoLine">
-      <Grid>
+      <Grid StyleClass="Row">
         <a:Cells Padding="14,8,4,7">
           <BoxView IsVisible="{Binding Data.Inside}" Color="Transparent" WidthRequest="14" HeightRequest="1" />
           <a:AgentIcon Agent="{Binding Data.Agent}" Level="{Binding Data.Level}" ToolTipProperties.Text="{Binding Data.AgentTip}" VerticalOptions="Start" />
@@ -58,7 +58,7 @@
     </DataTemplate>
 
     <DataTemplate x:Key="TodoFoldersLine" x:DataType="l:TodoFoldersLine">
-      <Grid>
+      <Grid StyleClass="Row">
         <a:Cells Padding="14,8,4,7">
           <Grid WidthRequest="20" VerticalOptions="Start"><a:Icon Name="{Binding Data.Chevron}" Size="14" Color="{DynamicResource Ink3}" HorizontalOptions="Center" Margin="0,3" /></Grid>
           <VerticalStackLayout a:Cells.Size="*" Spacing="2">

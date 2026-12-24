@@ -5,13 +5,13 @@
              x:Class="AgentRepos.App.Pages.ActivityList">
   <ContentView.Resources>
     <DataTemplate x:Key="ActivityLine" x:DataType="p:ActivityLine">
-      <Grid>
+      <Grid StyleClass="Row">
         <a:Cells Padding="14,0" HeightRequest="38" Spacing="10">
           <Label a:Cells.Size="38" Text="{Binding Data.Time}" StyleClass="Faint" VerticalOptions="Center" />
           <a:AgentIcon Agent="{Binding Data.Agent}" Level="{Binding Data.Level}" ToolTipProperties.Text="{Binding Data.AgentTip}" />
           <a:Icon Name="{Binding Data.Icon}" />
           <Label a:Cells.Size="*" Text="{Binding Data.Text}" StyleClass="Cut" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.Text}" />
-          <Label a:Cells.Size="180" a:Cells.From="640" Text="{Binding Data.Repo}" StyleClass="Dim,Cut" VerticalOptions="Center" />
+          <Label a:Cells.Size="{Binding Data.RepoWidth}" a:Cells.From="640" Text="{Binding Data.Repo}" StyleClass="Dim,Cut" VerticalOptions="Center" />
         </a:Cells>
         <BoxView StyleClass="Hair" />
       </Grid>

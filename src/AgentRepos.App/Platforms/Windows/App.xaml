@@ -3,4 +3,14 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:maui="using:Microsoft.Maui">
+  <maui:MauiWinUIApplication.Resources>
+    <!-- The controls of Windows take the accent colour of the user, which can have too little contrast on these pages. So they get the colour "Accent" of Palette.cs: Dark1 for the light theme, Light2 for the dark one. -->
+    <Color x:Key="SystemAccentColor">#257DE0</Color>
+    <Color x:Key="SystemAccentColorLight1">#4A95EA</Color>
+    <Color x:Key="SystemAccentColorLight2">#6AABF1</Color>
+    <Color x:Key="SystemAccentColorLight3">#9CC8F7</Color>
+    <Color x:Key="SystemAccentColorDark1">#1B64BE</Color>
+    <Color x:Key="SystemAccentColorDark2">#164F97</Color>
+    <Color x:Key="SystemAccentColorDark3">#113C73</Color>
+  </maui:MauiWinUIApplication.Resources>
 </maui:MauiWinUIApplication>

@@ -107,7 +107,7 @@ public sealed class ItemTextTests
     public void Worktree_title_is_the_part_of_the_path_that_differs()
     {
         var t = Titles(@"D:\work\speed\App", @"D:\work\speed\base\App", @"D:\work\docs\App", @"D:\src\App\.claude\worktrees\calm-owl-1a2b3c");
-        Assert.Equal(["Main checkout", "speed", "speed/base", "docs", "calm-owl-1a2b3c"], [t[""], t["w0"], t["w1"], t["w2"], t["w3"]]);
+        Assert.Equal(["Main folder", "speed", "speed/base", "docs", "calm-owl-1a2b3c"], [t[""], t["w0"], t["w1"], t["w2"], t["w3"]]);
         // The same last folder at two places
         var u = Titles(@"D:\one\fix", @"D:\two\fix");
         Assert.Equal(["one/fix", "two/fix"], [u["w0"], u["w1"]]);

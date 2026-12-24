@@ -66,6 +66,15 @@ public class TreeTextTests
     }
 
     [Fact]
+    public void Work_that_no_remote_has_is_visible_on_a_local_branch_and_in_a_submodule()
+    {
+        var m = TreeText.Pushed(Node(Open(0, 2) with { Merge = MergeState.Integration }), true);
+        Assert.Equal(("2 commits", BadgeKind.Warning), (m.Text, m.Kind));
+        m = Assert.Single(TreeText.Marks(Node(Folder(new()) with { ModuleWork = [new("lib", "m", 1, 0, null)] }), Repo with { Branches = [Open()] }));
+        Assert.Equal(("submodule not pushed", BadgeKind.Critical, "lib: 1 commit that no remote has"), (m.Text, m.Kind, m.Tip));
+    }
+
+    [Fact]
     public void Below_the_title_each_number_says_what_it_is()
     {
         var l = TreeText.Below(Node(Open(4, 2), Node(Folder(new() { Total = 5, Modified = 5 }))), false);

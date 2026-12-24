@@ -48,7 +48,7 @@ sealed class BadgeHandler : ViewHandler<Badge, WC.Border>
         [nameof(Badge.Ink)] = (h, v) => h._path.Stroke = h._text.Foreground = Draw.Brush(v.Ink)
     };
     readonly Microsoft.UI.Xaml.Shapes.Path _path = Draw.NewPath(13);
-    readonly WC.Grid _picture;
+    readonly WC.Canvas _picture; // a grid cuts a picture that is made smaller
     readonly WC.TextBlock _text = new() { FontSize = 12, VerticalAlignment = W.VerticalAlignment.Center, TextTrimming = W.TextTrimming.CharacterEllipsis };
 
     public BadgeHandler() : base(Map) => _picture = new() { Width = 13, Height = 13, VerticalAlignment = W.VerticalAlignment.Center, Children = { _path } };

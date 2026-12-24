@@ -4,14 +4,15 @@ namespace AgentRepos.Core.Model;
 
 public sealed record AppSettings
 {
-    public int Version { get; init; } = 1;
+    /// <summary>Version 2: the app ends when the window is closed, unless the user selects <see cref="CloseToTray"/>.</summary>
+    public int Version { get; init; } = 2;
     public ImmutableList<RepoConfig> Repos { get; init; } = [];
     /// <summary>Agent id to on/off. A missing id means on.</summary>
     public ImmutableDictionary<string, bool> Agents { get; init; } = ImmutableDictionary<string, bool>.Empty;
     public NotificationSettings Notifications { get; init; } = new();
     /// <summary>"auto", "light" or "dark".</summary>
     public string Theme { get; init; } = "auto";
-    public bool CloseToTray { get; init; } = true;
+    public bool CloseToTray { get; init; }
     public bool StartWithWindows { get; init; }
     /// <summary>Work without a change for this time is "idle" and moves to the warning list.</summary>
     public int IdleHours { get; init; } = 24;

@@ -55,7 +55,12 @@ public sealed class SettingsStore
 
     void Load()
     {
-        if (Read(_file) is { } good) { _current = good; KeepCopy(); return; }
+        if (Read(_file) is { } good)
+        {
+            _current = Upgrade(good);
+            if (ReferenceEquals(_current, good)) KeepCopy(); else Save(tries: 5);
+            return;
+        }
         bool damaged = File.Exists(_file);
         var last = Read(_copy);
         if (last is null && !damaged) return; // the first start
@@ -72,9 +77,12 @@ public sealed class SettingsStore
         _loadProblem = text;
         // Without good settings the damaged file stays until the user changes something. So each start tells it again.
         if (last is null) return;
-        _current = last;
+        _current = Upgrade(last);
         Save(tries: 5);
     }
+
+    /// <summary>In version 1 CloseToTray was on by default and saved with each change, so the value does not show a choice of the user.</summary>
+    static AppSettings Upgrade(AppSettings s) => s.Version < 2 ? s with { Version = 2, CloseToTray = false } : s;
 
     /// <summary>Null when the file does not exist or is damaged.</summary>
     static AppSettings? Read(string file)

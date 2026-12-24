@@ -94,6 +94,8 @@ The app shows "not recorded" or "not available" when an agent does not store a v
 | `AGENTREPOS_DEMO=1` | Invented data |
 | `AGENTREPOS_NO_TOAST=1` | No Windows pop-ups. The messages in the window stay. |
 
+The app ends when you close its window. To keep it in the notification area, select "Keep watching in the notification area when the window is closed" in the settings.
+
 The program has two options for a running app: `--hide` moves it to the notification area, and `--exit` closes it. With `--tray` the app starts in the notification area.
 
 ## Projects

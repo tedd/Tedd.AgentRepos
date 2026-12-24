@@ -46,10 +46,10 @@ public sealed class SettingsStoreTests : IDisposable
         s.Update(x => x with { IdleHours = 72 });
         using (new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) s.Update(Dark);
         Assert.NotNull(s.SaveProblem);
-        s.Update(x => x with { CloseToTray = false });
+        s.Update(x => x with { CloseToTray = true });
         Assert.Null(s.SaveProblem);
         var again = new SettingsStore(_file).Current;
-        Assert.Equal(("dark", false, 72), (again.Theme, again.CloseToTray, again.IdleHours));
+        Assert.Equal(("dark", true, 72), (again.Theme, again.CloseToTray, again.IdleHours));
     }
 
     [Fact]
@@ -69,6 +69,17 @@ public sealed class SettingsStoreTests : IDisposable
         using (new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.None)) Assert.ThrowsAny<IOException>(() => new SettingsStore(_file));
         Assert.Equal("dark", new SettingsStore(_file).Current.Theme);
         Assert.Empty(Damaged);
+    }
+
+    [Fact]
+    public void Old_settings_end_the_app_with_the_window_until_the_user_selects_the_notification_area()
+    {
+        Assert.False(new AppSettings().CloseToTray);
+        File.WriteAllText(_file, """{"Version":1,"CloseToTray":true,"IdleHours":72}""");
+        var s = new SettingsStore(_file);
+        Assert.Equal((2, false, 72), (s.Current.Version, s.Current.CloseToTray, s.Current.IdleHours));
+        s.Update(x => x with { CloseToTray = true });
+        Assert.True(new SettingsStore(_file).Current.CloseToTray);
     }
 
     // ---------- a damaged file ----------

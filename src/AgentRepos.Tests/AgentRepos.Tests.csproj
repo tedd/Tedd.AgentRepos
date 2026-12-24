@@ -21,6 +21,7 @@
 
   <!-- Parts of the app without types of MAUI or WinUI. The app itself has no test project. -->
   <ItemGroup>
+    <Compile Include="..\AgentRepos.App\Format.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Lines.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\MarkdownHtml.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Route.cs" LinkBase="AppParts\Linked" />

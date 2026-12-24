@@ -13,9 +13,23 @@ public sealed class RowsView : CollectionView
     public RowsView()
     {
         SelectionMode = SelectionMode.None;
-        // The default brings the first row into view after each change. In a list that is not on the screen this call of MAUI fails and ends the app.
+        // The default brings the first row into view after each change. That call of MAUI comes later, and it ends the app when the rows are not made at that time.
         ItemsUpdatingScrollMode = ItemsUpdatingScrollMode.KeepScrollOffset;
         ItemTemplate = new ByClassName(this);
+    }
+
+    /// <summary>Goes back to the first line, for example after a new filter. <see cref="ItemsView.ScrollTo(int, int, ScrollToPosition, bool)"/> fails when the lines are so new that they have no rows.</summary>
+    public void ToTop()
+    {
+        if (Handler?.PlatformView is Microsoft.UI.Xaml.DependencyObject list) Viewer(list)?.ChangeView(null, 0, null, true);
+
+        static Microsoft.UI.Xaml.Controls.ScrollViewer? Viewer(Microsoft.UI.Xaml.DependencyObject e)
+        {
+            if (e is Microsoft.UI.Xaml.Controls.ScrollViewer v) return v;
+            for (int i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(e); i++)
+                if (Viewer(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(e, i)) is { } found) return found;
+            return null;
+        }
     }
 
     sealed class ByClassName(RowsView list) : DataTemplateSelector

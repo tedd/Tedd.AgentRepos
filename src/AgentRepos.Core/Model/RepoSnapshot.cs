@@ -83,9 +83,11 @@ public sealed record BranchInfo
     public bool UpstreamGone { get; init; }
     /// <summary>Last time that a fetch or push wrote the remote copy of this branch here. The server can have deleted it later.</summary>
     public DateTimeOffset? RemoteCopyAt { get; init; }
-    /// <summary>Commits that the primary local branch does not have.</summary>
+    /// <summary>Commits that <see cref="ComparedWith"/> does not have.</summary>
     public int Ahead { get; init; }
     public int Behind { get; init; }
+    /// <summary>The local branch that lacks the fewest commits. For a local branch it is the primary one. Null: no local branch was found.</summary>
+    public string? ComparedWith { get; init; }
     /// <summary>Commits that no remote-tracking ref has. Independent of the upstream setting.</summary>
     public int Unpushed { get; init; }
     /// <summary>For a local branch with commits that are not pushed: when it came to its present commit here. A merge can bring commits that are much older.</summary>

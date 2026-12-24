@@ -39,6 +39,16 @@ public class CoverageTests
         Assert.Equal("2 repositories are not read yet and 2 repositories cannot be read.", c.Text);
     }
 
+    [Fact]
+    public void With_a_guessed_local_branch_nothing_is_surely_merged()
+    {
+        var a = Repo("a");
+        var c = Coverage.Of([a with { Snapshot = a.Snapshot with { LocalBranches = ["agent/x"], LocalBranchGuessed = true } }, Repo("b")]);
+        Assert.Equal(new Coverage(2, 0, 0, 0, 0, 0, 1), c);
+        Assert.False(c.Complete);
+        Assert.Equal("The local branch of 1 repository is a guess.", c.Text);
+    }
+
     [Theory]
     [InlineData(0, 0, 0, 0, 0, 0, "No repository is in the list.")]
     [InlineData(0, 3, 0, 0, 0, 0, "No repository is monitored.")]

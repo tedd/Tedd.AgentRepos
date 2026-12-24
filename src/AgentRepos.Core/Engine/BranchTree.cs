@@ -9,7 +9,10 @@ public enum TreeGroup
     LocalBranches, OpenBranches,
     /// <summary>The commits are merged or there are none, but the folder has uncommitted files, or its state is not known, or a reset or a rebase removed commits.</summary>
     MergedWithWork,
-    DetachedWorktrees, MissingFolders, Stashes, HiddenSnapshots, MergedBranches
+    DetachedWorktrees, MissingFolders, Stashes, HiddenSnapshots,
+    /// <summary>Folders that the repository does not know, so <see cref="BranchTree"/> does not make this group.</summary>
+    LeftFolders,
+    MergedBranches
 }
 
 /// <summary>A branch, worktree, stash or snapshot in the tree of a repository. Exactly one of the four is set.</summary>
@@ -67,7 +70,7 @@ public static class BranchTree
         Add(TreeGroup.MergedWithWork, merged[true]);
         Add(TreeGroup.DetachedWorktrees, Sort(s.Worktrees.Where(w => w.Exists && Alone(w)).Select(OfWorktree)));
         Add(TreeGroup.Stashes, s.Stashes.Select(x => new TreeNode(ItemKeys.Stash(x.Oid), null, null, x, null, ItemAttribution.None, x.At, [])));
-        Add(TreeGroup.HiddenSnapshots, Sort(s.Hidden.Select(h => new TreeNode(ItemKeys.Hidden(h.Ref), null, null, null, h, ItemAttribution.None, h.At, []))));
+        Add(TreeGroup.HiddenSnapshots, Sort(s.Hidden.Select(h => new TreeNode(ItemKeys.Hidden(h.Ref), null, null, null, h, view.For(ItemKeys.Hidden(h.Ref)), h.At, []))));
         Add(TreeGroup.MissingFolders, Sort(s.Worktrees.Where(w => !w.Exists && Alone(w)).Select(OfWorktree)));
         Add(TreeGroup.MergedBranches, merged[false]);
         return sections;

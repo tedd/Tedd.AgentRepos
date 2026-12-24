@@ -333,9 +333,9 @@ public sealed class LostCommitTests : IDisposable
     {
         (string, string)[] Files(string last) => [.. Enumerable.Range(0, 200).Select(i => ($"{new string('n', 110)}{i}.txt", Text("file " + i, 4) + last))];
         Start("again"); _repo.Commit("First try", Files("")); Reset("main"); _repo.Commit("Second try", Files("one more line\n"));
-        Start("lost", "main"); var lost = _repo.Commit("All files", Files("")); Reset("main"); _repo.Commit("Nearly all files", Files("")[1..]); _repo.Run("branch", "-D", "again");
+        Start("lost", "main"); var lost = _repo.Commit("All files", Files("")); Reset("main"); _repo.Commit("Nearly all files", Files("")[1..]); var again = _repo.Run("rev-parse", "again"); _repo.Run("branch", "-D", "again");
         _repo.Run("switch", "-q", "main");
-        Assert.Equal([("lost", lost, 1)], Lost(await Scan())); Assert.Equal(3, _calls.Count(c => c == "lines"));
+        Assert.Equal([("lost", lost, 1), ("/", again, 2)], Lost(await Scan())); Assert.Equal(3, _calls.Count(c => c == "lines"));
     }
 
     [Fact]

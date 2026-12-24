@@ -41,6 +41,20 @@ public sealed class BranchTests : IDisposable
     }
 
     [Fact]
+    public async Task With_more_than_one_local_branch_the_nearest_one_counts()
+    {
+        var r = new GitRepo(_dir); r.Commit("one", ("a.txt", "1"));
+        r.Run("switch", "-q", "-c", "dev"); for (int i = 0; i < 4; i++) r.Commit("dev " + i, ("dev.txt", "" + i));
+        r.Run("switch", "-q", "-c", "feat/x"); r.Commit("x", ("x.txt", "1"));
+        r.Run("switch", "-q", "-c", "feat/y", "main"); r.Commit("y", ("y.txt", "1"));
+        r.Run("switch", "-q", "main");
+        async Task<string> All(params string[] local) => string.Join("; ", (await Read(r, local)).Branches.OrderBy(b => b.Name, StringComparer.Ordinal).Select(b => $"{b.Name} {b.Ahead} {b.Behind} {b.ComparedWith}"));
+        Assert.Equal("dev 4 0 main; feat/x 1 0 dev; feat/y 1 0 main; main 0 0 main", await All("main", "dev"));
+        Assert.Equal("dev 0 0 dev; feat/x 1 0 dev; feat/y 1 4 dev; main 0 4 dev", await All("dev", "main")); // both lack one commit, so the first one counts
+        Assert.Equal("dev 4 0 main; feat/x 5 0 main; feat/y 1 0 main; main 0 0 main", await All("main"));
+    }
+
+    [Fact]
     public async Task Commits_of_the_local_branch_that_no_remote_has()
     {
         var r = new GitRepo(_dir); r.Commit("one", ("a.txt", "1"));

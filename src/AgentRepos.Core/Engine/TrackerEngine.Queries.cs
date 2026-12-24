@@ -129,7 +129,7 @@ public sealed partial class TrackerEngine
                 Commits = commits.Take(MaxCommits).ToList(), CommitsCut = commits.Count > MaxCommits, CommitAgents = commitAgents, FileAgents = fileAgents,
                 Conversations = FindConversations(a, claims, worktree, s),
                 PullRequests = branch is null ? [] : Index.GetPullRequests().Where(p => p.Branch == branch.Name && SameRepository(p, s)).DistinctBy(p => p.Url).ToList(),
-                DeletionRisk = worktree is null ? null : Index.GetAgentWorktrees().Where(w => w.PathKey == PathNorm.Key(worktree.Path)).Max(w => w.DeletionRisk),
+                DeletionRisk = worktree is null ? null : TodoBuilder.DeletionRisk(Index.GetAgentWorktrees().Where(w => w.PathKey == PathNorm.Key(worktree.Path)), worktree),
                 Problem = problem, Reading = reading
             };
         }, ct);

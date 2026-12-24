@@ -12,9 +12,10 @@ namespace AgentRepos.Core.Engine;
 /// <param name="Unreadable">Repositories whose last read failed.</param>
 /// <param name="Checking">Branches whose merge test did not end yet.</param>
 /// <param name="StatusUnknown">Worktrees whose uncommitted files are not known: the read failed, or the folder cannot be reached now.</param>
-public sealed record Coverage(int Monitored, int Off, int Reading, int Unreadable, int Checking, int StatusUnknown)
+/// <param name="Guessed">Repositories whose local branch is a guess, so "merged" can be wrong there.</param>
+public sealed record Coverage(int Monitored, int Off, int Reading, int Unreadable, int Checking, int StatusUnknown, int Guessed = 0)
 {
-    public bool Complete => Monitored > 0 && Reading == 0 && Unreadable == 0 && Checking == 0 && StatusUnknown == 0;
+    public bool Complete => Monitored > 0 && Reading == 0 && Unreadable == 0 && Checking == 0 && StatusUnknown == 0 && Guessed == 0;
 
     /// <summary>One sentence that says what is not known. Null when <see cref="Complete"/> is true.</summary>
     public string? Text
@@ -28,6 +29,7 @@ public sealed record Coverage(int Monitored, int Off, int Reading, int Unreadabl
             if (Unreadable > 0) parts.Add(ItemText.Count(Unreadable, "repository", "repositories") + " cannot be read");
             if (Checking > 0) parts.Add("the app still checks if " + ItemText.Count(Checking, "branch is", "branches are") + " merged");
             if (StatusUnknown > 0) parts.Add("it is not known if " + ItemText.Count(StatusUnknown, "worktree has", "worktrees have") + " uncommitted files");
+            if (Guessed > 0) parts.Add("the local branch of " + ItemText.Count(Guessed, "repository", "repositories") + " is a guess");
             var text = ItemText.Join(parts) + ".";
             return char.ToUpperInvariant(text[0]) + text[1..];
         }
@@ -36,7 +38,7 @@ public sealed record Coverage(int Monitored, int Off, int Reading, int Unreadabl
     /// <param name="isOld">Tells which data is still from the last run of the app.</param>
     public static Coverage Of(IEnumerable<RepoView> repos, Func<RepoView, bool>? isOld = null)
     {
-        int on = 0, off = 0, reading = 0, bad = 0, checking = 0, unknown = 0;
+        int on = 0, off = 0, reading = 0, bad = 0, checking = 0, unknown = 0, guessed = 0;
         foreach (var r in repos)
         {
             if (!r.Config.Monitored) { off++; continue; }
@@ -44,14 +46,16 @@ public sealed record Coverage(int Monitored, int Off, int Reading, int Unreadabl
             var s = r.Snapshot;
             if (s.State is not (RepoState.Ok or RepoState.NotScanned)) { bad++; continue; }
             if (s.State == RepoState.NotScanned || isOld?.Invoke(r) == true) { reading++; continue; }
+            if (s.LocalBranchGuessed) guessed++;
             checking += s.Branches.Count(b => b.Merge == MergeState.Checking);
             unknown += s.Worktrees.Count(w => w.Exists ? w.StatusError is not null || w.Work is null : w.Missing is not (WorktreeMissing.None or WorktreeMissing.Deleted));
         }
-        return new(on, off, reading, bad, checking, unknown);
+        return new(on, off, reading, bad, checking, unknown, guessed);
     }
 }
 
 public sealed partial class TrackerEngine
 {
-    public Coverage Coverage => Coverage.Of(Settings.Current.Repos.Select(r => _repos.GetValueOrDefault(r.Id)?.View).OfType<RepoView>(), r => _repos.GetValueOrDefault(r.Config.Id) is { CatchUp: true });
+    public Coverage Coverage => CoverageOf(Settings.Current.Repos.Select(r => _repos.GetValueOrDefault(r.Id)?.View).OfType<RepoView>());
+    public Coverage CoverageOf(IEnumerable<RepoView> repos) => Coverage.Of(repos, r => _repos.GetValueOrDefault(r.Config.Id) is { CatchUp: true });
 }

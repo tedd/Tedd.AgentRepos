@@ -129,6 +129,10 @@ public sealed partial class Attributor : IAttributor
                 if (Worktree(f, keys) is { } a) result[w.Key] = a;
             }
             foreach (var b in _snapshot.Branches) if (!b.IsLocalBranch && Branch(b) is { } a) result[b.Key] = a;
+            foreach (var h in _snapshot.Hidden) if (h.Ref.StartsWith("refs/codex/", StringComparison.Ordinal)) result[ItemKeys.Hidden(h.Ref)] = new()
+            {
+                Creator = new(AgentIds.Codex, ClaimLevel.Probable, null, null, null), Evidence = [new(AgentIds.Codex, true, 85, "E4", "Codex keeps its snapshots at this place.", null, null)]
+            };
             return result;
         }
 

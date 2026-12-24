@@ -531,7 +531,10 @@ public sealed partial class TrackerEngine : IAsyncDisposable
             var idle = TimeSpan.FromHours(Math.Max(1, Settings.Current.IdleHours));
             // Agent apps keep sessions open for days. Only one that works, or worked a short time ago, means that somebody cares for the folder.
             var live = _live.Where(l => l.Busy || now - l.UpdatedAt < idle).ToList();
-            _todo = TodoBuilder.Build(Repos, _orphans, live, Index.GetAgentWorktrees(), Index.GetTodoMarks(), idle, now);
+            // A repository that is off has no items, so its leftover folders have none either.
+            var off = Settings.Current.Repos.Where(r => !r.Monitored).Select(r => PathNorm.Key(_repos.GetValueOrDefault(r.Id)?.View.Snapshot.CommonDir is { Length: > 0 } c ? c : Path.Combine(r.Path, ".git"))).ToList();
+            var orphans = _orphans.Where(o => !off.Exists(c => PathNorm.IsUnder(PathNorm.Key(o.GitDirTarget), c))).ToList();
+            _todo = TodoBuilder.Build(Repos, orphans, live, Index.GetAgentWorktrees(), Index.GetTodoMarks(), idle, now);
         }
         RaiseChanged();
     }
@@ -539,14 +542,14 @@ public sealed partial class TrackerEngine : IAsyncDisposable
     /// <summary>Marks an item as done or snoozed, or opens it again.</summary>
     public void MarkTodo(TodoItem item, TodoState state, DateTimeOffset? until = null)
     {
-        Index.SetTodoMark(item.RepoId, item.ItemKey, state == TodoState.Open ? null : new TodoMark(item.Fingerprint, state, until));
+        Index.SetTodoMark(item.RepoId, item.MarkKey, state == TodoState.Open ? null : new TodoMark(item.Fingerprint, state, until));
         BuildTodo();
     }
 
     /// <summary>Marks some items in one step. Does not block the caller while an import writes to the index.</summary>
     public Task MarkTodoAsync(IReadOnlyCollection<TodoItem> items, TodoState state, DateTimeOffset? until = null) => Task.Run(() =>
     {
-        Index.SetTodoMarks(items.Select(i => (i.RepoId, i.ItemKey, state == TodoState.Open ? null : new TodoMark(i.Fingerprint, state, until))).ToList());
+        Index.SetTodoMarks(items.Select(i => (i.RepoId, i.MarkKey, state == TodoState.Open ? null : new TodoMark(i.Fingerprint, state, until))).ToList());
         BuildTodo();
     });
 

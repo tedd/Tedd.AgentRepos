@@ -54,6 +54,17 @@ public sealed class AttributorTests : IDisposable
     static (string?, ClaimLevel?, string) Verdict(ItemAttribution a) => (a.Creator?.Agent, a.Creator?.Level, string.Join(' ', a.Evidence.Where(e => e.IsCreatorEvidence).Select(e => e.Code + ":" + e.Points)));
     static void Same(string? agent, ClaimLevel? level, string evidence, ItemAttribution a) => Assert.Equal((agent, level, evidence), Verdict(a));
 
+    [Fact]
+    public void The_place_of_a_hidden_snapshot_tells_its_agent()
+    {
+        var all = new Attributor().Attribute(new()
+        {
+            RepoId = "r", Path = Main, State = RepoState.Ok, LocalBranches = ["main"], Branches = [], Worktrees = [M()], Hidden = [new("refs/codex/turn/1", "a", T, "Save", 1), new("refs/other/1", "b", T, "Save", 1)]
+        }, _open, _s);
+        Same(AgentIds.Codex, ClaimLevel.Probable, "E4:85", all[ItemKeys.Hidden("refs/codex/turn/1")]);
+        Assert.False(all.ContainsKey(ItemKeys.Hidden("refs/other/1")));
+    }
+
     // ---------- commands ----------
 
     [Fact]

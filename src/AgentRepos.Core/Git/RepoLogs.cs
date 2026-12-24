@@ -44,14 +44,15 @@ internal sealed class RepoLogs(string common)
     /// when HEAD was detached, else the name of the branch.
     /// </summary>
     /// <param name="detached">HEAD is detached now.</param>
-    public Trail OfHead(List<ReflogEntry> log, bool detached)
+    /// <param name="exists">Tells if a branch exists now. The log of a deleted branch is gone, so its commits stay in this trail.</param>
+    public Trail OfHead(List<ReflogEntry> log, bool detached, Func<string, bool> exists)
     {
         var left = new List<string>(); int start = 0;
         foreach (var e in log)
         {
             Note(e);
             bool leaves = e.Message.StartsWith(Checkout, StringComparison.Ordinal);
-            bool onBranch = leaves && !(e.Message[Checkout.Length..].Split(' ')[0] is { Length: 40 or 64 } from && from.All(char.IsAsciiHexDigit));
+            bool onBranch = leaves && e.Message[Checkout.Length..].Split(' ')[0] is var from && !(from is { Length: 40 or 64 } && from.All(char.IsAsciiHexDigit)) && exists(from);
             if (onBranch) left.RemoveRange(start, left.Count - start);
             else if (Moves(e)) left.Add(e.OldOid);
             if (leaves) start = left.Count;

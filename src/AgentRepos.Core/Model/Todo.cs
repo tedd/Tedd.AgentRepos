@@ -49,6 +49,10 @@ public sealed record TodoItem
     public int Commits { get; init; }
     /// <summary>The item has commits that no local branch has, also when its first problem is another one (uncommitted files).</summary>
     public bool Unmerged { get; init; }
+    /// <summary>The text of the item names commits of its branch that only this computer has.</summary>
+    public bool Unpushed { get; init; }
+    /// <summary>The text of the item names commits that no branch has.</summary>
+    public bool Loose { get; init; }
     public DateTimeOffset? LastActivity { get; init; }
     /// <summary>Something changed in the idle period, or an agent session is live there.</summary>
     public bool InProgress { get; init; }
@@ -59,7 +63,11 @@ public sealed record TodoItem
     public required string Fingerprint { get; init; }
     public TodoState State { get; init; }
     public DateTimeOffset? SnoozedUntil { get; init; }
-    public string Key => RepoId + "|" + ItemKey;
+    /// <summary>Set for the second item of the same branch, so that the user can close each of them.</summary>
+    public string? Part { get; init; }
+    /// <summary>The key of the mark of the user.</summary>
+    public string MarkKey => Part is null ? ItemKey : ItemKey + "|" + Part;
+    public string Key => RepoId + "|" + MarkKey;
 }
 
 public enum ActivityKind

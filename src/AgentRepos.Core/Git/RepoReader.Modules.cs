@@ -91,7 +91,7 @@ public sealed partial class RepoReader
         // Without any remote there is nothing to push, and only the removal of a worktree destroys the commits
         if (around.NoRemote && GitFiles.RemoteUrl(at.CommonDir, out _) is null) return null;
         var log = GitFiles.ReadReflog(Path.Combine(at.CommonDir, "logs", "HEAD"));
-        var logs = new RepoLogs(at.CommonDir); logs.OfHead(log, detached: true);
+        var logs = new RepoLogs(at.CommonDir); logs.OfHead(log, detached: true, _ => true);
         var own = log.Where(e => logs.Made.Contains(e.NewOid)).DistinctBy(e => e.NewOid).ToList();
         var stashes = GitFiles.ReadReflog(GitFiles.LogOf(at.CommonDir, "refs/stash"));
         // gc removes old lines, the reftable format has no such file, and each worktree of the submodule has a log of its own

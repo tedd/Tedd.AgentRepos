@@ -223,10 +223,11 @@ public sealed partial class RepoReader
         // gc removes creation lines. What an earlier scan saw is still true.
         if (b.CreatedAt is null && before is { CreatedAt: not null, CreatedSource: DateSource.Reflog }) b = b with { CreatedAt = before.CreatedAt, CreatedSource = before.CreatedSource, CreatedFrom = before.CreatedFrom, FormerNames = before.FormerNames };
         if (locals.Count == 0) return b with { Merge = MergeState.NotMerged };
-        // The primary can be local, remote or both. A commit in one of them is in the primary, so take the smaller number.
-        var primary = locals[0].Tips.Select(To).OrderBy(c => c.Ahead).ThenByDescending(c => c.Behind).First();
-        b = b with { Ahead = primary.Ahead, Behind = primary.Behind };
-        if (locals.Any(l => l.Name == b.Name)) return b with { Merge = MergeState.Integration };
+        // A local branch is compared with the primary one, other work with the nearest one, and the first of the setting wins. Each can be local, remote or both. A commit in one of them is in the branch, so take the smaller number.
+        bool isLocal = locals.Any(l => l.Name == b.Name);
+        var near = locals.Take(isLocal ? 1 : locals.Count).Select(l => (l.Name, To: l.Tips.Select(To).OrderBy(c => c.Ahead).ThenByDescending(c => c.Behind).First())).MinBy(x => x.To.Ahead);
+        b = b with { Ahead = near.To.Ahead, Behind = near.To.Behind, ComparedWith = near.Name };
+        if (isLocal) return b with { Merge = MergeState.Integration };
         if (locals.FirstOrDefault(l => l.Tips.Any(t => counts is not null && To(t).Ahead == 0)) is not { } home) return b with { Merge = MergeState.Checking };
         // After a reset the branch is empty, and only the commits before the reset can be merged
         return facts.Emptied.ContainsKey(b.Name) ? b with { Merge = MergeState.NoCommits } : JudgeContained(b, birth, home.Name);
@@ -409,7 +410,8 @@ public sealed partial class RepoReader
         static string HeadOf(string id) => id.Length == 0 ? "main-worktree/HEAD" : "worktrees/" + id + "/HEAD";
         var table = at.IsReftable ? await ReadTableLogsAsync(at, detached.Keys.Select(HeadOf), ct).ConfigureAwait(false) : null;
         var births = branches.ToDictionary(b => b.Name, b => GitFiles.BirthOf(b.Name, table is null ? GitFiles.ReadBranchLog(at.CommonDir, b.Name) : table.GetValueOrDefault(b.Name, []), all), StringComparer.Ordinal);
-        var heads = detached.ToDictionary(t => t.Key, t => all.OfHead(table is null ? GitFiles.ReadReflog(Path.Combine(Dir(t.Key), "logs", "HEAD")) : table.GetValueOrDefault(HeadOf(t.Key), []), t.Value), StringComparer.OrdinalIgnoreCase);
+        var names = branches.Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
+        var heads = detached.ToDictionary(t => t.Key, t => all.OfHead(table is null ? GitFiles.ReadReflog(Path.Combine(Dir(t.Key), "logs", "HEAD")) : table.GetValueOrDefault(HeadOf(t.Key), []), t.Value, names.Contains), StringComparer.OrdinalIgnoreCase);
         return new(births, heads, all);
     }
 

@@ -186,7 +186,7 @@ public static class ItemText
         return AgentIds.DisplayName(c.Agent) + (parts.Count == 0 ? " had a session here" : " made " + Join(parts));
     }
 
-    internal static string Join(IReadOnlyList<string> x) => x.Count switch { 0 => "", 1 => x[0], _ => string.Join(", ", x.Take(x.Count - 1)) + " and " + x[^1] };
+    public static string Join(IReadOnlyList<string> x) => x.Count switch { 0 => "", 1 => x[0], _ => string.Join(", ", x.Take(x.Count - 1)) + " and " + x[^1] };
 
     /// <summary>Enough of a commit id to find the commit.</summary>
     internal static string ShortId(string oid) => oid.Length > 10 ? oid[..10] : oid;

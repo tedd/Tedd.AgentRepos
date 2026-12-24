@@ -388,6 +388,22 @@ public sealed class EngineScanTests : IDisposable
     }
 
     [Fact]
+    public async Task Folders_of_a_repository_that_is_off_are_not_in_the_list()
+    {
+        _h.Add("r1");
+        _h.Add("r2");
+        OrphanFolder Left(string repo) => new(_h.Dir["left/" + repo], AgentIds.Codex, _h.Dir["repos/" + repo + "/.git/worktrees/x"], null, "Git does not list it");
+        _h.Git.Orphans = [Left("r1"), Left("r2"), new(_h.Dir["left/gone"], null, "D:/gone/.git/worktrees/y", null, "The repository is gone")];
+        await using var e = await _h.StartAsync();
+        string Names() => string.Join(' ', e.Todo.Where(t => t.Kind == TodoKind.OrphanFolder).Select(t => t.RepoName).Order());
+        await Until(() => Names() == "gone r1 r2", "all folders");
+        e.UpdateRepo("r1", r => r with { Monitored = false });
+        await Until(() => Names() == "gone r2", "the folders without r1");
+        e.UpdateRepo("r1", r => r with { Monitored = true });
+        await Until(() => Names() == "gone r1 r2", "all folders again");
+    }
+
+    [Fact]
     public async Task SaveNow_saves_what_is_new_and_does_not_wait_for_a_long_write()
     {
         _h.Add("r1", _h.Tree("one"));

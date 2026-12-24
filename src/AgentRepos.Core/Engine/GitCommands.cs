@@ -97,7 +97,7 @@ public static class GitCommands
         // One branch for each row of lost commits, because the first one does not lead to the others
         foreach (var lost in new[] { b?.DroppedTip, w?.DroppedTip }.OfType<string>().Concat(b?.OtherDroppedTips ?? []).Concat(w?.OtherDroppedTips ?? []).Distinct()) Keep("Keep the removed commits on a branch", lost);
 
-        if (b is { HasOpenWork: true } && repo.LocalBranches.FirstOrDefault() is { } local)
+        if (b is { HasOpenWork: true } && (b.ComparedWith ?? repo.LocalBranches.FirstOrDefault()) is { } local)
             Add("See what the branch adds", Diff(main, (repo.Branches.Any(x => x.Name == local) ? Heads : "refs/remotes/origin/") + local, b.Name));
         if (b is { HasOpenWork: true } or { IsLocalBranch: true } && ItemText.OwnUnpushed(b) > 0 && repo.RemoteUrl is not null) Add("Push the branch", Push(w is { Exists: true } ? w.Path : main, b.Name));
 

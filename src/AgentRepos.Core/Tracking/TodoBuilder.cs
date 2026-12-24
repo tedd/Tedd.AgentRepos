@@ -34,6 +34,15 @@ public static class TodoBuilder
         _ => busy ? Urgency.NotMerged : Urgency.AtRisk
     };
 
+    /// <summary>When the app of an agent deletes the folder. The first date counts if more than one agent has it in its list.</summary>
+    /// <param name="rows">The entries of the agents for this folder.</param>
+    internal static DateTimeOffset? DeletionRisk(IEnumerable<AgentWorktreeRow> rows, WorktreeInfo w)
+    {
+        // An entry from before the worktree is about a deleted worktree at the same path.
+        bool dated = w.CreatedSource is DateSource.Reflog or DateSource.WorktreeFolder;
+        return rows.Where(x => x.DeletionRisk is not null && !(dated && x.CreatedAt < w.CreatedAt - TimeSpan.FromMinutes(10))).GroupBy(x => x.Agent).Select(g => g.MaxBy(x => x.CreatedAt)!.DeletionRisk).Min();
+    }
+
     /// <param name="Rank">Order between items of the same kind.</param>
     sealed record Entry(TodoItem Item, int Rank);
 
@@ -101,7 +110,7 @@ public static class TodoBuilder
                 var them = h.UniqueCommits == 1 ? "it" : "them";
                 Add(r, ItemKeys.Hidden(h.Ref), TodoKind.HiddenSnapshot, h.Subject.Length > 0 ? ItemText.Cut(h.Subject, 100) : h.Ref[(h.Ref.LastIndexOf('/') + 1)..],
                     ItemText.Count(h.UniqueCommits, "commit") + " in a hidden snapshot, on no branch. " + (h.At is null ? "" : "It was saved " + ItemText.Age(h.At, _now) + ". ") + "Normal git tools do not show " + them + ", and git can delete " + them + ".",
-                    h.Oid, 0, null, IsRecent(h.At), h.At, h.Ref.StartsWith("refs/codex/", StringComparison.Ordinal) ? FromPlace(AgentIds.Codex, "Codex keeps its snapshots at this place.") : ItemAttribution.None, commits: h.UniqueCommits);
+                    h.Oid, 0, null, IsRecent(h.At), h.At, r.For(ItemKeys.Hidden(h.Ref)), commits: h.UniqueCommits);
             }
         }
 
@@ -115,9 +124,7 @@ public static class TodoBuilder
             var live = _liveAt.GetValueOrDefault(key);
             var last = Latest(w.Work?.NewestChange, a.LastAgentActivity, ofBranch.LastAgentActivity, own?.TipDate, w.ModuleWork.Max(m => m.At), w.IsMain || w.CreatedSource == DateSource.FirstSeen ? null : w.CreatedAt);
             bool busy = live is not null || IsRecent(last);
-            // An entry from before the worktree is about a deleted worktree at the same path.
-            bool dated = w.CreatedSource is DateSource.Reflog or DateSource.WorktreeFolder;
-            var risk = _agentWorktrees[key].Where(x => !(dated && x.CreatedAt < w.CreatedAt - TimeSpan.FromMinutes(10))).GroupBy(x => x.Agent).Select(g => g.MaxBy(x => x.CreatedAt)!.DeletionRisk).Min();
+            var risk = DeletionRisk(_agentWorktrees[key], w);
 
             // An error of the whole scan says nothing about this folder.
             bool unknown = w.Exists && (w.StatusError is not null || w.Work is null && r.Snapshot.State == RepoState.Ok);
@@ -128,10 +135,12 @@ public static class TodoBuilder
 
             void Item(TodoKind kind, string why, int commits = 0, int rank = 0, bool unmerged = false, Urgency? urgency = null)
             {
-                // Bad news that is added to the text must open a done item again.
-                var tip = string.Concat(kind is TodoKind.DroppedCommits or TodoKind.SubmoduleUnpushed ? "" : w.Head, string.Concat(w.ModuleWork.Select(m => "|" + m.Tip)), dropped is null ? "" : "|" + dropped, w.Dirty && b?.DroppedTip is { } reset ? "|" + reset : "", unknown ? "|?" : away ? "|" + w.Missing : "");
+                // Only the text of an item with uncommitted files tells about the branch.
+                bool local = w.Dirty && b is { HasOpenWork: true } or { IsLocalBranch: true } && ItemText.OwnUnpushed(b) > 0;
+                // Bad news that is added to the text must open a done item again. The daily work in the local branch is no such news.
+                var tip = string.Concat(kind is TodoKind.DroppedCommits or TodoKind.SubmoduleUnpushed ? "" : w.Head, string.Concat(w.ModuleWork.Select(m => "|" + m.Tip)), dropped is null ? "" : "|" + dropped, w.Dirty && b?.DroppedTip is { } reset ? "|" + reset : "", local && !b!.IsLocalBranch ? "|local" : "", unknown ? "|?" : away ? "|" + w.Missing : "");
                 Add(r, w.Key, kind, w.IsMain ? ItemText.MainFolder + " (" + (w.Branch ?? "no branch") + ")" : title(), why, tip, w.Work?.Total ?? 0, kind == TodoKind.StatusUnknown ? w.Work?.ReadAt : w.Work?.NewestChange,
-                    busy, last, a, rank, w.Branch, w.Path, commits, w.Exists || away ? risk : null, unmerged, urgency);
+                    busy, last, a, rank, w.Branch, w.Path, commits, w.Exists || away ? risk : null, unmerged, urgency, unpushed: local, loose: loose > 0 || dropped is not null || w.Dirty && b?.DroppedTip is not null);
             }
             var left = dropped is null ? "" : " " + (w.IsMain ? "The main folder" : "The worktree") + " moved away from " + Lost(w.DroppedCommits, [dropped, .. w.OtherDroppedTips], "no branch", w.IsMain ? null : "Removing the worktree");
             var tail = (w.ModuleWork.Count == 0 ? "" : " " + Modules(w)) + Unfinished(w) + (live is null ? "" : " " + Session(live));
@@ -211,8 +220,8 @@ public static class TodoBuilder
             // Without own commits the tip is a commit of somebody else. The app sees all branches of a new repository for the first time, so "first seen" is not a sign of work.
             var last = Latest(open ? b.TipDate : null, a.LastAgentActivity, b.CreatedSource == DateSource.FirstSeen ? null : b.CreatedAt);
             bool busy = live is not null || IsRecent(last);
-            void Item(TodoKind kind, string why, int commits, int rank = 0, string? tip = null) =>
-                Add(r, b.Key, kind, b.Name, why, tip ?? b.Tip, 0, null, busy, last, a, rank, b.Name, w?.Path, commits, unmerged: open);
+            void Item(TodoKind kind, string why, int commits, int rank = 0, string? tip = null, string? part = null) =>
+                Add(r, b.Key, kind, b.Name, why, tip ?? b.Tip, 0, null, busy, last, a, rank, b.Name, w?.Path, commits, unmerged: open, unpushed: kind == TodoKind.LocalBranchUnpushed || open && ItemText.OwnUnpushed(b) > 0, loose: kind == TodoKind.DroppedCommits, part: part);
 
             int local = ItemText.OwnUnpushed(b), all = Math.Max(b.Ahead, local);
             if (b.DroppedTip is { } dropped)
@@ -220,7 +229,8 @@ public static class TodoBuilder
                 Item(TodoKind.DroppedCommits, "A reset or rebase removed " + Lost(b.DroppedCommits, [dropped, .. b.OtherDroppedTips], "no other branch", b.IsLocalBranch ? null : "Deleting the branch", " from the branch")
                     + (!open ? "" : " The branch also has " + ItemText.Count(all, "commit") + (all == 1 ? " that is" : " that are") + " not merged" + (local == 0 ? "." : local == all ? ", only on this computer." : ", " + local.ToString(CultureInfo.InvariantCulture) + " of them only on this computer."))
                     + (w is { Exists: true } ? Unfinished(w) : "") + (live is null ? "" : " " + Session(live)), Math.Max(1, b.DroppedCommits), tip: open ? dropped + "|" + b.Tip : dropped);
-                return;
+                // The commits that a push would save are another matter, thus another item.
+                if (b is not { IsLocalBranch: true, Unpushed: > 0 }) return;
             }
 
             if (empty)
@@ -236,11 +246,11 @@ public static class TodoBuilder
                 if (IsRecent(last)) return;
                 busy = false;
                 Item(TodoKind.LocalBranchUnpushed, ItemText.Count(ahead, "commit") + " of your local branch " + (ahead == 1 ? "is not pushed, and only this computer has it." : "are not pushed, and only this computer has them.")
-                    + (b.TipDate is null ? "" : " The last commit was " + ItemText.Age(b.TipDate, _now) + ".") + (b.RemoteCopyAt is { } sent ? " The branch was pushed or fetched last on " + ItemText.Date(sent) + "." : ""), ahead);
+                    + (b.TipDate is null ? "" : " The last commit was " + ItemText.Age(b.TipDate, _now) + ".") + (b.RemoteCopyAt is { } sent ? " The branch was pushed or fetched last on " + ItemText.Date(sent) + "." : ""), ahead, part: b.DroppedTip is null ? null : "unpushed");
             }
             if (!open) return;
 
-            string into = primary is null ? "" : " into " + primary;
+            string into = (b.ComparedWith ?? primary) is { } to ? " into " + to : "";
             var why = new StringBuilder();
             if (local == 0)
                 why.Append(ItemText.Count(all, "commit")).Append(all == 1 ? " was pushed, but is" : " were pushed, but are").Append(" not merged").Append(into).Append('.');
@@ -254,9 +264,9 @@ public static class TodoBuilder
             else if (local > 0) why.Append(" Deleting the branch destroys ").Append(local == 1 ? "it, if no other branch or tag has it." : "them, if no other branch or tag has them.");
             // Not the time of the last fetch: a fetch keeps the copy here when the branch is deleted on the server.
             else why.Append(b.RemoteCopyAt is { } copied ? " The branch was pushed or fetched last on " + ItemText.Date(copied) + "." : "").Append(" The app does not know if the server still has ").Append(all == 1 ? "it." : "them.");
-            if (b.UpstreamGone && local > 0) why.Append(" Its branch on the remote was deleted.");
+            if (b.UpstreamGone && local > 0) why.Append(" Its branch on the remote was deleted, or it was never pushed.");
             if (b.Merge == MergeState.Unrelated) why.Append(" It has no common history with ").Append(primary ?? "the local branches").Append('.');
-            else if (b.Conflicts == true) why.Append(" Merging it").Append(into).Append(" gives conflicts.");
+            else if (b.Conflicts == true) why.Append(" Merging it").Append(primary is null ? "" : " into " + primary).Append(" gives conflicts.");
             if (w is { Exists: true }) why.Append(Unfinished(w));
             if (live is not null) why.Append(' ').Append(Session(live));
             // A branch without a worktree is easier to forget, so it goes first.
@@ -290,20 +300,20 @@ public static class TodoBuilder
         // ---------- items ----------
 
         void Add(RepoView r, string itemKey, TodoKind kind, string title, string why, string tip, int files, DateTimeOffset? newest, bool busy, DateTimeOffset? last, ItemAttribution a,
-            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false, Urgency? urgency = null)
+            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false, Urgency? urgency = null, bool unpushed = false, bool loose = false, string? part = null)
         {
             // "You can delete it" needs facts of now.
             if (r.Snapshot.State != RepoState.Ok && UrgencyOf(kind, busy) == Urgency.Cleanup) return;
-            Add(r.Config.Id, r.Config.DisplayName, itemKey, kind, title, why, tip, files, newest, busy, last, a, rank, branch, path, commits, risk, unmerged, urgency);
+            Add(r.Config.Id, r.Config.DisplayName, itemKey, kind, title, why, tip, files, newest, busy, last, a, rank, branch, path, commits, risk, unmerged, urgency, unpushed, loose, part);
         }
 
         void Add(string repoId, string repoName, string itemKey, TodoKind kind, string title, string why, string tip, int files, DateTimeOffset? newest, bool busy, DateTimeOffset? last, ItemAttribution a,
-            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false, Urgency? fixedUrgency = null)
+            int rank = 0, string? branch = null, string? path = null, int commits = 0, DateTimeOffset? risk = null, bool unmerged = false, Urgency? fixedUrgency = null, bool unpushed = false, bool loose = false, string? part = null)
         {
             var urgency = fixedUrgency ?? UrgencyOf(kind, busy);
             var item = new TodoItem
             {
-                RepoId = repoId, RepoName = repoName, ItemKey = itemKey, Kind = kind, Urgency = urgency, Title = title, Why = why, Branch = branch, Path = path, Files = files, Commits = commits, Unmerged = unmerged,
+                RepoId = repoId, RepoName = repoName, ItemKey = itemKey, Part = part, Kind = kind, Urgency = urgency, Title = title, Why = why, Branch = branch, Path = path, Files = files, Commits = commits, Unmerged = unmerged, Unpushed = unpushed, Loose = loose,
                 LastActivity = last, InProgress = busy && urgency != Urgency.Cleanup, DeletionRisk = risk, Attribution = a, Fingerprint = Fingerprint(kind, tip, files, newest)
             };
             if (_marks.TryGetValue(item.Key, out var m) && m.Fingerprint == item.Fingerprint)

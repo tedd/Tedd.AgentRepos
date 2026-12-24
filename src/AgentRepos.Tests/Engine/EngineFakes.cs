@@ -78,6 +78,7 @@ sealed class FakeReader : IRepoReader
     public readonly ConcurrentDictionary<string, RepoSnapshot> Disk = new();
     public readonly ConcurrentQueue<(string Repo, RefreshScope Scope, bool Known)> Reads = [];
     public readonly ConcurrentQueue<IReadOnlyList<string>> OrphanRoots = [];
+    public IReadOnlyList<OrphanFolder> Orphans = [];
     /// <summary>Repositories that cannot be read now.</summary>
     public readonly ConcurrentDictionary<string, RepoState> Broken = new();
     /// <summary>Ids of worktrees whose status cannot be read now.</summary>
@@ -112,7 +113,7 @@ sealed class FakeReader : IRepoReader
         Task.FromResult<IReadOnlyList<CommitInfo>>(s.State == RepoState.Ok ? [new(tip, [], DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, "Test Person", "person@example.invalid", "Work")] : []);
     public Task<IReadOnlyList<CommitInfo>> ReadOpenCommitsAsync(RepoSnapshot s, CancellationToken ct) => Task.FromResult<IReadOnlyList<CommitInfo>>([]);
     public Task<IReadOnlyList<string>> FindRepositoriesAsync(string f, int d, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
-    public IReadOnlyList<OrphanFolder> FindOrphans(IEnumerable<(string Root, string? Agent)> r, CancellationToken ct) { OrphanRoots.Enqueue([.. r.Select(x => x.Root)]); return []; }
+    public IReadOnlyList<OrphanFolder> FindOrphans(IEnumerable<(string Root, string? Agent)> r, CancellationToken ct) { OrphanRoots.Enqueue([.. r.Select(x => x.Root)]); return Orphans; }
 
     public int Count(string repo) => Reads.Count(r => r.Repo == repo);
 }

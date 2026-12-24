@@ -293,6 +293,38 @@ public sealed class TodoBuilderTests
     }
 
     [Fact]
+    public void A_local_branch_after_a_reset_still_tells_that_it_is_not_pushed()
+    {
+        var r = Repo([], [Home()]);
+        var main = B("main", MergeState.Integration, unpushed: 3, worktree: "") with { DroppedTip = "0123456789abcdef", DroppedCommits = 2 };
+        IReadOnlyList<TodoItem> Items(BranchInfo b, params (string Key, string Print)[] done) => Build(r with { Snapshot = r.Snapshot with { Branches = [b] } }, marks: done.ToDictionary(d => d.Key, d => new TodoMark(d.Print, TodoState.Done, null)));
+        var items = Items(main);
+        Assert.Equal([(TodoKind.DroppedCommits, "r|branch:main", false, true), (TodoKind.LocalBranchUnpushed, "r|branch:main|unpushed", true, false)], items.Select(i => (i.Kind, i.Key, i.Unpushed, i.Loose)));
+        Assert.All(items, i => Assert.Equal("branch:main", i.ItemKey)); // the key of the dialog
+        // The user can close each of them.
+        Assert.Equal([TodoState.Done, TodoState.Open], Items(main, (items[0].Key, items[0].Fingerprint)).Select(i => i.State));
+        Assert.Equal([TodoState.Open, TodoState.Done], Items(main, (items[1].Key, items[1].Fingerprint)).Select(i => i.State));
+        Assert.Equal("r|branch:main", Assert.Single(Items(main with { DroppedTip = null })).Key);
+    }
+
+    [Fact]
+    public void An_item_with_files_tells_which_commits_its_text_names()
+    {
+        TodoItem One(BranchInfo? b, WorktreeInfo w) => Assert.Single(Build(Repo(b is null ? [] : [b], [Home(), w])));
+        var (local, pushed) = (B("x", MergeState.NotMerged, 2, 2, worktree: "w"), B("x", MergeState.NotMerged, 2, 0, worktree: "w"));
+        Assert.Equal((true, false), One(local, W("w", "x", Dirty(1))) is var a ? (a.Unpushed, a.Loose) : default);
+        Assert.Equal((false, false), One(pushed, W("w", "x", Dirty(1))) is var c ? (c.Unpushed, c.Loose) : default);
+        Assert.Equal((false, true), One(null, W("w", null, Dirty(1), unique: 2)) is var d ? (d.Unpushed, d.Loose) : default);
+        Assert.Equal((false, true), One(pushed with { DroppedTip = "ff", DroppedCommits = 1 }, W("w", "x", Dirty(1))) is var e ? (e.Unpushed, e.Loose) : default);
+        // The only copy is a new fact, also when the user closed the item.
+        Assert.NotEqual(One(local, W("w", "x", Dirty(1))).Fingerprint, One(pushed, W("w", "x", Dirty(1))).Fingerprint);
+    }
+
+    [Fact]
+    public void The_text_names_the_local_branch_that_is_compared() =>
+        Assert.StartsWith("1 commit was pushed, but is not merged into dev.", Assert.Single(Build(Repo([B("x", MergeState.NotMerged, 1, 0) with { ComparedWith = "dev" }], [Home()]))).Why);
+
+    [Fact]
     public void Commits_that_a_detached_worktree_left_are_at_risk()
     {
         var w = W("w", null) with { DroppedTip = "0123456789abcdef", DroppedCommits = 2 };

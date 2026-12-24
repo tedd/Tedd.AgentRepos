@@ -9,6 +9,8 @@ public abstract class Line(string key) : INotifyPropertyChanged
 {
     /// <summary>Unique in the list, and the same after each read.</summary>
     public string Key => key;
+    /// <summary>For a screen reader.</summary>
+    public string Name => ToString()!;
     public event PropertyChangedEventHandler? PropertyChanged;
     protected void Raise(string name) => PropertyChanged?.Invoke(this, new(name));
     /// <summary>Takes the data of a new line with the same key. False when it is another type of line.</summary>
@@ -27,6 +29,7 @@ public abstract class Line<T>(string key, T data) : Line(key) where T : notnull
         if (Data.Equals(next)) return true;
         Data = next;
         Raise(nameof(Data));
+        Raise(nameof(Name));
         return true;
     }
 

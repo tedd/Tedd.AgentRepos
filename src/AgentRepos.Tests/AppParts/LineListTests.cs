@@ -43,7 +43,7 @@ public class LineListTests
         list.Set(Make("a", "b2"));
         Assert.Same(a, list[0]);
         Assert.Same(b, list[1]);
-        Assert.Equal(["b Data"], told);
+        Assert.Equal(["b Data", "b Name"], told);
     }
 
     [Fact]

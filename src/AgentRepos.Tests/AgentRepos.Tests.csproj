@@ -25,6 +25,7 @@
     <Compile Include="..\AgentRepos.App\Format.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Lines.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\MarkdownHtml.cs" LinkBase="AppParts\Linked" />
+    <Compile Include="..\AgentRepos.App\RepoSetRow.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Route.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Platforms\Windows\Autostart.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Platforms\Windows\SingleInstance.cs" LinkBase="AppParts\Linked" />

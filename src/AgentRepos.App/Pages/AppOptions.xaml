@@ -1,0 +1,76 @@
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:a="clr-namespace:AgentRepos.App.Controls"
+             xmlns:p="clr-namespace:AgentRepos.App.Pages"
+             x:Class="AgentRepos.App.Pages.AppOptions">
+  <ContentView.Resources>
+    <DataTemplate x:Key="AgentSetLine" x:DataType="p:AgentSetLine">
+      <Grid HeightRequest="36">
+        <a:Check IsChecked="{Binding Data.Tracked}" Toggled="OnAgent" AutomationId="{Binding Data.CheckId}" SemanticProperties.Description="{Binding Data.Name}" ToolTipProperties.Text="{Binding Data.Detail}" />
+        <a:Cells Padding="28,0,0,0" InputTransparent="True" CascadeInputTransparent="False">
+          <a:AgentIcon Agent="{Binding Data.Agent}" InputTransparent="True" />
+          <Label Text="{Binding Data.Name}" StyleClass="Strong" VerticalOptions="Center" InputTransparent="True" />
+          <Label a:Cells.Size="*" Text="{Binding Data.Detail}" StyleClass="Dim,Cut" VerticalOptions="Center" InputTransparent="True" />
+          <a:Badge Text="{Binding Data.State}" Icon="{Binding Data.Icon}" Kind="{Binding Data.Kind}" ToolTipProperties.Text="{Binding Data.Tip}" VerticalOptions="Center" />
+        </a:Cells>
+      </Grid>
+    </DataTemplate>
+  </ContentView.Resources>
+
+  <ScrollView AutomationId="options">
+    <VerticalStackLayout Spacing="8">
+      <Label Text="Agents" StyleClass="H2" />
+      <Border StyleClass="Card" Padding="14,8,14,12">
+        <VerticalStackLayout>
+          <VerticalStackLayout x:Name="AgentList" BindableLayout.ItemTemplate="{StaticResource AgentSetLine}" />
+          <Label Text="AgentRepos only reads the files of the agents. It does not read passwords or keys and sends nothing to a server." StyleClass="Dim" Margin="0,8,0,0" />
+        </VerticalStackLayout>
+      </Border>
+
+      <Label Text="Pop-ups" StyleClass="H2" Margin="0,14,0,0" />
+      <Border StyleClass="Card" Padding="14,8,14,14">
+        <VerticalStackLayout>
+          <a:Check x:Name="NotifyAll" Text="Show a pop-up when something changes" Strong="True" Toggled="OnNotify" AutomationId="notify" />
+          <VerticalStackLayout x:Name="Kinds" Padding="28,0,0,0" />
+          <Label Text="Changes of the same repository come in one pop-up. Repeated updates of the same item come at most every 10 minutes." StyleClass="Dim" Margin="0,6,0,12" />
+          <a:Cells Spacing="8">
+            <a:IconButton x:Name="TestPopUp" Text="Show a test pop-up" Clicked="OnTest" AutomationId="test-popup" />
+            <Grid a:Cells.Size="*"><a:Badge x:Name="PopUpProblem" Kind="Warning" Icon="warning" HorizontalOptions="Start" VerticalOptions="Center" AutomationId="popup-problem" /></Grid>
+          </a:Cells>
+        </VerticalStackLayout>
+      </Border>
+
+      <Label Text="Work and window" StyleClass="H2" Margin="0,14,0,0" />
+      <Border StyleClass="Card" Padding="14,12">
+        <VerticalStackLayout Spacing="8">
+          <Grid ColumnDefinitions="*,160" ColumnSpacing="16">
+            <Label Text="Work counts as left behind when nothing changed for" VerticalOptions="Center" />
+            <Picker x:Name="Idle" Grid.Column="1" SelectedIndexChanged="OnIdle" AutomationId="idle" SemanticProperties.Description="Work counts as left behind when nothing changed for" />
+          </Grid>
+          <Grid ColumnDefinitions="*,160" ColumnSpacing="16">
+            <Label Text="Colours" VerticalOptions="Center" />
+            <Picker x:Name="Theme" Grid.Column="1" SelectedIndexChanged="OnTheme" AutomationId="theme" SemanticProperties.Description="Colours" />
+          </Grid>
+          <a:Check x:Name="CloseToTray" Text="Keep watching in the notification area when the window is closed" Toggled="OnCloseToTray" AutomationId="close-to-tray" />
+          <a:Check x:Name="StartWithWindows" Text="Start with Windows" Toggled="OnStartWithWindows" AutomationId="start-with-windows" />
+          <Label x:Name="NoStart" Text="Not possible for this copy of the app" StyleClass="Dim" Margin="28,-10,0,0" />
+        </VerticalStackLayout>
+      </Border>
+
+      <Label Text="Status" StyleClass="H2" Margin="0,14,0,0" />
+      <Border StyleClass="Card" Padding="14,12" AutomationId="status">
+        <Grid ColumnDefinitions="130,*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="8">
+          <Label Text="Change detection" StyleClass="Dim" />
+          <a:SelectableLabel x:Name="Detection" Grid.Column="1" Grid.ColumnSpan="2" />
+          <Label Grid.Row="1" Text="Index" StyleClass="Dim" />
+          <a:SelectableLabel x:Name="IndexState" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" />
+          <Label Grid.Row="2" Text="Data folder" StyleClass="Dim" VerticalOptions="Center" />
+          <a:SelectableLabel x:Name="Folder" Grid.Row="2" Grid.Column="1" StyleClass="Mono" LineBreakMode="CharacterWrap" VerticalOptions="Center" />
+          <a:IconButton Grid.Row="2" Grid.Column="2" Text="Open" Icon="folder" Clicked="OnFolder" VerticalOptions="Center" />
+          <Label Grid.Row="3" Text="Version" StyleClass="Dim" />
+          <a:SelectableLabel x:Name="Version" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" />
+        </Grid>
+      </Border>
+    </VerticalStackLayout>
+  </ScrollView>
+</ContentView>

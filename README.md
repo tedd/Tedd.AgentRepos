@@ -57,7 +57,7 @@ dotnet run --project src/AgentRepos.Tests
 ## First steps
 
 1. Open **Settings** and select **Find in a folder**. Select the folder that contains your repositories.
-2. Set your **local branches** if you do not use `main`. A branch counts as merged when its work is in one of them.
+2. Set your **local branches** if you do not use `main`. A branch counts as merged when its work is in one of them. Without a setting the app uses `main`, then the default branch of the server, then `master`. When it finds none of them, it guesses, and shows a note until you select yours.
 3. Open **To-do**.
 
 The first start reads all chats. This takes some minutes when there are thousands of them. The app can be used during this time. Later starts read only what is new.
@@ -69,7 +69,7 @@ The first start reads all chats. This takes some minutes when there are thousand
 - **Who made it:** the app compares the git commands, edits, commits and folders in the chats with the history of the branch. The text tells how safe the answer is: "Created by", "Probably" or "Possibly". Without a record it says "No agent record found".
 - **Merged:** a branch is merged when all of its commits are in a local branch, or when a squash or rebase brought the same changes there. When only the reflog has the commits of a branch, the to-do list tells you.
 - **Pushed:** the app uses the remote branches as your last `git fetch` or `git push` left them. It never contacts the server, so a branch that was deleted there is "pushed" until your next fetch.
-- **Not known:** when the app cannot read a repository or a folder, it says so. It does not call it clean or merged.
+- **Not known:** when the app cannot read a repository or a folder, it says so. It does not call it clean or merged. A folder of an agent that git does not list any more is also in the list.
 - **Repositories of another Windows account:** git refuses to read them, and so does the app. The page of the repository shows the git command that trusts the folder. The app does not run it.
 
 ### What each agent stores

@@ -4,9 +4,11 @@ namespace AgentRepos.App.Pages;
 public sealed record ChatRow(long Id, string Agent, string Title, string When, string Facts, bool Selected) { public override string ToString() => Title + ", " + AgentIds.DisplayName(Agent) + ", " + Facts + (Selected ? ", open" : ""); }
 public sealed class ChatLine(ChatRow r) : Line<ChatRow>("c" + r.Id, r);
 
-public sealed record HitRow(long Chat, long Message, string Agent, string Title, string When, string Snippet, bool Selected)
+/// <param name="Repo">Empty if all hits are in one repository.</param>
+public sealed record HitRow(long Chat, long Message, string Agent, string Title, string When, string Repo, string Snippet, bool Selected)
 {
-    public override string ToString() => Title + ", " + AgentIds.DisplayName(Agent) + ", " + Snippet.Replace(SearchHit.HitStart + "", "").Replace(SearchHit.HitEnd + "", "") + (Selected ? ", open" : "");
+    public bool HasRepo => Repo.Length > 0;
+    public override string ToString() => Title + ", " + AgentIds.DisplayName(Agent) + ", " + (HasRepo ? Repo + ", " : "") + Snippet.Replace(SearchHit.HitStart + "", "").Replace(SearchHit.HitEnd + "", "") + (Selected ? ", open" : "");
 }
 public sealed class HitLine(HitRow r) : Line<HitRow>("h" + r.Message, r);
 
@@ -17,6 +19,7 @@ public partial class ChatBrowser : ContentView
     /// <summary>Below this width there is room for the list or for the chat, not for both.</summary>
     const double TwoPanes = 520;
     static readonly TimeSpan TypingEnds = TimeSpan.FromMilliseconds(220), BetweenReads = TimeSpan.FromSeconds(3);
+    static readonly IReadOnlyDictionary<long, string> NoRepos = new Dictionary<long, string>();
     static TrackerEngine Engine => MauiProgram.Engine!;
     static UiState Ui => MauiProgram.Ui!;
 
@@ -25,6 +28,7 @@ public partial class ChatBrowser : ContentView
     List<string> _repoIds = [];
     IReadOnlyList<ConversationRow> _rows = [];
     IReadOnlyList<SearchHit> _hits = [];
+    IReadOnlyDictionary<long, string> _repoOfRow = NoRepos, _repoOfHit = NoRepos;
     int _limit = FirstRows, _loads;
     bool _open, _own, _busy, _loaded, _waits, _chatInFront;
     double _width;
@@ -132,17 +136,22 @@ public partial class ChatBrowser : ContentView
         _read = KeyOfFilter();
         var f = Filter;
         int n = _limit, mine = ++_loads;
-        var rows = await Task.Run(() => Engine.Index.GetConversations(f, 0, n));
+        var (rows, repos) = await Task.Run(() => { var r = Engine.Index.GetConversations(f, 0, n); return (r, ReposOf(f, r.Select(x => x.Id))); });
         // The filter can change during the read. The last call wins.
         if (mine != _loads) return;
-        _rows = rows;
+        (_rows, _repoOfRow) = (rows, repos);
         _loaded = true;
         ShowList();
         if (_opens == _opensAtForget && rows.Count > 0) await OpenChatAsync(rows[0].Id, null);
     }
 
+    /// <summary>With one repository in the filter its name in each row tells nothing.</summary>
+    static IReadOnlyDictionary<long, string> ReposOf(ConversationFilter f, IEnumerable<long> chats) => f.RepoId is null ? Engine.Index.GetMainRepos([.. chats]) : NoRepos;
+
     void ShowList()
     {
+        var names = _repoId is null ? Engine.Repos.ToDictionary(r => r.Config.Id, r => r.Config.DisplayName) : [];
+        string Repo(IReadOnlyDictionary<long, string> of, long chat) => of.TryGetValue(chat, out var id) ? names.GetValueOrDefault(id, "") : "";
         bool slim = Panes.ColumnDefinitions is [{ Width.Value: < 250 }, _];
         (string When, string Before) Times(DateTimeOffset? at) => slim ? ("", Format.Ago(at) + ", ") : (Format.Ago(at), "");
         var next = new List<Line>();
@@ -153,7 +162,7 @@ public partial class ChatBrowser : ContentView
             foreach (var h in _hits)
             {
                 var t = Times(h.At);
-                next.Add(new HitLine(new(h.ConversationId, h.MessageId, h.Agent, h.Title ?? "Chat without a title", t.When, t.Before + (h.Role == MessageRole.User ? "You: " : "") + h.Snippet.ReplaceLineEndings(" "), h.MessageId == _hit)));
+                next.Add(new HitLine(new(h.ConversationId, h.MessageId, h.Agent, h.Title ?? "Chat without a title", t.When, Repo(_repoOfHit, h.ConversationId), t.Before + (h.Role == MessageRole.User ? "You: " : "") + h.Snippet.ReplaceLineEndings(" "), h.MessageId == _hit)));
             }
             if (!_busy && _hits.Count == 0) next.Add(new EmptyLine("No message has these words", "All words must be in one message. Put words in quotation marks to find an exact phrase."));
         }
@@ -162,8 +171,9 @@ public partial class ChatBrowser : ContentView
             foreach (var c in _rows)
             {
                 var t = Times(c.LastActiveAt);
+                var repo = Repo(_repoOfRow, c.Id);
                 next.Add(new ChatLine(new(c.Id, c.Agent, c.Title ?? "Chat without a title", t.When,
-                    t.Before + ItemText.Count(c.UserMessages + c.AssistantMessages, "message") + (c.Branch is null ? "" : " · " + c.Branch) + (c.Archived ? " · archived" : ""), c.Id == _chat?.Id)));
+                    t.Before + (repo.Length > 0 ? repo + " · " : "") + ItemText.Count(c.UserMessages + c.AssistantMessages, "message") + (c.Branch is null ? "" : " · " + c.Branch) + (c.Archived ? " · archived" : ""), c.Id == _chat?.Id)));
             }
             if (_loaded && _rows.Count == 0) next.Add(new EmptyLine("No chats", Engine.Agents.Any(a => a.Syncing) ? "The chats are still read." : "No agent worked here, or the agent is off in Settings."));
             if (_rows.Count >= _limit) next.Add(new MoreLine("Show older chats"));
@@ -231,9 +241,9 @@ public partial class ChatBrowser : ContentView
             if (wait > TimeSpan.Zero) await Task.Delay(wait, mine.Token);
             var f = Filter;
             var t = Search.Text;
-            var hits = await Task.Run(() => Engine.Index.Search(t, f, MaxHits, ct: mine.Token), mine.Token);
+            var (hits, repos) = await Task.Run(() => { var h = Engine.Index.Search(t, f, MaxHits, ct: mine.Token); return (h, ReposOf(f, h.Select(x => x.ConversationId))); }, mine.Token);
             if (mine != _typing) return;
-            _hits = hits;
+            (_hits, _repoOfHit) = (hits, repos);
         }
         catch (OperationCanceledException) { }
         finally { if (mine == _typing) _busy = false; }

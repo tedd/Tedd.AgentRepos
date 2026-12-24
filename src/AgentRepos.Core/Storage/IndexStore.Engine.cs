@@ -14,6 +14,15 @@ public sealed partial class IndexStore
         return set;
     });
 
+    /// <summary>The repository that each conversation worked in most. A conversation without a repository is not in the result.</summary>
+    public IReadOnlyDictionary<long, string> GetMainRepos(IReadOnlyCollection<long> conversations) => Read(c =>
+    {
+        var map = new Dictionary<long, string>();
+        foreach (var part in conversations.Distinct().Chunk(500))
+            foreach (var (id, repo) in Query(c, $"SELECT conversation_id, repo_id FROM conversation_repo WHERE conversation_id IN ({string.Join(',', part)}) ORDER BY weight DESC, repo_id", r => (r.GetInt64(0), r.GetString(1)))) map.TryAdd(id, repo);
+        return map;
+    });
+
     /// <summary>Working folders of conversations that belong to no known repository, newest first.</summary>
     public IReadOnlyList<(string Folder, string Agent, int Count, DateTimeOffset? Last)> GetFoldersWithoutRepo() => Read(c =>
         Query(c, """

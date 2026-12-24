@@ -117,6 +117,20 @@ public sealed class IndexStoreTests : IDisposable
     }
 
     [Fact]
+    public void The_main_repository_of_a_chat_is_the_one_with_the_most_work()
+    {
+        Chat(AgentIds.Claude, "a", "D:/src/one", "x");
+        Chat(AgentIds.Claude, "b", "D:/src/one", "x");
+        Chat(AgentIds.Claude, "nowhere", "D:/other", "x");
+        Commit(AgentIds.Claude, b => b.Paths.Add(new("b", "D:/src/two/f.cs", PathUse.Edit, T, T, 3)));
+        _s.MapConversations([new("one", ["d:/src/one"], null), new("two", ["d:/src/two"], null)]);
+        var ids = _s.GetConversations(new(), 0, 10).ToDictionary(c => c.SourceId, c => c.Id);
+        var main = _s.GetMainRepos(ids.Values);
+        Assert.Equal(("one", "two", 2), (main[ids["a"]], main[ids["b"]], main.Count));
+        Assert.Empty(_s.GetMainRepos([]));
+    }
+
+    [Fact]
     public void Commit_claims_match_by_short_hash()
     {
         var oid = "0123456789abcdef0123456789abcdef01234567";

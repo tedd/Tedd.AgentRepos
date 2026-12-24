@@ -31,6 +31,8 @@ public partial class ChatBrowser
     long? _hit;
     string _words = "";
     bool _tools, _paging, _filling;
+    /// <summary>The messages that the user sees first are not made yet.</summary>
+    bool _first;
     Task _settled = Task.CompletedTask;
 
     void SetupMessages()
@@ -51,6 +53,8 @@ public partial class ChatBrowser
             // The message at the top edge stays in its place when messages come above it. With 0 Windows does not do this at the start of the chat.
             v.VerticalAnchorRatio = 0.000001;
             v.IsTabStop = true; // for the arrow keys and "page down"
+            // At the first visit of the page the chat can be read before the view has a size.
+            v.SizeChanged += (_, _) => { if (_first) Dispatcher.Later(ShowMessages); };
         };
     }
 
@@ -103,6 +107,7 @@ public partial class ChatBrowser
         _msgs.AddRange(msgs);
         _near = hit is null ? _msgs.Count : Math.Max(0, _msgs.FindIndex(m => m.Row.Id == hit));
         _top = _end = _near;
+        _first = msgs.Count > 0;
         _shown.Clear();
         NoChat.IsVisible = chat is null;
         Head.IsVisible = View.IsVisible = chat is not null;
@@ -172,7 +177,7 @@ public partial class ChatBrowser
 
     void ShowMessages()
     {
-        if (_shown.Count == 0 && MoreToMake) MakeFirst();
+        if (_first) MakeFirst();
         _ = FillAsync();
     }
 
@@ -195,6 +200,7 @@ public partial class ChatBrowser
         double to = view.VerticalOffset - (first is null ? 0 : TopOf(first));
         view.UpdateLayout();
         if (first is not null) to += TopOf(first);
+        to = Math.Clamp(to, 0, view.ScrollableHeight);
         if (Math.Abs(view.VerticalOffset - to) >= 1) view.ChangeView(null, to, null, true); // sometimes it does not find the text to hold
         _settled = SettledAsync(view, to);
     }
@@ -202,8 +208,11 @@ public partial class ChatBrowser
     /// <summary>The messages that the user sees first, all in one step.</summary>
     void MakeFirst()
     {
-        do MakePart(); while (MoreToMake && Viewer is { ViewportHeight: > 0 } v && !IsFull(v));
-        if (Viewer is not { } view) return;
+        if (!MoreToMake || Viewer is not { } view) return;
+        view.UpdateLayout();
+        if (view.ViewportHeight <= 0) return; // the change of the size starts this again
+        do MakePart(); while (MoreToMake && !IsFull(view));
+        _first = false;
         double to = Math.Clamp(_hit is null ? view.ScrollableHeight : MiddleOfHit() - view.ViewportHeight / 2, 0, view.ScrollableHeight);
         view.ChangeView(null, to, null, true);
         _settled = SettledAsync(view, to);
@@ -231,7 +240,7 @@ public partial class ChatBrowser
         _filling = true;
         try
         {
-            while (MoreToMake && Viewer is not null)
+            while (!_first && MoreToMake && Viewer is not null)
             {
                 var settled = _settled;
                 await settled;

@@ -19,11 +19,12 @@
     <DataTemplate x:Key="HitLine" x:DataType="p:HitLine">
       <Grid StyleClass="Row">
         <BoxView IsVisible="{Binding Data.Selected}" Color="{DynamicResource Selected}" />
-        <Grid ColumnDefinitions="20,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="2" Padding="12,9,12,10">
+        <Grid ColumnDefinitions="20,*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="2" Padding="12,9,12,10">
           <a:AgentIcon Agent="{Binding Data.Agent}" />
           <Label Grid.Column="1" Text="{Binding Data.Title}" StyleClass="Strong,Cut" ToolTipProperties.Text="{Binding Data.Title}" />
           <Label Grid.Column="2" Text="{Binding Data.When}" StyleClass="Small,Dim" VerticalOptions="Center" />
-          <a:HitLabel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Snippet="{Binding Data.Snippet}" StyleClass="Small,Dim" MaxLines="3" />
+          <Label Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Data.Repo}" IsVisible="{Binding Data.HasRepo}" StyleClass="Small,Cut" />
+          <a:HitLabel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Snippet="{Binding Data.Snippet}" StyleClass="Small,Dim" MaxLines="3" />
         </Grid>
         <BoxView StyleClass="Hair" />
       </Grid>

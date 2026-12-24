@@ -26,7 +26,7 @@ public class TreeRowsTests
     {
         var (rows, _, _) = Make(TreeGroup.OpenBranches, [Branch("a", Folder("w", 1), Branch("b", Branch("c"))), Branch("d", Branch("e", Branch("f")), Branch("g"))], toggled: "worktree:w");
         Assert.Equal(["-group:OpenBranches", "-branch:a", "├-worktree:w", "│>worktree:w|f1", "└-branch:b", ".└>branch:c", "-branch:d", "├-branch:e", "│└>branch:f", "└>branch:g"], Text(rows));
-        Assert.Equal(2, rows[0].Count);
+        Assert.Equal(7, rows[0].Count); // all branches, also those that grew from another one
     }
 
     [Fact]
@@ -76,7 +76,7 @@ public class TreeRowsTests
     {
         TreeNode[] nodes = [Branch("a", Branch("needle", Folder("w"))), Branch("b")];
         Assert.Equal(["-group:OpenBranches", "-branch:a", "└-branch:needle", ".└>worktree:w"], Text(Make(TreeGroup.OpenBranches, nodes, text: "NEED").Rows));
-        Assert.Equal(1, Make(TreeGroup.OpenBranches, nodes, text: "NEED").Rows[0].Count);
+        Assert.Equal(2, Make(TreeGroup.OpenBranches, nodes, text: "NEED").Rows[0].Count);
         Assert.Empty(Make(TreeGroup.OpenBranches, nodes, text: "zzz").Rows);
     }
 

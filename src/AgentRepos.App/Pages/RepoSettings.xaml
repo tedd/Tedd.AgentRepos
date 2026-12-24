@@ -80,7 +80,7 @@
               <Label Text="Monitor" StyleClass="ColumnHead" Margin="28,0,0,0" VerticalOptions="Center" InputTransparent="True" />
             </Grid>
             <a:Halves a:Cells.Size="*">
-              <Label Text="Repository" StyleClass="ColumnHead" VerticalOptions="Center" />
+              <Label x:Name="RepoHead" StyleClass="ColumnHead" VerticalOptions="Center" />
               <Label x:Name="BranchHead" Text="Local branches" StyleClass="ColumnHead" VerticalOptions="Center" ToolTipProperties.Text="Your own branches, separated by commas&#10;Work that is in none of them counts as not merged. The first one is the main one." />
             </a:Halves>
             <Grid a:Cells.Size="76" a:Cells.From="420"><Label Text="Not merged" StyleClass="ColumnHead,Num" VerticalOptions="Center" ToolTipProperties.Text="Branches with work that is not in your local branches" /></Grid>

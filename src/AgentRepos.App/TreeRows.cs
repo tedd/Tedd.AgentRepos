@@ -29,6 +29,9 @@ public static class TreeRows
         // An item stays visible when something below it is visible.
         bool Shown(TreeNode n) => (all || n.NeedsAttention) && (!filtered || Fits(n)) || n.Children.Any(Shown);
 
+        // A branch that grew from another one stands below it and counts too, as in the overview.
+        int Items(TreeNode n) => 1 + n.Children.Where(c => c.Worktree is null && Shown(c)).Sum(Items);
+
         void Add(TreeNode n, TreeGroup g, string above, bool last, bool root)
         {
             var kids = n.Children.Where(c => all || Shown(c) || c.Worktree is not null).ToList();
@@ -62,7 +65,7 @@ public static class TreeRows
             var key = "group:" + group;
             // The merged branches without other work are the long and harmless part. They start closed.
             bool open = group == TreeGroup.MergedBranches && !filtered ? toggled(key) : !toggled(key);
-            rows.Add(new(key, group, visible.Count, null, null, 0, "", open));
+            rows.Add(new(key, group, visible.Sum(Items), null, null, 0, "", open));
             if (open) for (int i = 0; i < visible.Count; i++) Add(visible[i], group, "", i == visible.Count - 1, true);
         }
         return (rows, attention, total);

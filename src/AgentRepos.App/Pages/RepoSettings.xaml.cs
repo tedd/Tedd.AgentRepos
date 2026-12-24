@@ -110,6 +110,7 @@ public partial class RepoSettings : ContentView
         Filter.HorizontalOptions = narrow ? LayoutOptions.Fill : LayoutOptions.End;
         Filter.Margin = narrow ? new(0, 8, 0, 0) : default;
         BranchHead.IsVisible = !narrow;
+        RepoHead.Text = narrow ? "Repository, local branches" : "Repository";
     }
 
     async void ReadSuggestions()

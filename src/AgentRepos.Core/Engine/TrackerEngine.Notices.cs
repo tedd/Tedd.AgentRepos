@@ -82,7 +82,7 @@ public sealed partial class TrackerEngine
         foreach (var g in wanted.Where(x => !x.Missed).GroupBy(x => x.Repo))
         {
             if (g.Any(x => x.Event.Agent is null)) Reattribute(g.Key); // the agent's own record can be some seconds younger than the change
-            var fresh = g.Select(x => WithAgent(g.Key, x.Event)).Where(x => !IsRepeat(x, g.Key.View.Snapshot, now)).ToList();
+            var fresh = g.Where(x => !IsOver(x.Event, g.Key.View.Snapshot)).Select(x => WithAgent(g.Key, x.Event)).Where(x => !IsRepeat(x, g.Key.View.Snapshot, now)).ToList();
             if (fresh.Count > 0) NoticeRaised?.Invoke(EventText.ToNotice(g.Key.Config, fresh, now));
         }
         return Task.CompletedTask;
@@ -105,6 +105,18 @@ public sealed partial class TrackerEngine
         // Commits on no branch are at risk in the main folder too.
         ActivityKind.WorktreeUpdated => n.WorktreeUpdated,
         ActivityKind.BranchDeleted or ActivityKind.WorktreeRemoved => n.Removed,
+        _ => false
+    };
+
+    /// <summary>
+    /// A pop-up waits some seconds for more changes. Meanwhile an agent can commit the files or delete its new branch, and the user would find nothing.
+    /// The activity list has these changes too.
+    /// </summary>
+    static bool IsOver(ActivityEvent x, RepoSnapshot s) => s.State == RepoState.Ok && x.Kind switch
+    {
+        ActivityKind.WorktreeDirty => s.Worktrees.Any(w => w.Key == x.ItemKey && w.KnownClean),
+        ActivityKind.BranchCreated => !s.Branches.Any(b => b.Key == x.ItemKey || b.FormerNames.Any(n => ItemKeys.Branch(n) == x.ItemKey)),
+        ActivityKind.WorktreeCreated => !s.Worktrees.Any(w => w.Key == x.ItemKey && w.Missing != WorktreeMissing.Deleted),
         _ => false
     };
 

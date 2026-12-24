@@ -96,6 +96,37 @@ public sealed class EngineNoticeTests : IDisposable
     }
 
     [Fact]
+    public async Task What_is_over_when_the_pop_up_comes_is_only_in_the_activity_list()
+    {
+        _h.Add("r1", _h.Tree("one"));
+        await using var e = await _h.StartAsync(Quick with { Notice = TimeSpan.FromSeconds(5) });
+        await QuietAsync(500);
+        var before = _h.Git.Disk["r1"];
+        void Files(WorkingState w) { _h.ChangeTree("r1", "one", t => t with { Work = w }); _h.Monitor.Tell("r1", StatusOf("one")); }
+        int Told() => e.Index.GetActivity("r1", 20).Count;
+        async Task Wait(int count) { await Until(() => Told() == count, count + " entries"); }
+
+        Files(Dirty()); await Wait(1);
+        _h.Change("r1", s => s with { Branches = [.. s.Branches, Branch("agent/two", "two")], Worktrees = [.. s.Worktrees, _h.Tree("two")] });
+        _h.Monitor.Tell("r1", new(RefreshParts.Refs | RefreshParts.Worktrees)); await Wait(3);
+        _h.Change("r1", _ => before);
+        _h.Monitor.Tell("r1", RefreshScope.Everything); await Wait(6);
+        Assert.Empty(_h.Notices);
+        await QuietAsync(6000);
+        Assert.DoesNotContain(_h.Notices.SelectMany(n => n.Events), x => x.Kind is ActivityKind.WorktreeDirty or ActivityKind.BranchCreated or ActivityKind.WorktreeCreated);
+
+        // What stays is told, also when the same folder had changes a moment ago.
+        int old = _h.Notices.Count;
+        Files(Dirty()); await Wait(7);
+        _h.Change("r1", s => s with { Branches = [.. s.Branches, Branch("agent/three"), Branch("agent/four", "four")], Worktrees = [.. s.Worktrees, _h.Tree("four")] });
+        _h.Monitor.Tell("r1", new(RefreshParts.Refs | RefreshParts.Worktrees)); await Wait(10);
+        _h.Change("r1", s => s with { Branches = [.. s.Branches.Select(b => b.Name == "agent/three" ? b with { Name = "agent/new-name", FormerNames = ["agent/three"] } : b)] });
+        _h.Monitor.Tell("r1", new(RefreshParts.Refs)); await Wait(11);
+        await Until(() => _h.Notices.Count > old, "pop-up");
+        Assert.Equal([ActivityKind.BranchCreated, ActivityKind.BranchRenamed, ActivityKind.WorktreeCreated, ActivityKind.WorktreeDirty], _h.Notices.Skip(old).SelectMany(n => n.Events).Select(x => x.Kind).Order());
+    }
+
+    [Fact]
     public async Task Removed_commits_are_told_also_soon_after_an_earlier_pop_up_of_the_branch()
     {
         _h.Add("r1", _h.Tree("one"));

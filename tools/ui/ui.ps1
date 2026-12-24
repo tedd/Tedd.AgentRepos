@@ -65,7 +65,8 @@ function Tree($e, $depth, $pad = '') { "$pad$(Show $e)"; if ($depth -gt 0) { for
 foreach ($s in (Get-Content -Raw $Steps | ConvertFrom-Json)) {
   try {
     if ($s.wait) { Start-Sleep -Milliseconds $s.wait }
-    elseif ($s.size) { $k = [Win]::GetDpiForWindow($h) / 96; [void][Win]::SetWindowPos($h, 0, 0, 0, [int]($s.size[0] * $k), [int]($s.size[1] * $k), 0x16); Start-Sleep -Milliseconds 400 }
+    elseif ($s.size) { $k = [Win]::GetDpiForWindow($h) / 96; [void][Win]::SetWindowPos($h, 0, 0, 0, [int]($s.size[0] * $k), [int]($s.size[1] * $k), 0x416); Start-Sleep -Milliseconds 400 # 0x400: else the window makes itself smaller than the display
+      $r = New-Object Win+RECT; [void][Win]::GetWindowRect($h, [ref]$r); $got = @([int](($r.R - $r.L) / $k), [int](($r.B - $r.T) / $k)); if ([Math]::Abs($got[0] - $s.size[0]) + [Math]::Abs($got[1] - $s.size[1]) -gt 4) { "The size is $($got -join 'x')" } }
     elseif ($s.click) { "click $($s.click | ConvertTo-Json -Compress): $(Press (Need $s.click))"; Start-Sleep -Milliseconds 250 }
     elseif ($s.set) { $e = Need $s.set; if (-not ($p = Pattern $e ([System.Windows.Automation.ValuePattern]))) { throw 'The element has no value' }; $p.SetValue([string]$s.value); Start-Sleep -Milliseconds 300 }
     elseif ($s.pick) { $e = Need $s.pick; (Pattern $e ([System.Windows.Automation.ExpandCollapsePattern])).Expand(); Start-Sleep -Milliseconds 400; [void](Press (Need @{ name = $s.value; type = 'ListItem' })); Start-Sleep -Milliseconds 300 }
@@ -76,7 +77,9 @@ foreach ($s in (Get-Content -Raw $Steps | ConvertFrom-Json)) {
     elseif ($s.shot) {
       $r = New-Object Win+RECT; [void][Win]::GetWindowRect($h, [ref]$r)
       $b = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T); $g = [System.Drawing.Graphics]::FromImage($b); $dc = $g.GetHdc()
-      [void][Win]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $b.Save($s.shot); $g.Dispose(); $b.Dispose(); "shot $($s.shot)"
+      [void][Win]::PrintWindow($h, $dc, 2); $g.ReleaseHdc($dc); $b.Save($s.shot)
+      $black = -not (1..200 | Where-Object { $p = $b.GetPixel(($_ * 7919) % $b.Width, ($_ * 104729) % $b.Height); $p.R + $p.G + $p.B -gt 0 })
+      $g.Dispose(); $b.Dispose(); "shot $($s.shot)$(if ($black) { ', BLACK: Windows draws nothing while the computer is locked or disconnected' })"
     }
     else { throw 'Unknown step' }
   } catch { "ERROR $($s | ConvertTo-Json -Compress): $($_.Exception.Message)" }

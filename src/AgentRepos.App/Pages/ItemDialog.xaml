@@ -1,11 +1,154 @@
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:a="clr-namespace:AgentRepos.App.Controls"
-             x:Class="AgentRepos.App.Pages.ItemDialog">
-  <Border StyleClass="Card" StrokeShape="RoundRectangle 10" Padding="20">
-    <Grid ColumnDefinitions="*,Auto">
-      <Label x:Name="Title" StyleClass="H1" />
-      <a:IconButton Grid.Column="1" Kind="Quiet" Icon="close" Clicked="OnClose" ToolTipProperties.Text="Close (Escape)" AutomationId="dialog-close" VerticalOptions="Start" />
+             xmlns:l="clr-namespace:AgentRepos.AppParts"
+             x:Class="AgentRepos.App.Pages.ItemDialog"
+             Padding="24" MaximumWidthRequest="948" AutomationId="dialog">
+  <ContentView.Resources>
+    <!-- Summary -->
+    <DataTemplate x:Key="NoteLine" x:DataType="l:NoteLine">
+      <Border StyleClass="Note">
+        <Border.Triggers>
+          <DataTrigger TargetType="Border" Binding="{Binding Data.Tone}" Value="Critical"><Setter Property="BackgroundColor" Value="{DynamicResource CriticalBg}" /></DataTrigger>
+          <DataTrigger TargetType="Border" Binding="{Binding Data.Tone}" Value="Warning"><Setter Property="BackgroundColor" Value="{DynamicResource WarningBg}" /></DataTrigger>
+        </Border.Triggers>
+        <Grid ColumnDefinitions="16,*" ColumnSpacing="10">
+          <a:Icon Name="{Binding Data.Icon}" VerticalOptions="Start" Margin="0,2,0,0">
+            <a:Icon.Triggers>
+              <DataTrigger TargetType="a:Icon" Binding="{Binding Data.Tone}" Value="Critical"><Setter Property="Color" Value="{DynamicResource Critical}" /></DataTrigger>
+              <DataTrigger TargetType="a:Icon" Binding="{Binding Data.Tone}" Value="Warning"><Setter Property="Color" Value="{DynamicResource Warning}" /></DataTrigger>
+            </a:Icon.Triggers>
+          </a:Icon>
+          <VerticalStackLayout Grid.Column="1" Spacing="2">
+            <a:SelectableLabel Text="{Binding Data.Title}" IsVisible="{Binding Data.HasTitle}" StyleClass="Strong" />
+            <a:SelectableLabel Text="{Binding Data.Text}" />
+          </VerticalStackLayout>
+        </Grid>
+      </Border>
+    </DataTemplate>
+    <DataTemplate x:Key="FactLine" x:DataType="l:FactLine">
+      <!-- The padding of the texts gives a line of 26, and the first line of a long text is beside the label. -->
+      <Grid ColumnDefinitions="116,*" ColumnSpacing="14" Margin="0,3,0,0">
+        <Grid.Triggers>
+          <DataTrigger TargetType="Grid" Binding="{Binding Data.IsTight}" Value="True"><Setter Property="Margin" Value="0,-5,0,0" /></DataTrigger>
+        </Grid.Triggers>
+        <Label Text="{Binding Data.Label}" StyleClass="Dim" Padding="0,4" />
+        <a:Flow Grid.Column="1" Spacing="6" LineSpacing="0" ToolTipProperties.Text="{Binding Data.Tip}">
+          <a:AgentIcon Agent="{Binding Data.Agent}" IsVisible="{Binding Data.HasAgent}" />
+          <a:SelectableLabel Text="{Binding Data.Text}" IsVisible="{Binding Data.HasText}" Padding="0,4" VerticalOptions="Center" />
+          <a:SelectableLabel Text="{Binding Data.Mono}" IsVisible="{Binding Data.HasMono}" StyleClass="Mono" Padding="0,5" VerticalOptions="Center" />
+          <a:IconButton Kind="Link" Text="{Binding Data.Chat}" IsVisible="{Binding Data.HasChat}" Clicked="OnChat" ToolTipProperties.Text="{Binding Data.Chat}" VerticalOptions="Center" Margin="-5,0" />
+          <a:SelectableLabel Text="{Binding Data.Dim}" IsVisible="{Binding Data.HasDim}" StyleClass="Dim" Padding="0,4" VerticalOptions="Center" />
+          <a:IconButton Text="{Binding Data.First.Text}" Icon="{Binding Data.First.Icon}" IsVisible="{Binding Data.HasFirst}" Clicked="OnFirst" ToolTipProperties.Text="{Binding Data.First.Tip}" VerticalOptions="Center" />
+          <a:IconButton Text="{Binding Data.Second.Text}" Icon="{Binding Data.Second.Icon}" IsVisible="{Binding Data.HasSecond}" Clicked="OnSecond" ToolTipProperties.Text="{Binding Data.Second.Tip}" VerticalOptions="Center" />
+        </a:Flow>
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="CommandLine" x:DataType="l:CommandLine">
+      <Border StyleClass="Card" Padding="12,7,8,8">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+          <VerticalStackLayout Spacing="2" VerticalOptions="Center">
+            <Label Text="{Binding Data.Label}" />
+            <a:SelectableLabel Text="{Binding Data.Text}" IsVisible="{Binding Data.IsSafe}" StyleClass="Mono,Dim" />
+            <Label Text="The name has special characters, so there is no safe command to copy." IsVisible="{Binding Data.IsUnsafe}" StyleClass="Dim" />
+          </VerticalStackLayout>
+          <a:IconButton Grid.Column="1" Text="{Binding Data.Button}" Icon="{Binding Data.Icon}" IsVisible="{Binding Data.IsSafe}" Clicked="OnCopyCommand" VerticalOptions="Center" SemanticProperties.Description="{Binding Data.ButtonName}" />
+        </Grid>
+      </Border>
+    </DataTemplate>
+
+    <!-- The parts that are lists -->
+    <DataTemplate x:Key="CommitLine" x:DataType="l:CommitLine">
+      <Grid>
+        <a:Cells Padding="20,8" MinimumHeightRequest="37">
+          <a:AgentIcon Agent="{Binding Data.Agent}" ToolTipProperties.Text="{Binding Data.AgentTip}" />
+          <a:SelectableLabel a:Cells.Size="62" Text="{Binding Data.Id}" StyleClass="Mono,Faint" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.Oid}" />
+          <a:SelectableLabel a:Cells.Size="*" Text="{Binding Data.Subject}" VerticalOptions="Center" />
+          <Label a:Cells.Size="110" Text="{Binding Data.Author}" StyleClass="Dim,Cut" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.Author}" />
+          <Label a:Cells.Size="96" Text="{Binding Data.Ago}" StyleClass="Dim,Num" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.Date}" />
+        </a:Cells>
+        <BoxView StyleClass="Hair" Margin="20,0" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="FileLine" x:DataType="l:FileLine">
+      <Grid>
+        <a:Cells Padding="20,8" MinimumHeightRequest="37">
+          <Label a:Cells.Size="16" Text="{Binding Data.Sign}" StyleClass="Mono" HorizontalTextAlignment="Center" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.State}">
+            <Label.Triggers>
+              <DataTrigger TargetType="Label" Binding="{Binding Data.Tone}" Value="Good"><Setter Property="TextColor" Value="{DynamicResource Good}" /></DataTrigger>
+              <DataTrigger TargetType="Label" Binding="{Binding Data.Tone}" Value="Warning"><Setter Property="TextColor" Value="{DynamicResource Warning}" /></DataTrigger>
+              <DataTrigger TargetType="Label" Binding="{Binding Data.Tone}" Value="Critical"><Setter Property="TextColor" Value="{DynamicResource Critical}" /></DataTrigger>
+            </Label.Triggers>
+          </Label>
+          <a:AgentIcon Agent="{Binding Data.Agent}" ToolTipProperties.Text="{Binding Data.AgentTip}" />
+          <a:SelectableLabel a:Cells.Size="*" Text="{Binding Data.Path}" StyleClass="Mono" VerticalOptions="Center" />
+          <Label a:Cells.Size="96" Text="{Binding Data.Ago}" StyleClass="Dim,Num" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.Date}" />
+        </a:Cells>
+        <BoxView StyleClass="Hair" Margin="20,0" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="ChatLine" x:DataType="l:ChatLine">
+      <Grid>
+        <a:Cells Padding="20,8">
+          <a:AgentIcon Agent="{Binding Data.Agent}" />
+          <VerticalStackLayout a:Cells.Size="*" Spacing="1" VerticalOptions="Center">
+            <Label Text="{Binding Data.Title}" StyleClass="Strong,Cut" ToolTipProperties.Text="{Binding Data.Title}" />
+            <Label Text="{Binding Data.Relation}" StyleClass="Dim" />
+          </VerticalStackLayout>
+          <Label a:Cells.Size="96" Text="{Binding Data.Ago}" StyleClass="Dim,Num" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.Date}" />
+        </a:Cells>
+        <BoxView StyleClass="Hair" Margin="20,0" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="EvidenceTextLine" x:DataType="l:EvidenceTextLine">
+      <Grid>
+        <a:Cells Padding="20,8" MinimumHeightRequest="37">
+          <a:AgentIcon Agent="{Binding Data.Agent}" />
+          <a:SelectableLabel a:Cells.Size="*" Text="{Binding Data.Text}" VerticalOptions="Center" />
+          <Grid VerticalOptions="Center"><a:IconButton Kind="Link" Text="Open the chat" IsVisible="{Binding Data.HasChat}" Clicked="OnChat" /></Grid>
+          <Label a:Cells.Size="116" Text="{Binding Data.Date}" StyleClass="Dim,Num" VerticalOptions="Center" />
+        </a:Cells>
+        <BoxView StyleClass="Hair" Margin="20,0" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="RemarkLine" x:DataType="l:RemarkLine"><Label Text="{Binding Data}" StyleClass="Dim" Padding="20,10" /></DataTemplate>
+  </ContentView.Resources>
+
+  <Border BackgroundColor="{DynamicResource Raised}" Stroke="{DynamicResource LineStrong}" StrokeThickness="1" StrokeShape="RoundRectangle 10" MaximumHeightRequest="760">
+    <Grid RowDefinitions="Auto,Auto,*">
+      <Grid ColumnDefinitions="Auto,*,Auto" Padding="20,16,14,8">
+        <a:AgentIcon x:Name="Maker" Size="30" VerticalOptions="Start" Margin="0,3,12,0" />
+        <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+          <a:SelectableLabel x:Name="Title" StyleClass="H1" FontSize="17" AutomationId="dialog-title" />
+          <Label x:Name="Kind" StyleClass="Dim" />
+        </VerticalStackLayout>
+        <a:IconButton Grid.Column="2" Kind="Quiet" Icon="close" Clicked="OnClose" ToolTipProperties.Text="Close (Escape)" AutomationId="dialog-close" VerticalOptions="Start" Margin="12,0,0,0" />
+      </Grid>
+      <Grid Grid.Row="1">
+        <a:Tabs x:Name="Parts" Picked="OnPart" Margin="8,0" AutomationId="dialog-tabs" />
+        <BoxView StyleClass="Hair" />
+      </Grid>
+
+      <ScrollView x:Name="Summary" Grid.Row="2" AutomationId="dialog-summary">
+        <VerticalStackLayout Padding="20,14,20,18" Spacing="14">
+          <VerticalStackLayout x:Name="Notes" Spacing="8" BindableLayout.ItemTemplate="{StaticResource NoteLine}" />
+          <VerticalStackLayout x:Name="Facts" BindableLayout.ItemTemplate="{StaticResource FactLine}" />
+          <VerticalStackLayout x:Name="CommandPart" Spacing="6">
+            <Label Text="Commands to copy" StyleClass="H2" FontSize="14" />
+            <Label Text="AgentRepos never changes a repository. Run these in a terminal if you want to." StyleClass="Dim" Margin="0,-3,0,3" />
+            <VerticalStackLayout x:Name="Commands" Spacing="6" BindableLayout.ItemTemplate="{StaticResource CommandLine}" />
+          </VerticalStackLayout>
+        </VerticalStackLayout>
+      </ScrollView>
+      <Grid x:Name="ListPart" Grid.Row="2" RowDefinitions="Auto,*" IsVisible="False">
+        <Label x:Name="Intro" StyleClass="Dim" Padding="20,12,20,4" />
+        <a:RowsView x:Name="Rows" Grid.Row="1" LineClicked="OnRow" AutomationId="dialog-rows" />
+      </Grid>
+      <VerticalStackLayout x:Name="Missing" Grid.Row="2" Padding="24" Spacing="4" VerticalOptions="Center" IsVisible="False" AutomationId="dialog-missing">
+        <Label x:Name="MissingTitle" StyleClass="Strong" HorizontalTextAlignment="Center" />
+        <Label x:Name="MissingText" StyleClass="Dim" HorizontalTextAlignment="Center" />
+      </VerticalStackLayout>
+      <ActivityIndicator x:Name="Busy" Grid.Row="2" WidthRequest="28" HeightRequest="28" HorizontalOptions="Center" VerticalOptions="Center" IsVisible="False" />
     </Grid>
   </Border>
 </ContentView>

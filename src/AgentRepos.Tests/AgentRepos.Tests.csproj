@@ -24,6 +24,7 @@
     <Compile Include="..\AgentRepos.App\BranchNames.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Controls\Mark.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Format.cs" LinkBase="AppParts\Linked" />
+    <Compile Include="..\AgentRepos.App\ItemLines.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Lines.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\MarkdownHtml.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\RepoSetRow.cs" LinkBase="AppParts\Linked" />

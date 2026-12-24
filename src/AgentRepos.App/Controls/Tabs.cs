@@ -41,10 +41,12 @@ sealed class TabsHandler() : ViewHandler<Tabs, WC.SelectorBar>(Map)
         var bar = PlatformView;
         if (!bar.Items.Select(i => (string)i.Tag).SequenceEqual(v.Items.Select(i => i.Key)))
         {
-            bar.Items.Clear();
-            foreach (var i in v.Items) bar.Items.Add(new() { Tag = i.Key, Text = i.Text, FontSize = 13 });
+            // An item that stays keeps the focus.
+            foreach (var old in bar.Items.Where(o => v.Items.All(i => i.Key != (string)o.Tag)).ToList()) bar.Items.Remove(old);
+            for (int i = 0; i < v.Items.Count; i++) if (i >= bar.Items.Count || (string)bar.Items[i].Tag != v.Items[i].Key) bar.Items.Insert(i, new() { Tag = v.Items[i].Key, FontSize = 13 });
+            while (bar.Items.Count > v.Items.Count) bar.Items.RemoveAt(bar.Items.Count - 1);
         }
-        else for (int i = 0; i < v.Items.Count; i++) if (bar.Items[i].Text != v.Items[i].Text) bar.Items[i].Text = v.Items[i].Text;
+        for (int i = 0; i < v.Items.Count; i++) if (bar.Items[i].Text != v.Items[i].Text) bar.Items[i].Text = v.Items[i].Text;
         var now = bar.Items.FirstOrDefault(i => (string)i.Tag == v.Selected);
         if (bar.SelectedItem != now) bar.SelectedItem = now;
         _own = false;

@@ -58,7 +58,10 @@ sealed class IconButtonHandler() : ViewHandler<IconButton, WC.Button>(Map)
     protected override WC.Button CreatePlatformView()
     {
         _picture = new() { Width = 16, Height = 16, VerticalAlignment = W.VerticalAlignment.Center, Children = { _path } };
-        var b = new WC.Button { MinWidth = 0, MinHeight = 0, CornerRadius = new(6), Content = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, Spacing = 6, Children = { _picture, _text } } };
+        // A grid and not a stack, so that a long text ends with "…" in a narrow button.
+        var content = new WC.Grid { ColumnDefinitions = { new() { Width = W.GridLength.Auto }, new() }, Children = { _picture, _text } };
+        WC.Grid.SetColumn(_text, 1);
+        var b = new WC.Button { MinWidth = 0, MinHeight = 0, CornerRadius = new(6), Content = content };
         _path.SetBinding(W.Shapes.Shape.StrokeProperty, new W.Data.Binding { Source = b, Path = new(nameof(b.Foreground)) });
         return b;
     }
@@ -82,6 +85,7 @@ sealed class IconButtonHandler() : ViewHandler<IconButton, WC.Button>(Map)
         _text.Visibility = text ? W.Visibility.Visible : W.Visibility.Collapsed;
         Draw.SetPicture(_path, v.Icon);
         _picture!.Visibility = icon ? W.Visibility.Visible : W.Visibility.Collapsed;
+        _text.Margin = new(icon ? 6 : 0, 0, 0, 0);
         PlatformView.Padding = v.Kind == ButtonKind.Card ? new(0) : v.Kind == ButtonKind.Link ? new(4, 1, 4, 2) : text ? new(icon ? 9 : 11, 4, 11, 5) : new(6);
         SetName(v);
     }

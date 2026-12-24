@@ -21,6 +21,7 @@
 
   <!-- Parts of the app without types of MAUI or WinUI. The app itself has no test project. -->
   <ItemGroup>
+    <Compile Include="..\AgentRepos.App\Controls\Mark.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Format.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Lines.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\MarkdownHtml.cs" LinkBase="AppParts\Linked" />
@@ -28,6 +29,8 @@
     <Compile Include="..\AgentRepos.App\Pages\AgentTexts.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Pages\RepoTable.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\TodoLines.cs" LinkBase="AppParts\Linked" />
+    <Compile Include="..\AgentRepos.App\TreeRows.cs" LinkBase="AppParts\Linked" />
+    <Compile Include="..\AgentRepos.App\TreeText.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Platforms\Windows\Autostart.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Platforms\Windows\SingleInstance.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Platforms\Windows\StartCommand.cs" LinkBase="AppParts\Linked" />

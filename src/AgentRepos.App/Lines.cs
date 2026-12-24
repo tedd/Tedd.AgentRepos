@@ -53,7 +53,8 @@ public sealed class LineList : ObservableCollection<Line>
     public LineList() { }
     public LineList(IEnumerable<Line> lines) : base(lines) { }
 
-    public void Set(IReadOnlyList<Line> next)
+    /// <param name="keepPlace">Also a large change goes in steps. That is slower, but the rows on the screen stay in their place: for a node that the user opens or closes.</param>
+    public void Set(IReadOnlyList<Line> next, bool keepPlace = false)
     {
         var wanted = new Dictionary<string, Line>(next.Count);
         foreach (var l in next) wanted.TryAdd(l.Key, l);
@@ -66,7 +67,7 @@ public sealed class LineList : ObservableCollection<Line>
         int steps = Count - stay.Count + next.Count - stay.Count, at = 0;
         foreach (var l in next) if (there.ContainsKey(l.Key) && stay[at++].Key != l.Key) steps++;
 
-        if (steps > MaxSteps)
+        if (steps > MaxSteps && !keepPlace)
         {
             Items.Clear();
             foreach (var l in next) Items.Add(l);

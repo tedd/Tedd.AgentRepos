@@ -29,7 +29,7 @@ public static class MauiProgram
         TextCheckBox.Setup();
         builder.UseMauiApp<App>().ConfigureLifecycleEvents(l => l.AddWindows(w => w.OnWindowCreated(Desktop.OnWindowCreated)))
             .ConfigureMauiHandlers(h => h.AddHandler<Icon, IconHandler>().AddHandler<AgentIcon, AgentIconHandler>().AddHandler<Badge, BadgeHandler>()
-                .AddHandler<IconButton, IconButtonHandler>().AddHandler<Tabs, TabsHandler>().AddHandler<Meter, MeterHandler>());
+                .AddHandler<IconButton, IconButtonHandler>().AddHandler<Tabs, TabsHandler>().AddHandler<Meter, MeterHandler>().AddHandler<TreeLines, TreeLinesHandler>());
         if (Engine is { } engine)
         {
             Ui = new UiState(engine);

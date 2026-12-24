@@ -44,6 +44,7 @@ sealed class IconHandler() : ViewHandler<Icon, WC.Canvas>(Map)
 /// <summary>Parts that the own controls share.</summary>
 static class Draw
 {
+    /// <summary>A path on a field of 16. For another size put it into a Canvas: the layout does not know the scale, and a Grid that is smaller than 16 cuts the path.</summary>
     public static WPath NewPath(double size, double stroke = 1.6)
     {
         var p = new WPath

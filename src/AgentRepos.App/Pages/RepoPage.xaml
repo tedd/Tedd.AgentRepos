@@ -3,7 +3,141 @@
           xmlns:a="clr-namespace:AgentRepos.App.Controls"
           xmlns:p="clr-namespace:AgentRepos.App.Pages"
           x:Class="AgentRepos.App.Pages.RepoPage">
-  <Grid RowDefinitions="Auto,*" Padding="24,12,24,20" RowSpacing="12">
-    <Label Text="Repository" StyleClass="H1" />
+  <p:Screen.Resources>
+    <DataTemplate x:Key="TreeGroupLine" x:DataType="p:TreeGroupLine">
+      <Grid HeightRequest="36" BackgroundColor="{DynamicResource Page}" ToolTipProperties.Text="{Binding Data.Tip}">
+        <a:Cells Padding="15,0,12,0" Spacing="8">
+          <a:Icon Name="{Binding Data.Arrow}" Size="14" />
+          <Label Text="{Binding Data.Name}" StyleClass="Strong" LineBreakMode="NoWrap" VerticalOptions="Center" />
+          <Label Text="{Binding Data.Count}" StyleClass="Dim" VerticalOptions="Center" />
+        </a:Cells>
+        <BoxView StyleClass="Hair" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate x:Key="TreeItemLine" x:DataType="p:TreeItemLine">
+      <a:Cells HeightRequest="{Binding Data.Columns.Height}" Padding="12,0" Spacing="{Binding Data.Columns.Gap}">
+        <a:Cells.Triggers>
+          <DataTrigger TargetType="a:Cells" Binding="{Binding Data.Selected}" Value="True"><Setter Property="BackgroundColor" Value="{DynamicResource Selected}" /></DataTrigger>
+        </a:Cells.Triggers>
+        <a:Cells a:Cells.Size="*" Spacing="0">
+          <a:TreeLines Guides="{Binding Data.Guides}" Open="{Binding Data.Open}" Toggled="OnToggle" />
+          <a:Icon a:Cells.Size="22" Name="{Binding Data.Picture}" IsVisible="{Binding Data.HasPicture}" HorizontalOptions="Center" ToolTipProperties.Text="{Binding Data.PictureTip}" />
+          <a:AgentIcon a:Cells.Size="22" Agent="{Binding Data.Agent}" Level="{Binding Data.Level}" IsVisible="{Binding Data.HasAgent}" HorizontalOptions="Center" ToolTipProperties.Text="{Binding Data.AgentTip}" />
+          <VerticalStackLayout a:Cells.Size="*" Margin="8,0,0,0" Spacing="{Binding Data.Columns.LineGap}" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.Tip}">
+            <a:TitleLine Marks="{Binding Data.Marks}"><Label Text="{Binding Data.Title}" StyleClass="Strong,Cut" /></a:TitleLine>
+            <a:TitleLine Marks="{Binding Data.Below}"><Label Text="{Binding Data.Second}" StyleClass="Small,Dim,Cut" VerticalOptions="Center" /></a:TitleLine>
+          </VerticalStackLayout>
+        </a:Cells>
+        <a:Badge a:Cells.Size="{Binding Data.Columns.Files}" IsVisible="{Binding Data.Columns.Table}" Text="{Binding Data.Files.Text}" Icon="{Binding Data.Files.Icon}" Kind="{Binding Data.Files.Kind}" ToolTipProperties.Text="{Binding Data.Files.Tip}" />
+        <a:Badge a:Cells.Size="{Binding Data.Columns.Commits}" IsVisible="{Binding Data.Columns.Table}" Text="{Binding Data.Commits.Text}" Icon="{Binding Data.Commits.Icon}" Kind="{Binding Data.Commits.Kind}" ToolTipProperties.Text="{Binding Data.Commits.Tip}" />
+        <a:Badge a:Cells.Size="{Binding Data.Columns.Pushed}" IsVisible="{Binding Data.Columns.Table}" Text="{Binding Data.Pushed.Text}" Icon="{Binding Data.Pushed.Icon}" Kind="{Binding Data.Pushed.Kind}" ToolTipProperties.Text="{Binding Data.Pushed.Tip}" />
+        <Label a:Cells.Size="{Binding Data.Columns.Change}" IsVisible="{Binding Data.Columns.Table}" Text="{Binding Data.Change}" StyleClass="Dim,Cut" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.ChangeTip}" />
+        <Grid a:Cells.Size="28" IsVisible="{Binding Data.Columns.Table}">
+          <a:IconButton Kind="Quiet" Icon="folder" IsVisible="{Binding Data.HasFolder}" Clicked="OnFolder" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.FolderTip}" />
+        </Grid>
+      </a:Cells>
+    </DataTemplate>
+    <DataTemplate x:Key="TreeFileLine" x:DataType="p:TreeFileLine">
+      <a:Cells HeightRequest="28" Padding="12,0" Spacing="{Binding Data.Columns.Gap}">
+        <a:Cells a:Cells.Size="*" Spacing="0">
+          <a:TreeLines Guides="{Binding Data.Guides}" />
+          <a:Badge a:Cells.Size="28" Text="{Binding Data.Status.Text}" Kind="{Binding Data.Status.Kind}" ToolTipProperties.Text="{Binding Data.Status.Tip}" />
+          <Label a:Cells.Size="*" Text="{Binding Data.Path}" StyleClass="Mono,Cut" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.Tip}" />
+        </a:Cells>
+        <Label a:Cells.Size="{Binding Data.Columns.Change}" IsVisible="{Binding Data.Columns.Table}" Text="{Binding Data.Change}" StyleClass="Faint,Cut" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.ChangeTip}" />
+        <Grid a:Cells.Size="28" IsVisible="{Binding Data.Columns.Table}" />
+      </a:Cells>
+    </DataTemplate>
+  </p:Screen.Resources>
+
+  <Grid>
+    <VerticalStackLayout x:Name="Gone" IsVisible="False" Spacing="6" VerticalOptions="Center" HorizontalOptions="Center">
+      <Label Text="This repository is not in the list any more." StyleClass="H2" />
+      <a:IconButton Kind="Link" Text="Go to the overview" Clicked="OnOverview" HorizontalOptions="Center" />
+    </VerticalStackLayout>
+
+    <Grid x:Name="Body" RowDefinitions="Auto,Auto,*" Padding="24,12,24,20">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="2">
+        <Label x:Name="Name" StyleClass="H1,Cut" VerticalOptions="Center" />
+        <HorizontalStackLayout Grid.Column="1" Spacing="8">
+          <Grid WidthRequest="18" ToolTipProperties.Text="Reading the repository">
+            <ActivityIndicator x:Name="Busy" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+          </Grid>
+          <a:IconButton x:Name="Folder" Text="Open folder" Icon="folder" Clicked="OnOpenFolder" ToolTipProperties.Text="Open folder" AutomationId="repo-folder" />
+          <a:IconButton Icon="refresh" Clicked="OnRead" ToolTipProperties.Text="Read again" AutomationId="repo-read" />
+        </HorizontalStackLayout>
+        <a:TitleLine Grid.Row="1" Grid.ColumnSpan="2" Spacing="16">
+          <Label x:Name="PathText" StyleClass="Dim,Cut" />
+          <HorizontalStackLayout x:Name="Locals" Spacing="5"><a:Icon Name="branch" /><Label x:Name="LocalsText" StyleClass="Dim,Cut" MaximumWidthRequest="260" /></HorizontalStackLayout>
+          <Label x:Name="Fetch" StyleClass="Dim" LineBreakMode="NoWrap" />
+        </a:TitleLine>
+      </Grid>
+      <a:Tabs x:Name="Parts" Grid.Row="1" Margin="-12,4,0,8" AutomationId="repo-tabs" Picked="OnPart" SemanticProperties.Description="Parts of the repository" />
+
+      <Grid x:Name="TreePart" Grid.Row="2" RowDefinitions="Auto,Auto,*">
+        <VerticalStackLayout x:Name="Notes">
+          <Border x:Name="NotMonitored" StyleClass="Note,NoteWarning" Margin="0,0,0,10">
+            <Grid ColumnDefinitions="16,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="9">
+              <a:Icon Name="warning" Color="{DynamicResource Warning}" />
+              <Label Grid.Column="1" Text="This repository is not monitored. You see the state of the last read." VerticalOptions="Center" />
+              <a:IconButton x:Name="ToSettings" Grid.Column="2" Kind="Link" Text="Switch it on in Settings" Clicked="OnSettings" VerticalOptions="Center" HorizontalOptions="Start" />
+            </Grid>
+          </Border>
+          <Border x:Name="Problem" StyleClass="Note,NoteWarning" Margin="0,0,0,10" AutomationId="repo-problem">
+            <Grid ColumnDefinitions="16,*" ColumnSpacing="9">
+              <a:Icon Name="warning" Color="{DynamicResource Warning}" VerticalOptions="Start" Margin="0,1,0,0" />
+              <VerticalStackLayout Grid.Column="1" Spacing="2">
+                <Label x:Name="ProblemTitle" StyleClass="Strong" />
+                <a:SelectableLabel x:Name="ProblemText" />
+              </VerticalStackLayout>
+            </Grid>
+          </Border>
+          <Border x:Name="Guess" StyleClass="Note,NoteWarning" Margin="0,0,0,10">
+            <Grid ColumnDefinitions="16,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="9">
+              <a:Icon Name="warning" Color="{DynamicResource Warning}" />
+              <Label x:Name="GuessText" Grid.Column="1" VerticalOptions="Center" />
+              <Picker x:Name="LocalBranch" Grid.Column="2" WidthRequest="200" HorizontalOptions="Start" SelectedIndexChanged="OnLocalBranch" AutomationId="local-branch" SemanticProperties.Description="Your local branch" />
+            </Grid>
+          </Border>
+        </VerticalStackLayout>
+
+        <Grid x:Name="Filters" Grid.Row="1" ColumnDefinitions="Auto,Auto,*" RowDefinitions="Auto,Auto" RowSpacing="6" Margin="0,0,0,10">
+          <a:Tabs x:Name="What" Margin="-12,0,0,0" VerticalOptions="Center" Picked="OnWhat" AutomationId="repo-what" SemanticProperties.Description="What to show"
+                  ToolTipProperties.Text="Open work: branches that are not merged, uncommitted files, stashes, commits without a branch, and folders that cannot be read." />
+          <a:AgentPicker x:Name="Agents" Grid.Column="1" Margin="10,0" />
+          <SearchBar x:Name="Search" Grid.Column="2" WidthRequest="300" HorizontalOptions="Start" Placeholder="Find a branch or folder" TextChanged="OnSearch" VerticalOptions="Center" AutomationId="repo-search" SemanticProperties.Description="Find a branch or folder" />
+        </Grid>
+
+        <Border x:Name="Tree" Grid.Row="2" StyleClass="Card">
+          <Grid RowDefinitions="Auto,*">
+            <Grid x:Name="Titles" HeightRequest="33">
+              <a:Cells x:Name="Head" x:DataType="p:TreeColumns" Padding="12,0" Spacing="{Binding Gap}">
+                <Label a:Cells.Size="*" Text="Branch or worktree" StyleClass="ColumnHead" LineBreakMode="TailTruncation" Padding="4,0,0,0" VerticalOptions="Center" />
+                <Grid a:Cells.Size="{Binding Files}" ToolTipProperties.Text="Uncommitted&#10;Files that are not in a commit">
+                  <Label Text="Uncommitted" IsVisible="{Binding Words}" StyleClass="ColumnHead" VerticalOptions="Center" /><a:Icon Name="file" IsVisible="{Binding Pictures}" HorizontalOptions="Start" SemanticProperties.Description="Uncommitted" />
+                </Grid>
+                <Grid a:Cells.Size="{Binding Commits}" ToolTipProperties.Text="Not merged&#10;Commits that are not in your local branches">
+                  <Label Text="Not merged" IsVisible="{Binding Words}" StyleClass="ColumnHead" VerticalOptions="Center" /><a:Icon Name="branch" IsVisible="{Binding Pictures}" HorizontalOptions="Start" SemanticProperties.Description="Not merged" />
+                </Grid>
+                <Grid a:Cells.Size="{Binding Pushed}" ToolTipProperties.Text="Not pushed&#10;Commits that no remote has">
+                  <Label Text="Not pushed" IsVisible="{Binding Words}" StyleClass="ColumnHead" VerticalOptions="Center" /><a:Icon Name="push" IsVisible="{Binding Pictures}" HorizontalOptions="Start" SemanticProperties.Description="Not pushed" />
+                </Grid>
+                <Label a:Cells.Size="{Binding Change}" Text="Last change" StyleClass="ColumnHead" VerticalOptions="Center" />
+                <Grid a:Cells.Size="28" />
+              </a:Cells>
+              <BoxView StyleClass="Hair" />
+            </Grid>
+            <a:RowsView x:Name="Rows" Grid.Row="1" LineClicked="OnLine" LineOpened="OnLineOpened" AutomationId="tree" SemanticProperties.Description="Branches and worktrees" />
+          </Grid>
+        </Border>
+
+        <HorizontalStackLayout x:Name="Reading" Grid.Row="2" Spacing="10" HorizontalOptions="Center" VerticalOptions="Center">
+          <ActivityIndicator x:Name="ReadingBusy" WidthRequest="20" HeightRequest="20" VerticalOptions="Center" />
+          <Label Text="Reading the repository" StyleClass="Dim" VerticalOptions="Center" />
+        </HorizontalStackLayout>
+      </Grid>
+      <p:ChatBrowser x:Name="Chats" Grid.Row="2" IsVisible="False" />
+      <Border x:Name="EventsPart" Grid.Row="2" StyleClass="Card" IsVisible="False"><p:ActivityList x:Name="Events" /></Border>
+    </Grid>
   </Grid>
 </p:Screen>

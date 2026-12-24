@@ -7,7 +7,7 @@ namespace AgentRepos.App.Controls;
 /// <summary>Quiet: no field until the mouse is on it. Link: the same with little space and the accent colour, to stand in a text. Card: a field for other content, which lies above it with InputTransparent.</summary>
 public enum ButtonKind { Normal, Primary, Quiet, Link, Card }
 
-/// <summary>A button of Windows with a picture, a text, or both. The tooltip is its name for a screen reader when it has no text.</summary>
+/// <summary>A button of Windows with a picture, a text, or both. Its name for a screen reader is the text, or the tooltip when it has no text.</summary>
 public sealed class IconButton : View
 {
     public static readonly BindableProperty TextProperty = BindableProperty.Create(nameof(Text), typeof(string), typeof(IconButton));
@@ -57,7 +57,10 @@ sealed class IconButtonHandler() : ViewHandler<IconButton, WC.Button>(Map)
     protected override WC.Button CreatePlatformView()
     {
         _picture = new() { Width = 16, Height = 16, VerticalAlignment = W.VerticalAlignment.Center, Children = { _path } };
-        var b = new WC.Button { MinWidth = 0, MinHeight = 0, CornerRadius = new(6), Content = new WC.StackPanel { Orientation = WC.Orientation.Horizontal, Spacing = 6, Children = { _picture, _text } } };
+        // A grid and not a stack, so that a long text ends with "…" in a narrow button.
+        var content = new WC.Grid { ColumnDefinitions = { new() { Width = W.GridLength.Auto }, new() }, Children = { _picture, _text } };
+        WC.Grid.SetColumn(_text, 1);
+        var b = new WC.Button { MinWidth = 0, MinHeight = 0, CornerRadius = new(6), Content = content };
         _path.SetBinding(W.Shapes.Shape.StrokeProperty, new W.Data.Binding { Source = b, Path = new(nameof(b.Foreground)) });
         b.IsEnabledChanged += (_, _) => _path.Opacity = b.IsEnabled ? 1 : 0.4;
         return b;
@@ -82,14 +85,15 @@ sealed class IconButtonHandler() : ViewHandler<IconButton, WC.Button>(Map)
         _text.Visibility = text ? W.Visibility.Visible : W.Visibility.Collapsed;
         Draw.SetPicture(_path, v.Icon);
         _picture!.Visibility = icon ? W.Visibility.Visible : W.Visibility.Collapsed;
+        _text.Margin = new(icon ? 6 : 0, 0, 0, 0);
         PlatformView.Padding = v.Kind == ButtonKind.Card ? new(0) : v.Kind == ButtonKind.Link ? new(4, 1, 4, 2) : text ? new(icon ? 9 : 11, 4, 11, 5) : new(6);
         SetName(v);
     }
 
     void SetName(IconButton v)
     {
-        if (string.IsNullOrEmpty(v.Text) && string.IsNullOrEmpty(SemanticProperties.GetDescription(v)) && ToolTipProperties.GetText(v) is string { Length: > 0 } tip)
-            W.Automation.AutomationProperties.SetName(PlatformView, tip.Split('\n')[0]);
+        if (string.IsNullOrEmpty(SemanticProperties.GetDescription(v)) && (string.IsNullOrEmpty(v.Text) ? ToolTipProperties.GetText(v) as string : v.Text) is { Length: > 0 } name)
+            W.Automation.AutomationProperties.SetName(PlatformView, name.Split('\n')[0]);
     }
 
     void SetColor(Color? c)

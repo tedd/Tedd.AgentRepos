@@ -115,15 +115,7 @@ public sealed partial class RepoReader
             var branches = await TestMergesAsync(at, snapshot.Branches, targets, Ahead, results, ct).ConfigureAwait(false);
             // A log belongs to the present place of the branch
             foreach (var b in branches) if (refs.Oids.GetValueOrDefault(Heads + b.Name) != b.Tip) logs.Births.Remove(b.Name);
-            var (tested, worktrees) = (branches, snapshot.Worktrees);
-            Task<(IReadOnlyList<BranchInfo>, List<WorktreeInfo>)> Settle(bool test) => SettleDropsAsync(at, tested, snapshot.Worktrees, snapshot.Branches, logs, facts, targets, results, test, ct);
-            try { (branches, worktrees) = await Settle(test: true).ConfigureAwait(false); }
-            catch (TimeoutException x)
-            {
-                // The branches with an open question must wait. Without the answer an empty one looks like a merged one.
-                results.Problem ??= x.Message;
-                (branches, worktrees) = await Settle(test: false).ConfigureAwait(false);
-            }
+            (branches, var worktrees) = await SettleDropsAsync(at, branches, snapshot.Worktrees, snapshot.Branches, logs, facts, targets, results, test: true, ct).ConfigureAwait(false);
 
             var tips = branches.Concat(refs.Branches).Select(b => b.Tip).Concat(facts.Emptied.Values).ToHashSet(StringComparer.Ordinal);
             _detector.KeepOnly(at.CommonDir, tips);

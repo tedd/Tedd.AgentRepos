@@ -410,12 +410,13 @@ public sealed class MergeRefreshTests : IDisposable
         _repo.Run("switch", "-q", "-c", "away", "main"); _repo.Commit("a long title for this work", ("away.txt", "1")); _repo.Run("reset", "-q", "--hard", "main"); _repo.Run("switch", "-q", "main");
         _reader = GitRepo.Reader(_dir, out var git);
         // The log of the whole branch main, and the search for copies of the commits that the reset took away
-        git.Started = a => { if (a.Contains("--first-parent") || a.Contains("20000")) throw new TimeoutException("too long"); };
+        git.Started = a => { if (a.Contains("--first-parent") || a[0] == "log" && a.Contains("--ignore-missing")) throw new TimeoutException("too long"); };
         var (open, squashed) = await Refresh();
         Assert.Equal((MergeState.NotMerged, null, MergeState.MergedBySquash), (open.Merge, open.Conflicts, squashed.Merge)); // the trial merge into the last commit needs no log
-        Assert.Equal((MergeState.Checking, "The merge test is not complete: too long"), (_last!.Branches.Single(b => b.Name == "away").Merge, _last.Error));
+        BranchInfo Away() => _last!.Branches.Single(b => b.Name == "away");
+        Assert.Equal((MergeState.NoCommits, 1, "The merge test is not complete: too long"), (Away().Merge, Away().DroppedCommits, _last!.Error)); // without a proof the commit is lost
         _reader = Reader(); (open, _) = await Refresh();
-        Assert.Equal((MergeState.NotMerged, false, 1, null), (open.Merge, open.Conflicts, _last.Branches.Single(b => b.Name == "away").DroppedCommits, _last.Error));
+        Assert.Equal((MergeState.NotMerged, false, 1, null), (open.Merge, open.Conflicts, Away().DroppedCommits, _last.Error));
     }
 
     [Fact]

@@ -70,7 +70,7 @@ public partial class AppOptions : ContentView
         StartWithWindows.IsChecked = S.StartWithWindows;
 
         var volumes = Engine.MonitorStatus;
-        Detection.Text = volumes.Count == 0 ? "Not started. It starts with the first monitored repository." : string.Join("\n", volumes.Select(v => $"{v.Volume} {v.Method}{(v.Problem is null ? "" : ": " + v.Problem)}"));
+        Detection.Text = volumes.Count == 0 ? "Not started. It starts with the first monitored repository." : string.Join("\n", volumes.OrderBy(v => v.Volume, StringComparer.OrdinalIgnoreCase).Select(v => $"{v.Volume} {v.Method}{(v.Problem is null ? "" : ": " + v.Problem)}"));
         var unread = agents.Where(a => a is { Tracked: true, Probe.Found: true, LastSync: null }).Select(a => AgentIds.DisplayName(a.Agent)).ToList();
         IndexState.Text = Format.Number(agents.Sum(a => (long)(a.Totals?.Conversations ?? 0))) + " chats" + (unread.Count == 0 ? "" : ". Not all are read yet: " + string.Join(", ", unread))
             + "\n" + (MauiProgram.Ui!.Coverage.Text ?? "All monitored repositories are read.");

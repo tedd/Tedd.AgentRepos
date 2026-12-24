@@ -4,8 +4,6 @@ using WC = Microsoft.UI.Xaml.Controls;
 
 namespace AgentRepos.App.Controls;
 
-public enum BadgeKind { Info, Critical, Warning, Good, Plain }
-
 /// <summary>A short state: a picture and some words on a coloured field.</summary>
 public sealed class Badge : View
 {
@@ -31,8 +29,8 @@ public sealed class Badge : View
 
     void Paint()
     {
-        SetDynamicResource(FillProperty, Kind switch { BadgeKind.Critical => "CriticalBg", BadgeKind.Warning => "WarningBg", BadgeKind.Good => "GoodBg", BadgeKind.Plain => "None", _ => "InfoBg" });
-        SetDynamicResource(InkProperty, Kind switch { BadgeKind.Critical => "Critical", BadgeKind.Warning => "Warning", BadgeKind.Good => "Good", _ => "Ink2" });
+        SetDynamicResource(FillProperty, Kind switch { BadgeKind.Critical => "CriticalBg", BadgeKind.Warning => "WarningBg", BadgeKind.Good => "GoodBg", BadgeKind.Plain or BadgeKind.Strong => "None", _ => "InfoBg" });
+        SetDynamicResource(InkProperty, Kind switch { BadgeKind.Critical => "Critical", BadgeKind.Warning => "Warning", BadgeKind.Good => "Good", BadgeKind.Strong => "Ink", _ => "Ink2" });
     }
 }
 
@@ -43,7 +41,7 @@ sealed class BadgeHandler : ViewHandler<Badge, WC.Border>
     {
         [nameof(Badge.Text)] = (h, v) => { h._text.Text = v.Text ?? ""; h._text.Visibility = string.IsNullOrEmpty(v.Text) ? W.Visibility.Collapsed : W.Visibility.Visible; },
         [nameof(Badge.Icon)] = (h, v) => { Draw.SetPicture(h._path, v.Icon); h._picture.Visibility = h._path.Visibility; },
-        [nameof(Badge.Kind)] = (h, v) => h.PlatformView.Padding = v.Kind == BadgeKind.Plain ? new(0) : new(6, 1, 7, 2),
+        [nameof(Badge.Kind)] = (h, v) => h.PlatformView.Padding = v.Kind is BadgeKind.Plain or BadgeKind.Strong ? new(0) : new(6, 1, 7, 2),
         [nameof(Badge.Fill)] = (h, v) => h.PlatformView.Background = Draw.Brush(v.Fill),
         [nameof(Badge.Ink)] = (h, v) => h._path.Stroke = h._text.Foreground = Draw.Brush(v.Ink)
     };

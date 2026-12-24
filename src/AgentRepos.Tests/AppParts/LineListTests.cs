@@ -57,6 +57,16 @@ public class LineListTests
     sealed class Other(string key, string text) : Line<string>(key, text);
 
     [Fact]
+    public void A_large_change_goes_in_steps_when_the_place_must_stay()
+    {
+        var list = new LineList(Make("a", "z"));
+        int seen = 0;
+        list.CollectionChanged += (_, e) => { Assert.Equal(NotifyCollectionChangedAction.Add, e.Action); seen++; };
+        list.Set([list[0], .. Enumerable.Range(0, 200).Select(i => new Row("n" + i, "n" + i)), list[1]], keepPlace: true);
+        Assert.Equal((202, 200), (list.Count, seen));
+    }
+
+    [Fact]
     public void Another_content_causes_one_change()
     {
         var list = new LineList(Enumerable.Range(0, 200).Select(i => new Row("a" + i, "a")));

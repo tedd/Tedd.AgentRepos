@@ -88,6 +88,7 @@ sealed class IconButtonHandler() : ViewHandler<IconButton, WC.Button>(Map)
 
     void SetName(IconButton v)
     {
+        // Windows takes the name from the content only when that is one text.
         if (string.IsNullOrEmpty(SemanticProperties.GetDescription(v)) && (string.IsNullOrEmpty(v.Text) ? ToolTipProperties.GetText(v) as string : v.Text) is { Length: > 0 } name)
             W.Automation.AutomationProperties.SetName(PlatformView, name.Split('\n')[0]);
     }

@@ -1,9 +1,109 @@
 <p:Screen xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
           xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
           xmlns:a="clr-namespace:AgentRepos.App.Controls"
+          xmlns:l="clr-namespace:AgentRepos.AppParts"
           xmlns:p="clr-namespace:AgentRepos.App.Pages"
           x:Class="AgentRepos.App.Pages.TodoPage">
-  <Grid RowDefinitions="Auto,*" Padding="24,12,24,20" RowSpacing="12">
-    <Label Text="To-do" StyleClass="H1" />
+  <p:Screen.Resources>
+    <DataTemplate x:Key="TodoGroupLine" x:DataType="l:TodoGroupLine">
+      <Grid>
+        <a:Cells Padding="14,14,14,10">
+          <Grid WidthRequest="20" VerticalOptions="Start"><a:Icon Name="{Binding Data.Chevron}" Size="14" Color="{DynamicResource Ink3}" HorizontalOptions="Center" Margin="0,4" /></Grid>
+          <VerticalStackLayout a:Cells.Size="*" Spacing="1">
+            <HorizontalStackLayout Spacing="8">
+              <Grid>
+                <a:Icon Name="{Binding Data.Icon}" IsVisible="{Binding Data.Calm}" />
+                <a:Icon Name="{Binding Data.Icon}" IsVisible="{Binding Data.AtRisk}" Color="{DynamicResource Critical}" />
+              </Grid>
+              <Label Text="{Binding Data.Title}" StyleClass="H2" VerticalOptions="Center" />
+              <a:Badge Text="{Binding Data.Number}" IsVisible="{Binding Data.Calm}" />
+              <a:Badge Text="{Binding Data.Number}" IsVisible="{Binding Data.AtRisk}" Kind="Critical" />
+            </HorizontalStackLayout>
+            <Label Text="{Binding Data.Text}" StyleClass="Dim" />
+          </VerticalStackLayout>
+        </a:Cells>
+        <BoxView StyleClass="Hair" />
+      </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="TodoLine" x:DataType="l:TodoLine">
+      <Grid>
+        <a:Cells Padding="14,8,4,7">
+          <BoxView IsVisible="{Binding Data.Inside}" Color="Transparent" WidthRequest="14" HeightRequest="1" />
+          <a:AgentIcon Agent="{Binding Data.Agent}" Level="{Binding Data.Level}" ToolTipProperties.Text="{Binding Data.AgentTip}" VerticalOptions="Start" />
+          <VerticalStackLayout a:Cells.Size="*" Spacing="2">
+            <a:Flow>
+              <Label Text="{Binding Data.Title}" StyleClass="Strong" LineBreakMode="CharacterWrap">
+                <Label.Triggers>
+                  <DataTrigger TargetType="Label" Binding="{Binding Data.IsClosed}" Value="True"><Setter Property="TextColor" Value="{DynamicResource Ink2}" /></DataTrigger>
+                </Label.Triggers>
+              </Label>
+              <a:Badge Text="{Binding Data.Repo}" IsVisible="{Binding Data.HasRepo}" />
+              <a:Badge Text="in progress" Icon="activity" Kind="Good" IsVisible="{Binding Data.InProgress}" ToolTipProperties.Text="Changed a short time ago, or an agent session is open there" />
+              <a:Badge Text="{Binding Data.DeletionText}" Icon="clock" Kind="Warning" IsVisible="{Binding Data.CanBeDeleted}" ToolTipProperties.Text="{Binding Data.DeletionTip}" />
+              <a:Badge Text="{Binding Data.StateText}" Icon="{Binding Data.StateIcon}" IsVisible="{Binding Data.IsClosed}" />
+            </a:Flow>
+            <Label Text="{Binding Data.Why}" StyleClass="Dim" />
+          </VerticalStackLayout>
+          <Grid a:Cells.Size="124" RowDefinitions="Auto,Auto" ColumnDefinitions="36,42,42" ColumnSpacing="2">
+            <Label Grid.ColumnSpan="3" Text="{Binding Data.When}" StyleClass="Dim,Num" Margin="0,0,13,0" ToolTipProperties.Text="{Binding Data.WhenTip}" />
+            <a:IconButton Grid.Row="1" Kind="Quiet" Icon="folder" Clicked="OnFolder" IsVisible="{Binding Data.HasFolder}" ToolTipProperties.Text="{Binding Data.FolderTip}" />
+            <a:IconButton Grid.Row="1" Grid.Column="1" Kind="Quiet" Icon="clock" Clicked="OnLater" IsVisible="{Binding Data.IsOpen}" IsEnabled="{Binding Data.IsFree}" ToolTipProperties.Text="Remind me in a week&#10;The item comes back earlier if it changes." />
+            <a:IconButton Grid.Row="1" Grid.Column="2" Kind="Quiet" Icon="check" Clicked="OnDone" IsVisible="{Binding Data.IsOpen}" IsEnabled="{Binding Data.IsFree}" ToolTipProperties.Text="Mark as done&#10;The item comes back if it changes." />
+            <a:IconButton Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Kind="Link" Text="Open again" HorizontalOptions="End" Margin="0,0,8,0" Clicked="OnOpenAgain" IsVisible="{Binding Data.IsClosed}" IsEnabled="{Binding Data.IsFree}" />
+          </Grid>
+        </a:Cells>
+        <BoxView StyleClass="Hair" />
+      </Grid>
+    </DataTemplate>
+
+    <DataTemplate x:Key="TodoFoldersLine" x:DataType="l:TodoFoldersLine">
+      <Grid>
+        <a:Cells Padding="14,8,4,7">
+          <Grid WidthRequest="20" VerticalOptions="Start"><a:Icon Name="{Binding Data.Chevron}" Size="14" Color="{DynamicResource Ink3}" HorizontalOptions="Center" Margin="0,3" /></Grid>
+          <VerticalStackLayout a:Cells.Size="*" Spacing="2">
+            <a:Flow>
+              <Label Text="{Binding Data.Title}" StyleClass="Strong" />
+              <a:Badge Text="{Binding Data.Repo}" IsVisible="{Binding Data.HasRepo}" />
+              <HorizontalStackLayout Spacing="3" BindableLayout.ItemsSource="{Binding Data.Agents}">
+                <BindableLayout.ItemTemplate><DataTemplate x:DataType="x:String"><a:AgentIcon Agent="{Binding}" /></DataTemplate></BindableLayout.ItemTemplate>
+              </HorizontalStackLayout>
+            </a:Flow>
+            <Label Text="Agents made these worktrees, but the repository does not know them any more. Git tools do not show the files in them. Look at them before you delete them." StyleClass="Dim" />
+          </VerticalStackLayout>
+          <Grid a:Cells.Size="124" RowDefinitions="Auto,Auto" ColumnDefinitions="36,42,42" ColumnSpacing="2">
+            <Label Grid.ColumnSpan="3" Text="{Binding Data.When}" StyleClass="Dim,Num" Margin="0,0,13,0" />
+            <a:IconButton Grid.Row="1" Grid.Column="2" Kind="Quiet" Icon="check" Clicked="OnDone" IsVisible="{Binding Data.AnyOpen}" IsEnabled="{Binding Data.IsFree}" ToolTipProperties.Text="Mark all as done" />
+          </Grid>
+        </a:Cells>
+        <BoxView StyleClass="Hair" />
+      </Grid>
+    </DataTemplate>
+  </p:Screen.Resources>
+
+  <Grid RowDefinitions="Auto,Auto,*" Padding="24,12,24,20" RowSpacing="12">
+    <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" RowSpacing="2">
+      <Label Text="To-do" StyleClass="H1" />
+      <a:TextCheckBox x:Name="ClosedBox" Grid.Column="1" HeightRequest="28" CheckedChanged="OnClosed" AutomationId="todo-closed" />
+      <Label Grid.Row="1" Grid.ColumnSpan="2" Text="Branches, worktrees and stashes with work that is not in your local branches." StyleClass="Dim" />
+    </Grid>
+    <a:Flow Grid.Row="1" Spacing="10" LineSpacing="8">
+      <Picker x:Name="RepoBox" WidthRequest="150" SelectedIndexChanged="OnRepo" AutomationId="todo-repo" SemanticProperties.Description="Repository" />
+      <Picker x:Name="KindBox" WidthRequest="260" SelectedIndexChanged="OnKind" AutomationId="todo-kind" SemanticProperties.Description="Kind" />
+      <a:AgentPicker x:Name="AgentBox" AutomationId="todo-agents" />
+      <SearchBar x:Name="Search" WidthRequest="200" Placeholder="Find" TextChanged="OnText" AutomationId="todo-find" SemanticProperties.Description="Find in the to-do list" />
+    </a:Flow>
+    <Border Grid.Row="2" StyleClass="Card">
+      <a:RowsView x:Name="Rows" AutomationId="todo" LineClicked="OnLine" SemanticProperties.Description="To-do">
+        <a:RowsView.Header>
+          <Border x:Name="Note" StyleClass="Note,NoteWarning" Margin="10,10,10,0" IsVisible="False">
+            <Grid ColumnDefinitions="16,*" ColumnSpacing="9">
+              <a:Icon Name="warning" Color="{DynamicResource Warning}" VerticalOptions="Start" Margin="0,1,0,0" />
+              <Label x:Name="NoteText" Grid.Column="1" />
+            </Grid>
+          </Border>
+        </a:RowsView.Header>
+      </a:RowsView>
+    </Border>
   </Grid>
 </p:Screen>

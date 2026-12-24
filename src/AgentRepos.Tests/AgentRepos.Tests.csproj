@@ -27,6 +27,7 @@
     <Compile Include="..\AgentRepos.App\Route.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Pages\AgentTexts.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Pages\RepoTable.cs" LinkBase="AppParts\Linked" />
+    <Compile Include="..\AgentRepos.App\TodoLines.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Platforms\Windows\Autostart.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Platforms\Windows\SingleInstance.cs" LinkBase="AppParts\Linked" />
     <Compile Include="..\AgentRepos.App\Platforms\Windows\StartCommand.cs" LinkBase="AppParts\Linked" />

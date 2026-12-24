@@ -65,6 +65,7 @@ function Tree($e, $depth, $pad = '') { "$pad$(Show $e)"; if ($depth -gt 0) { for
 foreach ($s in (Get-Content -Raw $Steps | ConvertFrom-Json)) {
   try {
     if ($s.wait) { Start-Sleep -Milliseconds $s.wait }
+    elseif ($s.window) { (Pattern $root ([System.Windows.Automation.WindowPattern])).SetWindowVisualState([System.Windows.Automation.WindowVisualState]::($s.window)); Start-Sleep -Milliseconds 1200; "window $($s.window)" }
     elseif ($s.size) { $k = [Win]::GetDpiForWindow($h) / 96; [void][Win]::SetWindowPos($h, 0, 0, 0, [int]($s.size[0] * $k), [int]($s.size[1] * $k), 0x416); Start-Sleep -Milliseconds 400 # 0x400: else the window makes itself smaller than the display
       $r = New-Object Win+RECT; [void][Win]::GetWindowRect($h, [ref]$r); $got = @([int](($r.R - $r.L) / $k), [int](($r.B - $r.T) / $k)); if ([Math]::Abs($got[0] - $s.size[0]) + [Math]::Abs($got[1] - $s.size[1]) -gt 4) { "The size is $($got -join 'x')" } }
     elseif ($s.click) { "click $($s.click | ConvertTo-Json -Compress): $(Press (Need $s.click))"; Start-Sleep -Milliseconds 250 }

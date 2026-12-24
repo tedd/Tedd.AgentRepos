@@ -157,11 +157,12 @@ public partial class ItemDialog : ContentView
     }
 
     /// <summary>The first local branch is the one with which all work is compared.</summary>
-    void MakeLocal(string branch)
+    async void MakeLocal(string branch)
     {
         if (_details is not { } d) return;
+        if (!await Window!.Page!.DisplayAlertAsync("Use " + branch + " as your local branch?", "Work that is in this branch does not count as open any more, also when " + (d.Repo.Snapshot.LocalBranches.FirstOrDefault() ?? "your main branch") + " does not have it. You can change this in Settings.", "Use it", "Cancel")) return;
         var now = d.Repo.Snapshot.LocalBranches;
-        Engine.UpdateRepo(d.Repo.Config.Id, r => r with { LocalBranches = [branch, .. now.Where(n => n != branch)] });
+        _ = SettingsPage.ChangeAsync(() => Engine.UpdateRepo(d.Repo.Config.Id, r => r with { LocalBranches = [branch, .. now.Where(n => n != branch)] }));
     }
 
     async void OpenFolder(string path)

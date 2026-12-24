@@ -10,6 +10,10 @@ static class Autostart
 
     public static string EntryOf(string exe) => "\"" + exe + "\" --tray";
 
+    /// <summary>Windows has its own switch for each entry (Settings, Apps, Startup). The app shows it but never changes it.</summary>
+    /// <param name="approved">The value of the entry below "StartupApproved". Null: the user never used the switch.</param>
+    public static bool IsOffInWindows(byte[]? approved) => approved is [var state, ..] && (state & 1) == 1;
+
     /// <summary>The entry points to an older copy of the exe, or it is gone.</summary>
     public static bool MustRepair(bool on, string? entry, string exe) => on && !string.Equals(entry, EntryOf(exe), StringComparison.OrdinalIgnoreCase);
 }

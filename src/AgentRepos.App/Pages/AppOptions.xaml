@@ -23,6 +23,7 @@
       <Border StyleClass="Card" Padding="14,8,14,12">
         <VerticalStackLayout>
           <VerticalStackLayout x:Name="AgentList" BindableLayout.ItemTemplate="{StaticResource AgentSetLine}" />
+          <Label Text="The app does not read the files of an agent that is off, and hides its chats. Branches and worktrees keep the icon of the agent that made them." StyleClass="Dim" Margin="0,8,0,0" />
           <Label Text="AgentRepos only reads the files of the agents. It does not read passwords or keys and sends nothing to a server." StyleClass="Dim" Margin="0,8,0,0" />
         </VerticalStackLayout>
       </Border>
@@ -53,6 +54,7 @@
           </Grid>
           <a:Check x:Name="CloseToTray" Text="Keep watching in the notification area when the window is closed" Toggled="OnCloseToTray" AutomationId="close-to-tray" />
           <a:Check x:Name="StartWithWindows" Text="Start with Windows" Toggled="OnStartWithWindows" AutomationId="start-with-windows" />
+          <Label x:Name="StartIsOff" Text="Switched off in Windows: Settings, Apps, Startup" StyleClass="Dim" Margin="28,-10,0,0" />
           <Label x:Name="NoStart" Text="Not possible for this copy of the app" StyleClass="Dim" Margin="28,-10,0,0" />
         </VerticalStackLayout>
       </Border>

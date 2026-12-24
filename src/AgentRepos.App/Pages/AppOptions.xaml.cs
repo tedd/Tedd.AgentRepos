@@ -68,6 +68,7 @@ public partial class AppOptions : ContentView
         Theme.SelectedIndex = Array.FindIndex(Themes, t => t.Key == S.Theme);
         CloseToTray.IsChecked = S.CloseToTray;
         StartWithWindows.IsChecked = S.StartWithWindows;
+        StartIsOff.IsVisible = S.StartWithWindows && Desktop.CanStartWithWindows && Desktop.IsAutostartOffInWindows;
 
         var volumes = Engine.MonitorStatus;
         Detection.Text = volumes.Count == 0 ? "Not started. It starts with the first monitored repository." : string.Join("\n", volumes.OrderBy(v => v.Volume, StringComparer.OrdinalIgnoreCase).Select(v => $"{v.Volume} {v.Method}{(v.Problem is null ? "" : ": " + v.Problem)}"));

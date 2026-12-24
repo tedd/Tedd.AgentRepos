@@ -25,7 +25,7 @@
     <!-- The rows and their title are one card: each row shows the sides and the lower line of a box that is higher than the row. -->
 
     <DataTemplate x:Key="RepoLine" x:DataType="p:RepoLine">
-      <Grid HeightRequest="53" IsClippedToBounds="True">
+      <Grid MinimumHeightRequest="53" IsClippedToBounds="True">
         <Border StyleClass="Card,RowBox" Margin="0,-10,0,0" Padding="0,10,0,0">
           <Border.StrokeShape><RoundRectangle CornerRadius="{Binding Data.Corners}" /></Border.StrokeShape>
           <a:Cells Padding="15,0">
@@ -61,7 +61,7 @@
     </DataTemplate>
 
     <DataTemplate x:Key="NoDataLine" x:DataType="p:NoDataLine">
-      <Grid HeightRequest="53" IsClippedToBounds="True">
+      <Grid MinimumHeightRequest="53" IsClippedToBounds="True">
         <Border StyleClass="Card,RowBox" Margin="0,-10,0,0" Padding="0,10,0,0">
           <Border.StrokeShape><RoundRectangle CornerRadius="{Binding Data.Corners}" /></Border.StrokeShape>
           <a:Cells Padding="15,0">
@@ -104,7 +104,7 @@
           <a:Tiles x:Name="Agents" />
           <FlexLayout x:Name="NoAgents" Wrap="Wrap" AlignItems="Center" IsVisible="False">
             <Label Text="All agents are off." StyleClass="Dim" VerticalOptions="Center" />
-            <a:IconButton Kind="Link" Text="Switch them on in Settings." Clicked="OnSettings" AutomationId="agents-on" />
+            <a:IconButton Kind="Link" Text="Switch them on in Settings." Clicked="OnAgentSettings" AutomationId="agents-on" />
           </FlexLayout>
 
           <VerticalStackLayout x:Name="Table">

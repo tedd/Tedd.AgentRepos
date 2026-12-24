@@ -39,8 +39,8 @@ public sealed record TodoFilter
             "uncommitted" => t.Kind is TodoKind.WorktreeUncommitted or TodoKind.MainUncommitted,
             // The same branches that the overview counts, also when the first problem of the item is another one
             "notmerged" => t.Kind is TodoKind.BranchUnpushed or TodoKind.BranchNotMerged || t is { Unmerged: true, Branch: not null },
-            "notpushed" => t.Kind is TodoKind.BranchUnpushed or TodoKind.LocalBranchUnpushed or TodoKind.SubmoduleUnpushed,
-            "nobranch" => t.Kind is TodoKind.DetachedCommits or TodoKind.DroppedCommits or TodoKind.HiddenSnapshot or TodoKind.Stash,
+            "notpushed" => t.Kind is TodoKind.BranchUnpushed or TodoKind.LocalBranchUnpushed or TodoKind.SubmoduleUnpushed || t.Unpushed,
+            "nobranch" => t.Kind is TodoKind.DetachedCommits or TodoKind.DroppedCommits or TodoKind.HiddenSnapshot or TodoKind.Stash || t.Loose,
             "unknown" => t.Kind is TodoKind.StatusUnknown or TodoKind.WorktreeUnreachable,
             "folders" => t.Kind == TodoKind.OrphanFolder, "main" => t.Kind == TodoKind.MainUncommitted, _ => true
         };

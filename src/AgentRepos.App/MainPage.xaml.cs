@@ -7,7 +7,7 @@ public sealed record SideRow(string Route, string? Icon, string Text, string? Co
     public bool HasCount => Wide && Count is not null;
     public bool HasDot => !Wide && Count is not null;
     public string? Hint => Wide ? Tip : Tip is null ? Text : Text + "\n" + Tip;
-    public double Height => HasIcon ? 34 : 29;
+    public double Height => (HasIcon ? 34 : 29) * Cells.TextScale;
     public override string ToString() => Text + (Tip is null ? "" : ", " + Tip) + (Selected ? ", open" : "");
 }
 public sealed class SideLine(SideRow r) : Line<SideRow>(r.Route, r);
@@ -41,6 +41,7 @@ public partial class MainPage : ContentPage
     {
         InitializeComponent();
         NavList.ItemsSource = _nav;
+        NavList.HeightRequest *= Cells.TextScale;
         RepoList.ItemsSource = _repos;
         BindableLayout.SetItemsSource(Foot, _foot);
         BindableLayout.SetItemsSource(Toasts, _toasts);
@@ -54,7 +55,8 @@ public partial class MainPage : ContentPage
         Ui.ItemChanged += () => Dispatcher.Later(ShowItem);
         Nav.Changed += OnRoute;
         Desktop.RouteRequested += Nav.Go;
-        Loaded += (_, _) => Keys.Attach(Root, OnEscape, () => Keys.GoTo(_open?.SearchField), Nav.Back);
+        Loaded += (_, _) => Keys.Attach(Root, OnEscape, () => { if (Ui.Item is null) Keys.GoTo(_open?.SearchField); }, Ui.Back);
+        Toasts.Loaded += (_, _) => Keys.WatchInside(Toasts, on => Ui.InMessages = on);
         SizeChanged += (_, _) => Fit();
         // The page of the command line or of a pop-up, else the overview.
         Nav.Go(Desktop.TakePendingRoute() ?? "");
@@ -63,13 +65,14 @@ public partial class MainPage : ContentPage
     void OnRoute()
     {
         var r = Nav.Current;
+        if (r["item"] is null) Ui.CloseItem(); // it belongs to the page before
         var name = r.Page is "todo" or "repo" or "chats" or "activity" or "settings" ? r.Page : "";
         if (!_screens.TryGetValue(name, out var next))
         {
             _screens[name] = next = name switch { "todo" => new TodoPage(), "repo" => new RepoPage(), "chats" => new ChatsPage(), "activity" => new ActivityPage(), "settings" => new SettingsPage(), _ => new OverviewPage() };
             Host.Children.Add(next);
         }
-        if (_open != next) { _open?.Leave(); _open = next; }
+        if (_open != next) { Keys.TurnPage(_open, next, Host, Overlay); _open?.Leave(); _open = next; }
         next.Open(r);
         ReadSide();
     }
@@ -112,7 +115,7 @@ public partial class MainPage : ContentPage
         {
             bool bad = x.r.Snapshot.State is not (RepoState.Ok or RepoState.NotScanned);
             var risk = x.Risk > 0 ? ItemText.Count(x.Risk, "item") + " at risk" : null;
-            return new SideLine(new("repo/" + x.r.Config.Id, null, x.r.Config.DisplayName, x.Risk > 0 ? "" + x.Risk : null, Unreadable: bad, Selected: page == "repo" && Nav.Current.Id == x.r.Config.Id,
+            return new SideLine(new("repo/" + x.r.Config.Id, null, x.r.Config.DisplayName, x.Risk > 0 ? "" + x.Risk : null, BadgeKind.Critical, Unreadable: bad, Selected: page == "repo" && Nav.Current.Id == x.r.Config.Id,
                 Tip: bad ? "This repository cannot be read. Open it for the reason." + (risk is null ? "" : "\n" + risk + " at the last read") : risk));
         })]);
 
@@ -134,7 +137,16 @@ public partial class MainPage : ContentPage
 
     // ---------- messages ----------
 
-    void ReadMessages() => _toasts.Set([.. Ui.Messages.Select(m => new ToastLine(m.Id, new(m.Notice.Title, m.Notice.Text, m.Notice.Agent, m.Notice.Route)))]);
+    int _announced;
+
+    void ReadMessages()
+    {
+        var all = Ui.Messages;
+        _toasts.Set([.. all.Select(m => new ToastLine(m.Id, new(m.Notice.Title, m.Notice.Text, m.Notice.Agent, m.Notice.Route)))]);
+        // A screen reader does not find a message that comes without a click.
+        foreach (var m in all.Where(m => m.Id > _announced)) SemanticScreenReader.Announce(m.Notice.Title + ". " + m.Notice.Text);
+        if (all.Count > 0) _announced = Math.Max(_announced, all[^1].Id);
+    }
 
     static void OnToast(object? sender, EventArgs e)
     {

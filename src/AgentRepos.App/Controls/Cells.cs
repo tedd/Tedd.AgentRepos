@@ -20,12 +20,15 @@ public sealed class Cells : Layout
     public static void SetFrom(BindableObject b, double v) => b.SetValue(FromProperty, v);
     public double Spacing { get => (double)GetValue(SpacingProperty); set => SetValue(SpacingProperty, value); }
 
+    /// <summary>"Text size" in the accessibility settings of Windows: 1 to 2.25. The texts grow with it, so the columns do too.</summary>
+    public static double TextScale { get; } = Math.Max(1, new Windows.UI.ViewManagement.UISettings().TextScaleFactor);
+
     static void OnCellChanged(BindableObject b, object _, object __) => ((b as Element)?.Parent as Cells)?.InvalidateMeasure();
 
     protected override void OnSizeAllocated(double width, double height)
     {
         base.OnSizeAllocated(width, height);
-        foreach (var c in Children) if (c is View v && GetFrom(v) is > 0 and var from) v.IsVisible = width >= from;
+        foreach (var c in Children) if (c is View v && GetFrom(v) is > 0 and var from) v.IsVisible = width >= from * TextScale;
     }
 
     protected override ILayoutManager CreateLayoutManager() => new Manager(this);
@@ -46,8 +49,9 @@ public sealed class Cells : Layout
                 n++;
                 var size = GetSize((BindableObject)row[i]);
                 if (size.IsStar) { shares += size.Value; continue; }
-                var s = row[i].Measure(size.IsAuto ? double.PositiveInfinity : size.Value, heightConstraint);
-                used += _widths[i] = size.IsAuto ? s.Width : size.Value;
+                double fix = size.Value * TextScale;
+                var s = row[i].Measure(size.IsAuto ? double.PositiveInfinity : fix, heightConstraint);
+                used += _widths[i] = size.IsAuto ? s.Width : fix;
                 height = Math.Max(height, s.Height);
             }
             used += pad.HorizontalThickness + row.Spacing * Math.Max(0, n - 1);

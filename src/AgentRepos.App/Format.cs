@@ -71,7 +71,8 @@ static class Format
     public static string DroppedTitle(int commits, string how = "removed by a reset or rebase") => ItemText.Count(Math.Max(1, commits), "commit") + " " + how;
     public static string Dropped(int commits) => commits < 2 ? "No branch, remote or tag has it. Git can delete it after some weeks." : "No branch, remote or tag has them. Git can delete them after some weeks.";
 
-    public static string Guessed(string branch) => $"AgentRepos took {branch} as your local branch. Select yours.";
+    /// <param name="set">The names in the setting. None of them is a branch now.</param>
+    public static string Guessed(string branch, IReadOnlyList<string>? set = null) => (set is not { Count: > 0 } ? "" : set.Count == 1 ? $"The branch {set[0]} does not exist. " : $"The branches {ItemText.Join(set)} do not exist. ") + $"AgentRepos took {branch} as your local branch. Select yours.";
 
     /// <summary>What is known about the copy on the server. The app never asks the server.</summary>
     public static string RemoteCopy(BranchInfo b) => (b.RemoteCopyAt is { } at ? $"A fetch or push last wrote the remote copy on {Date(at)}." : "The commits were pushed or fetched.") + " AgentRepos does not know if the server still has them.";

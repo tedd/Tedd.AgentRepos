@@ -24,6 +24,14 @@ public class RepoSetRowTests
     }
 
     [Fact]
+    public void A_guess_says_which_branch_of_the_setting_does_not_exist()
+    {
+        Assert.Equal("AgentRepos took x as your local branch. Select yours.", Format.Guessed("x", []));
+        Assert.Equal("The branch develop does not exist. AgentRepos took x as your local branch. Select yours.", Format.Guessed("x", ["develop"]));
+        Assert.StartsWith("The branches a and b do not exist.", Format.Guessed("x", ["a", "b"]));
+    }
+
+    [Fact]
     public void Names_only_branches_that_do_not_exist()
     {
         // "a" exists, but the snapshot was read with the setting from before.

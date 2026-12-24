@@ -84,7 +84,7 @@ public static class TreeText
     public static Mark Commits(TreeNode n, bool words) => n switch
     {
         { Branch: { Merge: MergeState.Checking } } => Fit(new("checking", "clock", BadgeKind.Plain, "AgentRepos looks for squash and rebase merges."), words),
-        { Branch: { HasOpenWork: true } b } => Number(b.Ahead, "commit", null, BadgeKind.Strong, null, words),
+        { Branch: { HasOpenWork: true, Ahead: > 0 } b } => Number(b.Ahead, "commit", null, BadgeKind.Strong, null, words),
         { Worktree: { UniqueCommits: > 0 } w } => Number(w.UniqueCommits, "commit", "commit", BadgeKind.Critical, "These commits are on no branch. Git deletes them some time after the worktree is removed.", words),
         _ => Mark.None
     };
@@ -133,9 +133,8 @@ public static class TreeText
 
     // ---------- tooltips ----------
 
-    public static string AgentTip(TreeNode n)
+    public static string AgentTip(ItemAttribution a)
     {
-        var a = n.Attribution;
         var l = new List<string> { a.Creator is null && a.Contributors.Count > 0 ? "Creator not known" : ItemText.Creator(a) };
         if (a.Creator?.At is { } at) l.Add(Format.Date(at));
         if (a.Creator?.ConversationTitle is { } t) l.Add("Chat: " + t);
@@ -178,6 +177,7 @@ public static class TreeText
         TreeGroup.DetachedWorktrees => ("Worktrees without a branch", "Folders of the repository in which no branch is checked out"),
         TreeGroup.MissingFolders => ("Worktree folders that cannot be read", "Git lists these worktrees, but AgentRepos cannot read their folders"),
         TreeGroup.Stashes => ("Stashes", "Changes that were put aside with 'git stash'"),
+        TreeGroup.LeftFolders => ("Folders that git does not list any more", "The folder of a worktree stayed after git removed the worktree from its list. Git tools do not show the files in it."),
         TreeGroup.HiddenSnapshots => ("Hidden snapshots", "Commits that Codex saved outside of all branches. Normal git tools do not show them."),
         _ => ("Merged", "The work of these branches is in your local branches, or they have no commits. No uncommitted files are known.")
     };

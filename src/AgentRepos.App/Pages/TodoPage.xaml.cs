@@ -8,6 +8,7 @@ public partial class TodoPage : Screen
     readonly HashSet<string> _marking = [];
     TodoFilter _filter = new();
     TodoList? _shown;
+    List<string> _repoNames = [];
     /// <summary>The page writes into its own fields. That is no choice of the user.</summary>
     bool _own;
 
@@ -47,7 +48,7 @@ public partial class TodoPage : Screen
         Refresh();
     }
 
-    void OnRepo(object? sender, EventArgs e) => Use(_filter with { Repo = RepoBox.SelectedIndex > 0 ? _shown!.Repos[RepoBox.SelectedIndex - 1].Name : "" });
+    void OnRepo(object? sender, EventArgs e) => Use(_filter with { Repo = RepoBox.SelectedIndex > 0 ? _repoNames[RepoBox.SelectedIndex - 1] : "" });
     void OnKind(object? sender, EventArgs e) => Use(_filter with { Kind = KindBox.SelectedIndex < 0 ? "" : TodoFilter.Kinds[KindBox.SelectedIndex].Key });
     void OnText(object? sender, TextChangedEventArgs e) => Use(_filter with { Text = e.NewTextValue ?? "" });
     void OnClosed(object? sender, bool on) => Use(_filter with { Closed = on });
@@ -72,6 +73,7 @@ public partial class TodoPage : Screen
     void ShowRepos(List<(string Name, int Count)> repos)
     {
         if (RepoBox.IsOpen) return;
+        _repoNames = [.. repos.Select(r => r.Name)];
         var texts = repos.Select(r => $"{r.Name} ({Format.Number(r.Count)})").Prepend("All repositories").ToList();
         if (RepoBox.ItemsSource is not List<string> old || !old.SequenceEqual(texts)) RepoBox.ItemsSource = texts;
         RepoBox.SelectedIndex = _filter.Repo.Length == 0 ? 0 : repos.FindIndex(r => r.Name == _filter.Repo) + 1;
@@ -85,7 +87,7 @@ public partial class TodoPage : Screen
             if (opens) _open.Add(l.Key);
             Refresh();
             // At the lower end of the window the user would see no effect.
-            if (opens) Rows.ScrollTo(_lines.ToList().FindIndex(x => x.Key == l.Key) + 1, animate: false);
+            if (opens) Rows.ShowLine(_lines.ToList().FindIndex(x => x.Key == l.Key) + 1);
         }
         if (l is not TodoLine || !_shown!.Items.TryGetValue(l.Key, out var items)) return;
         var t = items[0];

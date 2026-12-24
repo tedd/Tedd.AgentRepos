@@ -70,6 +70,15 @@ public class TodoListTests
     [Fact]
     public void A_branch_with_uncommitted_files_too_is_a_branch() => Assert.True(new TodoFilter { Kind = "notmerged" }.Fits(Item("a", TodoKind.WorktreeUncommitted, unmerged: true)));
 
+    [Fact]
+    public void Commits_that_the_text_names_too_count_for_the_filter()
+    {
+        var files = Item("a", TodoKind.WorktreeUncommitted);
+        Assert.False(new TodoFilter { Kind = "notpushed" }.Fits(files) || new TodoFilter { Kind = "nobranch" }.Fits(files));
+        Assert.True(new TodoFilter { Kind = "notpushed" }.Fits(files with { Unpushed = true }));
+        Assert.True(new TodoFilter { Kind = "nobranch" }.Fits(files with { Loose = true }));
+    }
+
     [Theory]
     [InlineData("", "", "", true)]
     [InlineData("Shop", "codex,claude", "FEAT", true)]

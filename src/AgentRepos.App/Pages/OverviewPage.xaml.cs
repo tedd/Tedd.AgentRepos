@@ -9,7 +9,7 @@ public sealed class TileLine(string key, TileRow r) : Line<TileRow>(key, r);
 
 /// <param name="IsLast">The last row has the round corners of the table.</param>
 /// <param name="OldTip">The last read failed, and these are the numbers from before. Or it was not complete.</param>
-/// <param name="GuessedTip">Set when nobody selected the local branch.</param>
+/// <param name="GuessedTip">Set when the app guessed the local branch.</param>
 public sealed record RepoRow(string Name, string Path, bool IsLast, string? Old, string? OldTip, string Branch, string? GuessedTip, string Branches, string Worktrees, int Files, int Unknown, string DirtyTip, string Open, int UnpushedCount, EqualList<AgentMark> Agents, string Last, string LastTip)
 {
     public CornerRadius Corners => new(0, 0, IsLast ? 8 : 0, IsLast ? 8 : 0);
@@ -111,10 +111,10 @@ public partial class OverviewPage : Screen
     {
         var (c, s) = (r.View.Config, r.View.Snapshot);
         if (!Format.HasData(s)) return new NoDataLine(c.Id, new(c.DisplayName, s.Path, last, s.State == RepoState.NotScanned ? null : RepoTable.StateText(s)));
-        var guess = s.LocalBranchGuessed && c.LocalBranches.Count == 0 ? s.LocalBranches.FirstOrDefault() : null;
+        var guess = s.LocalBranchGuessed ? s.LocalBranches.FirstOrDefault() : null;
         return new RepoLine(c.Id, new(c.DisplayName, s.Path, last,
             s.State == RepoState.Error ? "last read failed" : s.Error is null ? null : "last read not complete", s.State == RepoState.Error ? "The last read failed. You see the state from before.\n" + s.Error : s.Error,
-            s.LocalBranches.FirstOrDefault() ?? "none", guess is null ? null : Format.Guessed(guess), Format.Number(r.Branches), Format.Number(r.Worktrees), r.Files, r.Unknown, r.DirtyTip,
+            s.LocalBranches.FirstOrDefault() ?? "none", guess is null ? null : Format.Guessed(guess, c.LocalBranches), Format.Number(r.Branches), Format.Number(r.Worktrees), r.Files, r.Unknown, r.DirtyTip,
             Format.Number(r.Open), r.Unpushed, r.Agents, r.Last is null ? "" : Format.Ago(r.Last), Format.Date(r.Last)));
     }
 
@@ -122,6 +122,7 @@ public partial class OverviewPage : Screen
 
     void OnRefresh(object? sender, EventArgs e) => Engine.RefreshAll();
     void OnSettings(object? sender, EventArgs e) => Nav.Go("settings");
+    void OnAgentSettings(object? sender, EventArgs e) => Nav.Go("settings?part=app");
     void OnTile(object? sender, EventArgs e) => Nav.Go(((TileLine)((BindableObject)sender!).BindingContext).Data.Route);
     void OnLine(Line l) => Nav.Go("repo/" + l.Key);
     void OnSearch(object? sender, TextChangedEventArgs e) => ShowRepos();

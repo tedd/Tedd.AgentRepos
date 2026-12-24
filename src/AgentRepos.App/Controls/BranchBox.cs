@@ -61,6 +61,7 @@ sealed class BranchBoxHandler() : ViewHandler<BranchBox, WC.AutoSuggestBox>(Map)
         b.GotFocus += OnFocus;
         b.LostFocus += OnLeave;
         b.KeyDown += OnKey;
+        Desktop.VisibilityChanged += OnHide;
         _closed = b.RegisterPropertyChangedCallback(WC.AutoSuggestBox.IsSuggestionListOpenProperty, OnList);
     }
 
@@ -72,6 +73,7 @@ sealed class BranchBoxHandler() : ViewHandler<BranchBox, WC.AutoSuggestBox>(Map)
         b.GotFocus -= OnFocus;
         b.LostFocus -= OnLeave;
         b.KeyDown -= OnKey;
+        Desktop.VisibilityChanged -= OnHide;
         b.UnregisterPropertyChangedCallback(WC.AutoSuggestBox.IsSuggestionListOpenProperty, _closed);
         base.DisconnectHandler(b);
     }
@@ -124,6 +126,9 @@ sealed class BranchBoxHandler() : ViewHandler<BranchBox, WC.AutoSuggestBox>(Map)
         _focused = false;
         Commit();
     }
+
+    /// <summary>The window closes to the notification area, and the field keeps the focus.</summary>
+    void OnHide() { if (_focused && !Desktop.IsVisible) Commit(); }
 
     void OnKey(object sender, W.Input.KeyRoutedEventArgs e)
     {

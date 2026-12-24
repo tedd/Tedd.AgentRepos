@@ -28,7 +28,6 @@ public sealed class AgentPicker : HorizontalStackLayout
         {
             var b = new IconButton { Kind = ButtonKind.Quiet, WidthRequest = 30, HeightRequest = 30, AutomationId = "agent-" + a };
             var i = new AgentIcon { Agent = a, InputTransparent = true, HorizontalOptions = LayoutOptions.Center };
-            ToolTipProperties.SetText(b, "Show only " + AgentIds.DisplayName(a));
             b.Clicked += (_, _) => Toggle(a);
             _parts[a] = (b, i);
             Children.Add(new Grid { b, i });
@@ -51,6 +50,8 @@ public sealed class AgentPicker : HorizontalStackLayout
         {
             bool on = _selected.Count == 0 || _selected.Contains(a);
             i.Opacity = on ? 1 : 0.35;
+            var name = AgentIds.DisplayName(a);
+            ToolTipProperties.SetText(b, _selected.Count == 0 ? "Show only " + name : !on ? "Show " + name + " too" : _selected.Count == 1 ? "Show all agents" : "Hide " + name);
             SemanticProperties.SetDescription(b, AgentIds.DisplayName(a) + (on ? ", shown" : ", not shown"));
         }
     }

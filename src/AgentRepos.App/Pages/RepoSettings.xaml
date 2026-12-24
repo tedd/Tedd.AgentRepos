@@ -27,7 +27,7 @@
             <a:IconButton Kind="Link" Text="{Binding Data.NotMerged}" IsVisible="{Binding Data.HasWork}" Clicked="OnOpenRepo" ToolTipProperties.Text="{Binding Data.NotMergedTip}" SemanticProperties.Description="{Binding Data.OpenName}" HorizontalOptions="End" VerticalOptions="Center" Margin="0,0,-4,0" />
             <Label Text="{Binding Data.NotMerged}" IsVisible="{Binding Data.NoWork}" StyleClass="Faint,Num" VerticalOptions="Center" />
           </Grid>
-          <a:IconButton a:Cells.Size="30" Kind="Quiet" Icon="trash" Clicked="OnRemove" ToolTipProperties.Text="Remove from the list&#10;The files stay as they are." SemanticProperties.Description="{Binding Data.RemoveName}" VerticalOptions="Center" />
+          <a:IconButton a:Cells.Size="30" Kind="Quiet" Icon="trash" Clicked="OnRemove" ToolTipProperties.Text="Remove from the list&#10;The files stay. AgentRepos forgets this repository." SemanticProperties.Description="{Binding Data.RemoveName}" VerticalOptions="Center" />
         </a:Cells>
         <BoxView StyleClass="Hair" />
       </Grid>

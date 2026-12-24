@@ -143,6 +143,8 @@ static class ItemLines
 
         if (d.Reading) Add("reading", "Info", "clock", null, "AgentRepos reads this repository now. This state can be old.");
         if (MainRisk(d) is { } main) Add("main", main.Tone, "alert", main.Title, main.Text);
+        if (w is { Dirty: true, IsMain: true, Work: { } own }) Add("files", "Warning", "alert", ItemText.Count(own.Total, "file") + (own.Total == 1 ? " is" : " are") + " not committed", "Discarding the changes destroys " + (own.Total == 1 ? "it." : "them."));
+        if (d.Stash is not null) Add("stash", "Warning", "alert", "Only this computer has this stash", "Dropping it is final.");
         if (b?.DroppedTip is not null) Add("dropped", "Critical", "alert", Format.DroppedTitle(b.DroppedCommits), Format.Dropped(b.DroppedCommits));
         if (w?.DroppedTip is not null) Add("left", "Critical", "alert", Format.DroppedTitle(w.DroppedCommits, "left behind"), (w.IsMain ? "The main folder" : "This worktree") + " was on them and moved away. " + Format.Dropped(w.DroppedCommits));
         if (w is { ModuleWork.Count: > 0 }) Add("modules", "Critical", "alert", "Work in a submodule is only on this computer",
@@ -157,15 +159,19 @@ static class ItemLines
     static (string Tone, string Title, string Text)? MainRisk(ItemDetails d)
     {
         var (b, w) = (d.Branch, d.Worktree);
-        var into = Local(d) ?? "a local branch";
+        var into = b?.ComparedWith ?? Local(d) ?? "a local branch";
         int local = b is { HasOpenWork: true } ? ItemText.OwnUnpushed(b) : 0;
         if (w is { Dirty: true, IsMain: false, Work: { } work })
+        {
+            int loose = w.Branch is null ? w.UniqueCommits : 0;
             return ("Critical", ItemText.Count(work.Total, "file") + (work.Total == 1 ? " is" : " are") + " not committed",
                 (b?.IsMerged == true ? "The branch is merged, but these changes are not part of it. " : "") + "Only this folder has them. When the folder is deleted, git cannot restore them."
-                + (local > 0 ? $" The branch also has {ItemText.Count(local, "commit")} that {(local == 1 ? "is" : "are")} only on this computer." : ""));
+                + (local > 0 ? $" The branch also has {ItemText.Count(local, "commit")} that {(local == 1 ? "is" : "are")} only on this computer." : "")
+                + (loose > 0 ? $" It also has {ItemText.Count(loose, "commit")} that {(loose == 1 ? "is" : "are")} on no branch." : ""));
+        }
         if (w is { UniqueCommits: > 0, Branch: null }) return ("Critical", ItemText.Count(w.UniqueCommits, "commit") + " on no branch", "Git deletes them some time after this worktree is removed or another commit is checked out.");
         if (d.Hidden is not null) return ("Critical", "This work is on no branch", "Codex saved it before it changed the repository. Normal git tools do not show it.");
-        if (local > 0) return ("Critical", ItemText.Count(local, "commit") + " only on this computer", "The branch is not merged into " + into + " and " + (local == b!.Ahead ? "is not pushed." : "is pushed only in part."));
+        if (local > 0) return ("Critical", ItemText.Count(local, "commit") + " only on this computer", "The branch is not merged into " + into + " and " + (b!.Ahead == 0 ? "has commits that no remote has." : local == b.Ahead ? "is not pushed." : "is pushed only in part."));
         if (b is { HasOpenWork: true, Merge: not MergeState.Checking }) return ("Warning", "Not merged into " + into, "All commits are pushed. " + Format.RemoteCopy(b));
         if (b is { IsLocalBranch: true, Unpushed: > 0 }) return ("Warning", ItemText.Count(b.Unpushed, "commit") + " not pushed", "Only this computer has " + (b.Unpushed == 1 ? "it." : "them.") + (b.MovedAt is null ? "" : " The branch changed last on " + Format.Date(b.MovedAt) + "."));
         return null;
@@ -195,14 +201,14 @@ static class ItemLines
         {
             Add("Branch", new FactRow((b.IsLocalBranch ? "Your local branch. Other work is compared with it." : ItemText.BranchState(b, Local(d))) + (b.MergedCommit is null ? "" : " in commit"), b.MergedCommit?[..Math.Min(9, b.MergedCommit.Length)])
             {
-                First = b is { IsLocalBranch: false, HasOpenWork: true } ? new(FactAction.MakeLocal, b.Name, "This is my own main branch",
+                First = b is { IsLocalBranch: false, HasOpenWork: true } ? new(FactAction.MakeLocal, b.Name, "Use as a local branch",
                     Tip: "Use as a local branch\nFor your own main branch, for example 'dev'. Other work is then compared with it too. You can change this in Settings.") : null
             });
             if (!b.IsLocalBranch) Add("Branch created", new FactRow(Format.Date(b.CreatedAt), Dim: "(" + Format.DateSourceText(b.CreatedSource) + ")" + (b.CreatedFrom is null ? "" : ", from " + b.CreatedFrom)));
             if (b.FormerNames.Count > 0) Add("Earlier names", new FactRow(string.Join(", ", b.FormerNames)));
             Add("Last commit", new(Format.Date(b.TipDate), Dim: b.TipAuthor.Length > 0 ? "by " + b.TipAuthor : null), b.TipSubject.Length > 0 ? new(b.TipSubject) : null);
-            Add("Remote", new(b.Upstream is null ? "No remote branch is set" : b.UpstreamGone ? b.Upstream + " was deleted on the server" : b.Upstream), b is { UpstreamGone: false, RemoteCopyAt: not null } ? new(Dim: Format.RemoteCopy(b)) : null);
-            if (b.HasOpenWork) Add("Compared", new FactRow($"{ItemText.Count(b.Ahead, "commit")} ahead of {Local(d) ?? "the local branch"}, {Format.Number(b.Behind)} behind"));
+            Add("Remote", new(b.Upstream is null ? "No remote branch is set" : b.UpstreamGone ? b.Upstream + " is not here. It was deleted on the server, or it was never pushed." : b.Upstream), b is { UpstreamGone: false, RemoteCopyAt: not null } ? new(Dim: Format.RemoteCopy(b)) : null);
+            if (b is { HasOpenWork: true, Ahead: > 0 }) Add("Compared", new FactRow($"{ItemText.Count(b.Ahead, "commit")} ahead of {b.ComparedWith ?? Local(d) ?? "the local branch"}, {Format.Number(b.Behind)} behind"));
         }
         if (w is not null)
         {
@@ -226,7 +232,7 @@ static class ItemLines
         return l;
     }
 
-    static FactRow Work(Contributor c) => new(ItemText.Contribution(c) + (c.ConversationId is null ? "" : c.Commits + c.Edits > 0 ? " in" : ":"), Dim: c.Last is null ? null : "last " + Format.Ago(c.Last))
+    static FactRow Work(Contributor c) => new(ItemText.Contribution(c) + (c.ConversationId is null ? "" : c.Commits + c.Edits > 0 ? " in" : ":"), Dim: c.Last is null ? null : "(last: " + Format.Ago(c.Last) + ")")
     { Agent = c.Agent, Chat = c.ConversationId is null ? null : c.ConversationTitle ?? "a chat without a title", ChatId = c.ConversationId ?? 0 };
 
     static FactRow Ignored(WorkingState w)

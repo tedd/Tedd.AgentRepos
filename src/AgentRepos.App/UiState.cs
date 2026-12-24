@@ -20,6 +20,8 @@ public sealed class UiState
     public bool ShowAllBranches { get; set; }
     public HashSet<string> OpenNodes { get; } = [];
     public bool ShowTools { get; set; }
+    /// <summary>The mouse or the keyboard is in the messages, so none of them goes away by itself.</summary>
+    public bool InMessages { get; set; }
 
     public UiState(TrackerEngine engine)
     {
@@ -52,6 +54,9 @@ public sealed class UiState
     /// <summary>What stays unknown until the user does something. A read or a check that ends by itself is not a part of it.</summary>
     public string? Gap => (Coverage with { Reading = 0, Checking = 0 }).Text;
 
+    /// <summary>"Back" closes the open item first.</summary>
+    public void Back() { if (Item is null) Nav.Back(); else CloseItem(); }
+
     public void CloseItem()
     {
         if (Item is null) return;
@@ -75,7 +80,12 @@ public sealed class UiState
         int id = Interlocked.Increment(ref _nextId);
         lock (_lock) { _messages.Add(new(id, n)); if (_messages.Count > 4) _messages.RemoveAt(0); }
         Changed?.Invoke();
-        _ = Task.Delay(TimeSpan.FromSeconds(20)).ContinueWith(_ => Dismiss(id), TaskScheduler.Default);
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(20));
+            while (InMessages) await Task.Delay(TimeSpan.FromSeconds(5));
+            Dismiss(id);
+        });
     }
 
     /// <summary>Opens a folder, or shows a file, in Explorer. The path can be gone since the last scan. Then a message in the window says so.</summary>
@@ -93,7 +103,12 @@ public sealed class UiState
 
     public void Dismiss(int id)
     {
-        lock (_lock) if (_messages.RemoveAll(m => m.Id == id) == 0) return;
+        lock (_lock)
+        {
+            if (_messages.RemoveAll(m => m.Id == id) == 0) return;
+            // The message that had the mouse is gone, and Windows does not always tell that the mouse left it.
+            if (_messages.Count == 0) InMessages = false;
+        }
         Changed?.Invoke();
     }
 }

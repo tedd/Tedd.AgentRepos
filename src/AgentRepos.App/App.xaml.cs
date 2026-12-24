@@ -19,7 +19,7 @@ public partial class App : Application
         {
             var back = new IconButton { Icon = "back", Kind = ButtonKind.Quiet, AutomationId = "back", Margin = new(6, 0, 0, 0), VerticalOptions = LayoutOptions.Center, IsEnabled = false };
             ToolTipProperties.SetText(back, "Back (Alt + Left)");
-            back.Clicked += (_, _) => Nav.Back();
+            back.Clicked += (_, _) => MauiProgram.Ui!.Back();
             Nav.Changed += () => back.IsEnabled = Nav.CanGoBack;
             bar.LeadingContent = back;
         }

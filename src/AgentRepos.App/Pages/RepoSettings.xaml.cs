@@ -52,7 +52,7 @@ public partial class RepoSettings : ContentView
         InitializeComponent();
         Rows.ItemsSource = _lines;
         FindRows.ItemsSource = _findLines;
-        Loaded += (_, _) => Keys.Attach(FindPart, EndFind, () => { }, Nav.Back);
+        Loaded += (_, _) => Keys.Attach(FindPart, EndFind, () => { }, MauiProgram.Ui!.Back);
     }
 
     public VisualElement? SearchField => Filter.IsVisible ? Filter : null;
@@ -138,6 +138,9 @@ public partial class RepoSettings : ContentView
     async void OnMonitorAll(object? sender, bool on)
     {
         var ids = _shown.Select(r => r.Id).ToHashSet();
+        int before = _shown.Count(r => r.Monitored);
+        // The next click cannot bring a selection back.
+        if (before > 0 && before < ids.Count && !await Window!.Page!.DisplayAlertAsync("Monitor all " + ids.Count + "?", ItemText.Count(ids.Count - before, "repository", "repositories") + " that you switched off will be on again.", "Monitor all", "Cancel")) { Refresh(); return; }
         await ChangeAsync(() => Engine.Settings.Update(s => s with { Repos = [.. s.Repos.Select(r => r.Monitored == on || !ids.Contains(r.Id) ? r : r with { Monitored = on })] }));
     }
 
@@ -148,7 +151,7 @@ public partial class RepoSettings : ContentView
     async void OnRemove(object? sender, EventArgs e)
     {
         var row = RowOf(sender);
-        if (!await Window!.Page!.DisplayAlertAsync("Remove " + row.Name + " from the list?", "Only the list changes. The files stay.", "Remove", "Cancel")) return;
+        if (!await Window!.Page!.DisplayAlertAsync("Remove " + row.Name + " from the list?", "The files stay. AgentRepos deletes what it stored about this repository: items marked as done or snoozed, the activity and the local branches. To stop only the watching, switch off Monitor.", "Remove", "Cancel")) return;
         // The row with the focus goes away, so the focus goes to the same button of another row first.
         Keys.ToNextRow(Rows);
         await ChangeAsync(() => Engine.RemoveRepo(row.Id));
@@ -183,7 +186,7 @@ public partial class RepoSettings : ContentView
 
     async void OnAdd(object? sender, EventArgs e) { if (await Desktop.PickFolderAsync() is { } p) await AddAsync([p]); }
 
-    void OnToFound(object? sender, EventArgs e) => Rows.ScrollTo(_lines.TakeWhile(l => l is not FoundLine).Count(), position: ScrollToPosition.Start);
+    void OnToFound(object? sender, EventArgs e) => Rows.ShowLine(_lines.TakeWhile(l => l is not FoundLine).Count(), ScrollToPosition.Start);
 
     async void OnAddPicked(object? sender, EventArgs e)
     {

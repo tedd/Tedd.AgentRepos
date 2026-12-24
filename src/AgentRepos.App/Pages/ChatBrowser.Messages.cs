@@ -28,7 +28,7 @@ public partial class ChatBrowser
     int _from, _count, _opens, _opensAtForget;
     /// <summary>The part of <see cref="_msgs"/> that has controls, and the message from which this part grows.</summary>
     int _top, _end, _near;
-    long? _hit;
+    long? _hit, _at;
     string _words = "";
     bool _tools, _paging, _filling;
     /// <summary>The messages that the user sees first are not made yet.</summary>
@@ -67,7 +67,7 @@ public partial class ChatBrowser
 
     // ---------- open ----------
 
-    async Task OpenChatAsync(long id, long? hit)
+    async Task OpenChatAsync(long id, long? hit, long? at = null)
     {
         int mine = ++_opens;
         bool tools = _tools = Ui.ShowTools;
@@ -76,12 +76,18 @@ public partial class ChatBrowser
         {
             int n = index.CountMessages(id, tools);
             // At a hit: some messages before it. Else the end, as in a chat program.
-            int start = hit is { } m ? Math.Max(0, index.GetMessagePosition(m, tools) - 12) : Math.Max(0, n - Page);
+            int start = (hit ?? at) is { } m ? Math.Max(0, index.GetMessagePosition(m, tools) - 12) : Math.Max(0, n - Page);
             return (index.GetConversation(id), n, start, index.GetMessages(id, tools, start, Page).Select(m => Load(m, m.Id == hit)).ToList());
         });
         // The user can select another chat during the read.
         if (mine != _opens) return;
-        ShowChat(chat, count, from, msgs, hit);
+        if (hit is not null && msgs.All(m => m.Row.Id != hit))
+        {
+            await OpenChatAsync(id, null);
+            _ = SearchAsync(TimeSpan.Zero);
+            return;
+        }
+        ShowChat(chat, count, from, msgs, hit, at);
         if (chat is not null) ChatOpened?.Invoke(id);
     }
 
@@ -94,7 +100,7 @@ public partial class ChatBrowser
         return new(MessageParts.From(text[..(line > StartOfLong / 2 ? line : StartOfLong)]), true);
     }
 
-    void ShowChat(ConversationRow? chat, int count, int from, List<Message> msgs, long? hit)
+    void ShowChat(ConversationRow? chat, int count, int from, List<Message> msgs, long? hit, long? at = null)
     {
         if (chat is null) _opensAtForget = ++_opens;
         _chat = chat;
@@ -105,7 +111,10 @@ public partial class ChatBrowser
         _full.Clear();
         _msgs.Clear();
         _msgs.AddRange(msgs);
-        _near = hit is null ? _msgs.Count : Math.Max(0, _msgs.FindIndex(m => m.Row.Id == hit));
+        _at = hit ?? at;
+        int near = _at is null ? -1 : _msgs.FindIndex(m => m.Row.Id == _at);
+        if (near < 0) _at = null;
+        _near = near < 0 ? _msgs.Count : near;
         _top = _end = _near;
         _first = msgs.Count > 0;
         _shown.Clear();
@@ -155,7 +164,17 @@ public partial class ChatBrowser
     {
         if (_own) return;
         Ui.ShowTools = e.Value;
-        if (_chat is not null) _ = OpenChatAsync(_chat.Id, _hit);
+        if (_chat is not null) _ = OpenChatAsync(_chat.Id, _hit, MessageInMiddle());
+    }
+
+    /// <summary>Null at the end of the chat, so that it stays at its end.</summary>
+    long? MessageInMiddle()
+    {
+        if (Viewer is not { } v || v.VerticalOffset >= v.ScrollableHeight - 1) return null;
+        double y = v.VerticalOffset + v.ViewportHeight / 2;
+        for (int i = _shown.Count - 1; i >= 0; i--)
+            if (_shown[i] is MessageLine l && TopOf((W.UIElement)((View)Messages.Children[i]).Handler!.PlatformView!) <= y) return l.Id;
+        return null;
     }
 
     void OnFile(object? sender, EventArgs e) { if (_chat?.SourcePath is { } path) _ = Ui.OpenPathAsync(path); }
@@ -213,12 +232,12 @@ public partial class ChatBrowser
         if (view.ViewportHeight <= 0) return; // the change of the size starts this again
         do MakePart(); while (MoreToMake && !IsFull(view));
         _first = false;
-        double to = Math.Clamp(_hit is null ? view.ScrollableHeight : MiddleOfHit() - view.ViewportHeight / 2, 0, view.ScrollableHeight);
+        double to = Math.Clamp(_at is null ? view.ScrollableHeight : MiddleOfHit() - view.ViewportHeight / 2, 0, view.ScrollableHeight);
         view.ChangeView(null, to, null, true);
         _settled = SettledAsync(view, to);
     }
 
-    bool IsFull(WC.ScrollViewer v) => _hit is null ? v.ExtentHeight >= v.ViewportHeight
+    bool IsFull(WC.ScrollViewer v) => _at is null ? v.ExtentHeight >= v.ViewportHeight
         : MiddleOfHit() is var y && (y >= v.ViewportHeight / 2 || _top == 0) && (v.ExtentHeight - y >= v.ViewportHeight / 2 || _end == _msgs.Count);
 
     /// <summary>In the content of the view. For a long message it is the place of the first marked word.</summary>
@@ -290,13 +309,25 @@ public partial class ChatBrowser
         var (chat, count, more) = await Task.Run(() =>
         {
             int n = index.CountMessages(id, tools);
-            return (index.GetConversation(id), n, atEnd && n > have ? index.GetMessages(id, tools, have, Page).Select(m => Load(m, false)).ToList() : []);
+            return (index.GetConversation(id), n, atEnd && n >= have ? index.GetMessages(id, tools, Math.Max(0, have - 1), Page + 1).ToList() : []);
         });
         if (open != _opens || have != _from + _msgs.Count || chat is null) return;
         _chat = chat;
         ShowHead(chat);
         _count = count;
-        _msgs.AddRange(more);
+        if (_msgs.Count > 0 && more.Count > 0)
+        {
+            // The row at the place of the last message: its text can have grown, or the chat was read again and it has another id.
+            int i = _msgs.Count - 1;
+            var (old, now) = (_msgs[i].Row, more[0]);
+            more.RemoveAt(0);
+            if (old.Id != now.Id || old.Text != now.Text)
+            {
+                _msgs[i] = Load(now, _full.Contains(now.Id) || now.Id == _hit);
+                if (i >= _top && i < _end && !_shown[i - _top].Take(LineOf(_msgs[i]))) _shown[i - _top] = LineOf(_msgs[i]);
+            }
+        }
+        _msgs.AddRange(more.Select(m => Load(m, false)));
         ShowEnds();
         _ = FillAsync();
     }

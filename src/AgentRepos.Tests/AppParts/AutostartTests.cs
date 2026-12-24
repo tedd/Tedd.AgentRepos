@@ -21,6 +21,15 @@ public sealed class AutostartTests
     }
 
     [Theory]
+    [InlineData(null, false)] // the user never used the switch
+    [InlineData(new byte[0], false)]
+    [InlineData(new byte[] { 2, 0, 0, 0 }, false)]
+    [InlineData(new byte[] { 6, 0, 0, 0 }, false)]
+    [InlineData(new byte[] { 3, 0, 0, 0, 9 }, true)]
+    [InlineData(new byte[] { 7, 0, 0, 0 }, true)]
+    public void TheSwitchOfWindowsIsShown(byte[]? state, bool off) => Assert.Equal(off, Autostart.IsOffInWindows(state));
+
+    [Theory]
     [InlineData(false, null, null, true)]
     [InlineData(false, "", null, true)]
     [InlineData(true, null, null, false)] // demo data

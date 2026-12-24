@@ -51,7 +51,7 @@ static class Desktop
         _hwnd = WinRT.Interop.WindowNative.GetWindowHandle(w);
         RestorePlacement();
         SetMinimum();
-        _app.Changed += (_, _) => SetMinimum(); // the scale changes with the display
+        _app.Changed += (_, _) => { SetMinimum(); SeeMinimized(); }; // the scale changes with the display
         w.Activated += (_, e) =>
         {
             IsActive = e.WindowActivationState != Microsoft.UI.Xaml.WindowActivationState.Deactivated;
@@ -84,6 +84,9 @@ static class Desktop
         if (!_tray.Added) AppLog.Warn("tray", "The icon was not added, error " + _tray.LastError);
 
         ApplyTheme(MauiProgram.Settings?.Current.Theme ?? "auto");
+        _colours = Microsoft.UI.System.ThemeSettings.CreateForWindowId(_app.Id);
+        _colours.Changed += (_, _) => Safe.Run(ApplyContrast);
+        ApplyContrast();
         // Else Windows paints them in the accent colour of the user. This grey is readable on both themes.
         if (AppWindowTitleBar.IsCustomizationSupported()) _app.TitleBar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(255, 125, 125, 130);
         if (MauiProgram.Settings is { } s) s.Changed += (old, now) => { if (old.Theme != now.Theme) OnUi(() => ApplyTheme(now.Theme)); if (old.StartWithWindows != now.StartWithWindows) SetAutostart(now.StartWithWindows); };
@@ -91,6 +94,25 @@ static class Desktop
         IsVisible = true;
         Toasts.Start();
         if (Toasts.RouteOfStart() is { } route) OnUi(() => Show(route));
+    }
+
+    static Microsoft.UI.System.ThemeSettings? _colours;
+
+    static void ApplyContrast()
+    {
+        // Also from one contrast theme to another one
+        if (!_colours!.HighContrast && !Palette.Contrast) return;
+        Palette.Contrast = _colours.HighContrast;
+        Palette.Use(Application.Current!);
+    }
+
+    /// <summary>A minimized window is not visible either, so it needs no work and gets pop-ups.</summary>
+    static void SeeMinimized()
+    {
+        bool visible = _app!.IsVisible && _app.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+        if (_tray is null || visible == IsVisible) return;
+        IsVisible = visible;
+        VisibilityChanged?.Invoke();
     }
 
     static Box AreaOf(DisplayArea a) => new(a.WorkArea.X, a.WorkArea.Y, a.WorkArea.Width, a.WorkArea.Height);
@@ -246,6 +268,19 @@ static class Desktop
     /// <summary>False for the demo and for a second profile: Windows would start the app with the normal data.</summary>
     public static bool CanStartWithWindows { get; } = Autostart.Allowed(MauiProgram.IsDemo, Environment.GetEnvironmentVariable("AGENTREPOS_DATA"),
         Environment.GetEnvironmentVariable("AGENTREPOS_DATA", EnvironmentVariableTarget.User) ?? Environment.GetEnvironmentVariable("AGENTREPOS_DATA", EnvironmentVariableTarget.Machine));
+
+    public static bool IsAutostartOffInWindows
+    {
+        get
+        {
+            try
+            {
+                using var states = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
+                return Autostart.IsOffInWindows(states?.GetValue(RunValue) as byte[]);
+            }
+            catch (Exception ex) { AppLog.Warn("autostart", ex.Message); return false; }
+        }
+    }
 
     static void SetAutostart(bool on)
     {

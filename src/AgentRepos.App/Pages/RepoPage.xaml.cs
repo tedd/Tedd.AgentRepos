@@ -6,10 +6,10 @@ namespace AgentRepos.App.Pages;
 public sealed record TreeColumns(bool Words, bool Table, double Gap, GridLength Files, GridLength Commits, GridLength Pushed, GridLength Change)
 {
     static readonly TreeColumns Wide = new(true, true, 10, 96, 92, 110, 96), Narrow = new(false, true, 6, 60, 60, 60, 88), Small = new(false, false, 0, 0, 0, 0, 0);
-    public static TreeColumns For(double width) => width >= 740 ? Wide : width >= 560 ? Narrow : Small;
+    public static TreeColumns For(double width) => width / Cells.TextScale >= 740 ? Wide : width / Cells.TextScale >= 560 ? Narrow : Small;
     public bool Pictures => !Words;
     /// <summary>Two lines of badges need more height.</summary>
-    public double Height => Table ? 46 : 52;
+    public double Height => (Table ? 46 : 52) * Cells.TextScale;
     public double LineGap => Table ? 0 : 3;
 }
 
@@ -21,7 +21,7 @@ public sealed record TreeGroupRow(string Name, string Count, string Tip, bool Op
 public sealed class TreeGroupLine(string key, TreeGroupRow r) : Line<TreeGroupRow>(key, r);
 
 /// <param name="Name">For a screen reader.</param>
-/// <param name="Item">The key for the dialog.</param>
+/// <param name="Item">The key for the dialog. Empty for a folder that git does not list.</param>
 public sealed record TreeItemRow(string Name, string Item, string Guides, bool? Open, string? Picture, string? PictureTip, bool HasAgent, string? Agent, ClaimLevel Level, string AgentTip,
     string Title, string Second, string Tip, Marks Marks, Marks Below, Mark Files, Mark Commits, Mark Pushed, string Change, string? ChangeTip, string? Folder, bool Selected, TreeColumns Columns)
 {
@@ -43,10 +43,12 @@ public partial class RepoPage : Screen
 {
     readonly LineList _lines = [];
     string _id = "", _part = "tree";
-    TreeColumns _columns = TreeColumns.For(1000);
+    TreeColumns _columns = TreeColumns.For(double.MaxValue);
     int _read;
     /// <summary>What the next change of the rows does with the scroll position. Without one of them the position stays.</summary>
     bool _toggled, _toTop;
+    /// <summary>The page writes into its own field. That is no choice of the user.</summary>
+    bool _own;
 
     public RepoPage()
     {
@@ -127,13 +129,16 @@ public partial class RepoPage : Screen
         ProblemText.Text = s.State == RepoState.Ok ? s.Error : Reason(s);
         TrustCommand.Text = s.State == RepoState.DubiousOwnership ? GitCommands.Trust(s.Path) : null;
         Trust.IsVisible = TrustCommand.Text is { Length: > 0 };
-        Guess.IsVisible = data && s is { LocalBranchGuessed: true, LocalBranches.Count: > 0 } && view.Config.LocalBranches.Count == 0;
+        Guess.IsVisible = data && s.Branches.Count > 0 && (s.LocalBranchGuessed || s.LocalBranches.Count == 0);
         if (Guess.IsVisible)
         {
-            GuessText.Text = Format.Guessed(s.LocalBranches[0]);
+            GuessText.Text = s.LocalBranches is [var guess, ..] ? Format.Guessed(guess, view.Config.LocalBranches) : "No local branch was found, so all branches count as not merged. Select yours.";
             string[] names = ["Select a branch", .. s.Branches.OrderBy(b => b.Name.Count(c => c == '/')).ThenByDescending(b => b.TipDate).Select(b => b.Name)];
             // Only with a change, because a new list closes the open one.
-            if (LocalBranch.ItemsSource is not string[] old || !old.SequenceEqual(names)) { LocalBranch.ItemsSource = names; LocalBranch.SelectedIndex = 0; }
+            _own = true;
+            if (LocalBranch.ItemsSource is not string[] old || !old.SequenceEqual(names)) LocalBranch.ItemsSource = names;
+            if (LocalBranch.SelectedIndex != 0) LocalBranch.SelectedIndex = 0;
+            _own = false;
         }
         if (data) ReadTree();
     }
@@ -162,15 +167,17 @@ public partial class RepoPage : Screen
         var (lines, agents, attention, total) = await Task.Run(() =>
         {
             var made = view.Attribution.Values.Where(a => a.Creator is { Level: >= ClaimLevel.Probable }).Select(a => a.Creator!.Agent).ToHashSet();
+            var left = Engine.Todo.Where(t => t.Kind == TodoKind.OrphanFolder && t.RepoId == id).ToList();
+            made.UnionWith(left.Select(t => t.Attribution.Creator?.Agent).OfType<string>());
             var agents = AgentIds.Trackable.Concat(made.Order()).Distinct().Where(made.Contains).ToList();
             // The picker of one agent is not visible, so it must not hide something.
             if (agents.Count > 1) picked.IntersectWith(agents); else picked.Clear();
-            var (rows, attention, total) = TreeRows.Make(BranchTree.Build(view, Engine.GetOpenCommits(id)), all, picked, text, k => toggled.Contains(id + "|" + k));
+            var (rows, attention, total) = TreeRows.Make(BranchTree.Build(view, Engine.GetOpenCommits(id)), left, all, picked, text, k => toggled.Contains(id + "|" + k));
             var titles = ItemText.WorktreeTitles(view.Snapshot);
             List<Line> lines = [.. rows.Select(r => LineOf(r, view, titles, columns, selected))];
             if (lines.Count == 0)
                 lines.Add(picked.Count > 0 || text.Length > 0 ? new EmptyLine("Nothing fits the filter", "Change the search text or the agents.")
-                    : new EmptyLine("No open work", !view.Config.Monitored ? "The last read found none." : Coverage.Of([view]).Text ?? "The branches are merged, and the folders are clean."));
+                    : new EmptyLine("No open work", !view.Config.Monitored ? "The last read found none." : (Engine.CoverageOf([view]) with { Guessed = 0 }).Text ?? (view.Snapshot.LocalBranchGuessed ? "This can be wrong, because the local branch is a guess." : "The branches are merged, and the folders are clean.")));
             return (lines, agents, attention, total);
         });
         if (read != _read) return; // a later read has begun
@@ -188,6 +195,7 @@ public partial class RepoPage : Screen
     {
         if (r.Node is not { } n)
         {
+            if (r.Left is { } left) return LineOf(r.Id, left, columns);
             var (name, tip) = TreeText.Group(r.Group);
             return new TreeGroupLine(r.Id, new(name, Format.Number(r.Count), tip, r.Open == true));
         }
@@ -202,9 +210,18 @@ public partial class RepoPage : Screen
         var agent = own ? null : TreeText.Agent(n);
         var marks = TreeText.Marks(n, view.Snapshot);
         var folder = n.Worktree is { Exists: true } or { Missing: WorktreeMissing.NoGitFile } ? n.Worktree.Path : null;
-        return new TreeItemLine(r.Id, new(TreeText.Name(n, title, marks, r.Open), n.Key, r.Guides, r.Open, picture, pictureTip, !own, agent, n.Attribution.Creator?.Level ?? ClaimLevel.Certain, TreeText.AgentTip(n),
+        return new TreeItemLine(r.Id, new(TreeText.Name(n, title, marks, r.Open), n.Key, r.Guides, r.Open, picture, pictureTip, !own, agent, n.Attribution.Creator?.Level ?? ClaimLevel.Certain, TreeText.AgentTip(n.Attribution),
             title, TreeText.Second(n), TreeText.Tip(n, title, view.Snapshot), new(words ? marks : [.. marks.Select(m => m.Short())]), new(columns.Table ? [] : TreeText.Below(n, r.Open)), TreeText.Files(n, r.Open, words), TreeText.Commits(n, words), TreeText.Pushed(n, words),
             n.LastActivity is null ? "" : Format.Ago(n.LastActivity), n.LastActivity is null ? null : Format.Date(n.LastActivity), folder, n.Key == selected, columns));
+    }
+
+    static TreeItemLine LineOf(string key, TodoItem left, TreeColumns columns)
+    {
+        var files = new Mark("unknown", "warning", BadgeKind.Warning, "Git does not list this folder, so its uncommitted files are not known.");
+        if (!columns.Words) files = files.Short();
+        return new(key, new(left.Title + ", folder that git does not list, " + ItemText.Creator(left.Attribution), "", "", null, null, null, true, left.Attribution.Creator?.Agent, left.Attribution.Creator?.Level ?? ClaimLevel.Certain, TreeText.AgentTip(left.Attribution),
+            left.Title, left.Path!, left.Path + "\n" + left.Why + "\nClick to open the folder", new(), new(columns.Table ? [] : [files]), files, Mark.None, Mark.None,
+            left.LastActivity is null ? "" : Format.Ago(left.LastActivity), left.LastActivity is null ? null : Format.Date(left.LastActivity), left.Path, false, columns));
     }
 
     // ---------- actions ----------
@@ -212,7 +229,9 @@ public partial class RepoPage : Screen
     void OnLine(Line l)
     {
         if (l is TreeGroupLine) Toggle(l.Key);
-        if (l is TreeItemLine i) Ui.Open(_id, i.Data.Item);
+        // A folder that git does not list has no details.
+        if (l is TreeItemLine { Data: { Item: "", Folder: { } path } }) _ = Ui.OpenPathAsync(path);
+        else if (l is TreeItemLine i) Ui.Open(_id, i.Data.Item);
         if (l is TreeFileLine f) Ui.Open(_id, f.Data.Item, "files");
     }
 
@@ -241,7 +260,12 @@ public partial class RepoPage : Screen
     void Filter() { _toTop = true; ReadTree(); }
     void OnWhat(string what) { Ui.ShowAllBranches = what == "all"; Filter(); }
     void OnSearch(object? sender, TextChangedEventArgs e) => Filter();
-    void OnLocalBranch(object? sender, EventArgs e) { if (LocalBranch.SelectedIndex > 0 && LocalBranch.SelectedItem is string branch) Engine.UpdateRepo(_id, r => r with { LocalBranches = [branch] }); }
+    void OnLocalBranch(object? sender, EventArgs e)
+    {
+        if (_own || LocalBranch.SelectedIndex <= 0 || LocalBranch.SelectedItem is not string branch) return;
+        var id = _id;
+        _ = SettingsPage.ChangeAsync(() => Engine.UpdateRepo(id, r => r with { LocalBranches = [branch] }));
+    }
     void OnFolder(object? sender, EventArgs e) { if (((BindableObject)sender!).BindingContext is TreeItemLine { Data.Folder: { } path }) _ = Ui.OpenPathAsync(path); }
     void OnOpenFolder(object? sender, EventArgs e) { if (Engine.GetRepo(_id) is { } view) _ = Ui.OpenPathAsync(view.Snapshot.Path); }
     void OnRead(object? sender, EventArgs e) => Engine.Refresh(_id);
@@ -260,6 +284,7 @@ public partial class RepoPage : Screen
         (Search.HorizontalOptions, Search.WidthRequest) = columns.Words ? (LayoutOptions.Start, 300) : (LayoutOptions.Fill, -1);
         // In a small window the words of the buttons are in the tooltips, and what does not fit goes to a second line.
         (Folder.Text, Search.Placeholder) = columns.Table ? ("Open folder", "Find a branch or folder") : (null, "Find");
+        Read.Text = columns.Table ? "Refresh" : null;
         Grid.SetColumnSpan(What, columns.Table ? 1 : 3);
         Agents.Margin = columns.Table ? new(10, 0) : new(-6, 0, 10, 0); // the first picture is in line with the text above it
         Place(Agents, 1, 1, 0);

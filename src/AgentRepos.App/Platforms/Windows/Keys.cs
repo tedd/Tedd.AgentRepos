@@ -23,10 +23,11 @@ static class Keys
         Add(VirtualKey.Escape, VirtualKeyModifiers.None, escape);
         Add(VirtualKey.F, VirtualKeyModifiers.Control, find);
         Add(VirtualKey.Left, VirtualKeyModifiers.Menu, back);
-        root.KeyDown += (_, e) =>
+        // By the character: "/" is on another key in each country.
+        root.CharacterReceived += (_, e) =>
         {
             // "/" also goes to the search field, but not while the user writes.
-            if (e.Key == (VirtualKey)0xBF && FocusManager.GetFocusedElement(root.XamlRoot) is not (Microsoft.UI.Xaml.Controls.TextBox or Microsoft.UI.Xaml.Controls.PasswordBox)) { e.Handled = true; find(); }
+            if (e.Character == '/' && FocusManager.GetFocusedElement(root.XamlRoot) is not (Microsoft.UI.Xaml.Controls.TextBox or Microsoft.UI.Xaml.Controls.PasswordBox)) { e.Handled = true; find(); }
         };
         // The mouse button for "back".
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => { if (e.GetCurrentPoint(root).Properties.IsXButton1Pressed) { e.Handled = true; back(); } }), true);
@@ -38,6 +39,37 @@ static class Keys
         if (field?.Handler?.PlatformView is not UIElement e) return;
         field.Focus();
         (FocusManager.GetFocusedElement(e.XamlRoot) as Microsoft.UI.Xaml.Controls.TextBox)?.SelectAll();
+    }
+
+    /// <summary>The element of each page that had the focus when the user left the page.</summary>
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<VisualElement, UIElement> s_last = [];
+
+    /// <summary>The focus goes with the page: to the element that had it the last time, else to the first one. The side bar and the title bar keep it.</summary>
+    /// <param name="parts">The parts of the window whose content goes away. A focus outside of them stays.</param>
+    public static void TurnPage(VisualElement? from, VisualElement to, params VisualElement[] parts)
+    {
+        if (from?.Handler?.PlatformView is not UIElement old || to.Handler?.PlatformView is not UIElement next || FocusManager.GetFocusedElement(old.XamlRoot) is not UIElement now) return;
+        bool Inside(object? part) { for (DependencyObject? e = now; e is not null; e = VisualTreeHelper.GetParent(e)) if (ReferenceEquals(e, part)) return true; return false; }
+        if (Inside(old)) s_last.AddOrUpdate(from, now);
+        if (!parts.Any(p => Inside(p.Handler?.PlatformView))) return;
+        next.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!to.IsVisible || s_last.TryGetValue(to, out var last) && last.Focus(FocusState.Programmatic)) return;
+            (FocusManager.FindFirstFocusableElement(next) as UIElement)?.Focus(FocusState.Programmatic);
+        });
+    }
+
+    /// <summary>Tells when the mouse or the focus goes into a part of the window, and when both are out of it.</summary>
+    public static void WatchInside(VisualElement part, Action<bool> changed)
+    {
+        if (part.Handler?.PlatformView is not UIElement e) return;
+        bool mouse = false, focus = false;
+        void Tell() => changed(mouse || focus);
+        e.PointerEntered += (_, _) => { mouse = true; Tell(); };
+        e.PointerExited += (_, _) => { mouse = false; Tell(); };
+        e.PointerCanceled += (_, _) => { mouse = false; Tell(); };
+        e.GotFocus += (_, _) => { focus = true; Tell(); };
+        e.LostFocus += (_, _) => { focus = false; Tell(); };
     }
 
     /// <summary>Moves the focus to the next row of a list, or from the last row to the one above it.</summary>

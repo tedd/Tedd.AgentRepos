@@ -16,7 +16,7 @@ public class TreeRowsTests
     static TreeNode By(TreeNode n, string agent) => n with { Attribution = new() { Creator = new(agent, ClaimLevel.Certain, null, null, null) } };
 
     static (List<TreeRow> Rows, int Attention, int Total) Make(TreeGroup group, TreeNode[] nodes, bool all = false, string text = "", string agent = "", params string[] toggled) =>
-        TreeRows.Make([new(group, nodes)], all, agent.Length > 0 ? new HashSet<string> { agent } : [], text, toggled.Contains);
+        TreeRows.Make([new(group, nodes)], [], all, agent.Length > 0 ? new HashSet<string> { agent } : [], text, toggled.Contains);
 
     /// <summary>For example "└>branch:a": the lines, then + closed, - open, > nothing to open.</summary>
     static string[] Text(List<TreeRow> rows) => [.. rows.Select(r => r.Guides.Replace(' ', '.') + (r.Open switch { true => "-", false => "+", _ => ">" }) + r.Id)];
@@ -97,6 +97,28 @@ public class TreeRowsTests
             var (_, attention, total) = Make(TreeGroup.OpenBranches, nodes, text: text);
             Assert.Equal((2, 3), (attention, total));
         }
+    }
+
+    [Fact]
+    public void Folders_that_git_does_not_list_stand_above_the_merged_branches()
+    {
+        static TodoItem Left(string name, TodoState state = TodoState.Open) => new()
+        {
+            RepoId = "r", RepoName = "App", ItemKey = "orphan:" + name, Kind = TodoKind.OrphanFolder, Urgency = Urgency.AtRisk, Title = name, Why = "Why", Path = "D:/left/" + name, Fingerprint = "f", State = state,
+            Attribution = new() { Creator = new(AgentIds.Codex, ClaimLevel.Probable, null, null, null) }
+        };
+        static string[] Lines(bool all, string agent = "", string text = "", bool merged = true, params string[] toggled) => Text(TreeRows.Make(merged ? [new(TreeGroup.OpenBranches, [Branch("a")]), new(TreeGroup.MergedBranches, [Merged("m")])] : [],
+            [Left("x"), Left("y", TodoState.Done)], all, agent.Length > 0 ? new HashSet<string> { agent } : [], text, toggled.Contains).Rows);
+
+        Assert.Equal(["-group:OpenBranches", ">branch:a", "-group:LeftFolders", ">orphan:x"], Lines(false));
+        Assert.Equal(["-group:OpenBranches", ">branch:a", "-group:LeftFolders", ">orphan:x", ">orphan:y", "+group:MergedBranches"], Lines(true));
+        Assert.Equal(["-group:LeftFolders", ">orphan:x"], Lines(false, merged: false)); // they are never "no open work"
+        Assert.Equal(["-group:LeftFolders", ">orphan:x"], Lines(false, AgentIds.Codex));
+        Assert.Empty(Lines(false, AgentIds.Claude));
+        Assert.Equal(["-group:LeftFolders", ">orphan:y"], Lines(true, text: "LEFT/Y"));
+        Assert.Equal(["+group:LeftFolders"], Lines(false, merged: false, toggled: "group:LeftFolders"));
+        var (_, attention, total) = TreeRows.Make([new(TreeGroup.MergedBranches, [Merged("m")])], [Left("x"), Left("y", TodoState.Done)], false, new HashSet<string>(), "", _ => false);
+        Assert.Equal((1, 3), (attention, total));
     }
 
     [Fact]

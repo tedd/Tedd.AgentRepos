@@ -15,7 +15,7 @@ public sealed class HitLine(HitRow r) : Line<HitRow>("h" + r.Message, r);
 /// <summary>The chats of all agents with a search: for all repositories, or for one.</summary>
 public partial class ChatBrowser : ContentView
 {
-    const int MaxHits = 200, FirstRows = 500, MoreRows = 1000;
+    const int MaxHits = 200, MaxTitles = 20, FirstRows = 500, MoreRows = 1000;
     /// <summary>Below this width there is room for the list or for the chat, not for both.</summary>
     const double TwoPanes = 520;
     static readonly TimeSpan TypingEnds = TimeSpan.FromMilliseconds(220), BetweenReads = TimeSpan.FromSeconds(3);
@@ -28,6 +28,8 @@ public partial class ChatBrowser : ContentView
     List<string> _repoIds = [];
     IReadOnlyList<ConversationRow> _rows = [];
     IReadOnlyList<SearchHit> _hits = [];
+    /// <summary>Chats whose title has the words, but no hit in their text.</summary>
+    IReadOnlyList<ConversationRow> _titles = [];
     IReadOnlyDictionary<long, string> _repoOfRow = NoRepos, _repoOfHit = NoRepos;
     int _limit = FirstRows, _loads;
     bool _open, _own, _busy, _loaded, _waits, _chatInFront;
@@ -78,7 +80,7 @@ public partial class ChatBrowser : ContentView
         _own = false;
         Agents.Selected = new HashSet<string>();
         _typing.Cancel();
-        _rows = []; _hits = [];
+        _rows = []; _hits = []; _titles = [];
         _limit = FirstRows;
         _busy = _loaded = _chatInFront = false;
         _read = "";
@@ -116,9 +118,9 @@ public partial class ChatBrowser : ContentView
     {
         Agents.Agents = Tracked;
         Repos.IsVisible = _repoId is null;
-        var repos = Engine.Repos.OrderBy(r => r.Config.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
-        List<string> names = ["All repositories", .. repos.Select(r => r.Config.DisplayName)];
-        _repoIds = [.. repos.Select(r => r.Config.Id)];
+        var repos = Engine.Settings.Current.Repos.OrderBy(r => r.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
+        List<string> names = ["All repositories", .. repos.Select(r => r.DisplayName)];
+        _repoIds = [.. repos.Select(r => r.Id)];
         int now = _repo is null ? 0 : _repoIds.IndexOf(_repo) + 1; // 0 also for a repository that is gone
         if (now == 0) _repo = null;
         _own = true;
@@ -150,31 +152,33 @@ public partial class ChatBrowser : ContentView
 
     void ShowList()
     {
-        var names = _repoId is null ? Engine.Repos.ToDictionary(r => r.Config.Id, r => r.Config.DisplayName) : [];
+        var names = _repoId is null ? Engine.Settings.Current.Repos.ToDictionary(r => r.Id, r => r.DisplayName) : [];
         string Repo(IReadOnlyDictionary<long, string> of, long chat) => of.TryGetValue(chat, out var id) ? names.GetValueOrDefault(id, "") : "";
         bool slim = Panes.ColumnDefinitions is [{ Width.Value: < 250 }, _];
         (string When, string Before) Times(DateTimeOffset? at) => slim ? ("", Format.Ago(at) + ", ") : (Format.Ago(at), "");
         var next = new List<Line>();
-        Status.IsVisible = Searching && (_busy || _hits.Count > 0);
+        void AddChat(ConversationRow c, IReadOnlyDictionary<long, string> of)
+        {
+            var t = Times(c.LastActiveAt);
+            var repo = Repo(of, c.Id);
+            next.Add(new ChatLine(new(c.Id, c.Agent, c.Title ?? "Chat without a title", t.When,
+                t.Before + (repo.Length > 0 ? repo + " · " : "") + ItemText.Count(c.UserMessages + c.AssistantMessages, "message") + (c.Branch is null ? "" : " · " + c.Branch) + (c.Archived ? " · archived" : ""), c.Id == _chat?.Id)));
+        }
+        Status.IsVisible = Searching && (_busy || _hits.Count + _titles.Count > 0);
         if (Searching)
         {
-            Status.Text = _busy ? "Searching" : _hits.Count >= MaxHits ? $"The newest {MaxHits} hits" : ItemText.Count(_hits.Count, "hit");
+            Status.Text = _busy ? "Searching" : _hits.Count >= MaxHits ? $"The newest {MaxHits} hits" : ItemText.Count(_hits.Count + _titles.Count, "hit");
+            foreach (var c in _titles) AddChat(c, _repoOfHit);
             foreach (var h in _hits)
             {
                 var t = Times(h.At);
                 next.Add(new HitLine(new(h.ConversationId, h.MessageId, h.Agent, h.Title ?? "Chat without a title", t.When, Repo(_repoOfHit, h.ConversationId), t.Before + (h.Role == MessageRole.User ? "You: " : "") + h.Snippet.ReplaceLineEndings(" "), h.MessageId == _hit)));
             }
-            if (!_busy && _hits.Count == 0) next.Add(new EmptyLine("No message has these words", "All words must be in one message. Put words in quotation marks to find an exact phrase."));
+            if (!_busy && _hits.Count + _titles.Count == 0) next.Add(new EmptyLine("No chat has these words", "All words must be in one message, or in the title of the chat. Put words in quotation marks to find an exact phrase."));
         }
         else
         {
-            foreach (var c in _rows)
-            {
-                var t = Times(c.LastActiveAt);
-                var repo = Repo(_repoOfRow, c.Id);
-                next.Add(new ChatLine(new(c.Id, c.Agent, c.Title ?? "Chat without a title", t.When,
-                    t.Before + (repo.Length > 0 ? repo + " · " : "") + ItemText.Count(c.UserMessages + c.AssistantMessages, "message") + (c.Branch is null ? "" : " · " + c.Branch) + (c.Archived ? " · archived" : ""), c.Id == _chat?.Id)));
-            }
+            foreach (var c in _rows) AddChat(c, _repoOfRow);
             if (_loaded && _rows.Count == 0) next.Add(new EmptyLine("No chats", Engine.Agents.Any(a => a.Syncing) ? "The chats are still read." : "No agent worked here, or the agent is off in Settings."));
             if (_rows.Count >= _limit) next.Add(new MoreLine("Show older chats"));
         }
@@ -194,7 +198,7 @@ public partial class ChatBrowser : ContentView
         _limit += MoreRows;
         await LoadAsync();
         // So many new lines make the list new, and it is at its start then.
-        if (last > 0 && last < _lines.Count) Rows.ScrollTo(last, position: ScrollToPosition.End, animate: false);
+        if (last > 0 && last < _lines.Count) Rows.ShowLine(last, ScrollToPosition.End);
     }
 
     Task PickAsync(long chat, long? message)
@@ -229,6 +233,7 @@ public partial class ChatBrowser : ContentView
         if (!Searching)
         {
             _hits = [];
+            _titles = [];
             _busy = false;
             SetWords(null);
             ShowList();
@@ -241,15 +246,21 @@ public partial class ChatBrowser : ContentView
             if (wait > TimeSpan.Zero) await Task.Delay(wait, mine.Token);
             var f = Filter;
             var t = Search.Text;
-            var (hits, repos) = await Task.Run(() => { var h = Engine.Index.Search(t, f, MaxHits, ct: mine.Token); return (h, ReposOf(f, h.Select(x => x.ConversationId))); }, mine.Token);
+            var (hits, titles, repos) = await Task.Run(() =>
+            {
+                var h = Engine.Index.Search(t, f, MaxHits, ct: mine.Token);
+                var found = h.Select(x => x.ConversationId).ToHashSet();
+                var c = Engine.Index.GetConversations(f, 0, MaxTitles, t.Replace("\"", "").Trim()).Where(x => !found.Contains(x.Id)).ToList();
+                return (h, c, ReposOf(f, found.Concat(c.Select(x => x.Id))));
+            }, mine.Token);
             if (mine != _typing) return;
-            (_hits, _repoOfHit) = (hits, repos);
+            (_hits, _titles, _repoOfHit) = (hits, titles, repos);
         }
         catch (OperationCanceledException) { }
         finally { if (mine == _typing) _busy = false; }
         if (mine != _typing) return;
         ShowList();
-        if (_lines.Count > 0) Rows.ScrollTo(0, position: ScrollToPosition.Start, animate: false);
+        Rows.ScrollToTop();
         SetWords(_hit);
     }
 

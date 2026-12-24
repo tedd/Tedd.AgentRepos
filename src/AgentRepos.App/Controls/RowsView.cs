@@ -35,8 +35,15 @@ public sealed class RowsView : CollectionView
         if (child.BindingContext is Line && !child.IsSet(SemanticProperties.DescriptionProperty)) child.SetBinding(SemanticProperties.DescriptionProperty, static (Line l) => l.Name);
     }
 
-    /// <summary>For example after a new filter. Not with ScrollTo of MAUI: directly after a change of the rows it fails, or it loops without end.</summary>
+    /// <summary>For example after a new filter. Not with ScrollTo of MAUI: see <see cref="ShowLine"/>.</summary>
     public void ScrollToTop() => Find<WC.ScrollViewer>(Handler?.PlatformView as WC.ItemsView)?.ChangeView(null, 0, null, disableAnimation: true);
+
+    /// <summary>Scrolls to a line. The layout must know the new lines first: else ScrollTo of MAUI fails, or it loops without end.</summary>
+    public void ShowLine(int index, ScrollToPosition position = ScrollToPosition.MakeVisible)
+    {
+        (Handler?.PlatformView as WC.ItemsView)?.UpdateLayout();
+        ScrollTo(index, position: position, animate: false);
+    }
 
     /// <summary>
     /// Moves the keyboard to a line that is on the screen. Wait for the end before the row that has the keyboard goes away:

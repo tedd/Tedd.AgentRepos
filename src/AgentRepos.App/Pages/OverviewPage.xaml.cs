@@ -55,6 +55,7 @@ public partial class OverviewPage : Screen
         InitializeComponent();
         Rows.ItemsSource = _rows;
         BindableLayout.SetItemsSource(Numbers, _tiles);
+        Table.SizeChanged += (_, _) => Search.WidthRequest = Math.Clamp(Table.Width - 110, 120, 260);
     }
 
     public override void Refresh()
@@ -122,7 +123,12 @@ public partial class OverviewPage : Screen
     void OnTile(object? sender, EventArgs e) => Nav.Go(((TileLine)((BindableObject)sender!).BindingContext).Data.Route);
     void OnLine(Line l) => Nav.Go("repo/" + l.Key);
     void OnSearch(object? sender, TextChangedEventArgs e) => ShowRepos();
-    void OnClear(object? sender, EventArgs e) => Search.Text = "";
+    void OnClear(object? sender, EventArgs e)
+    {
+        // First the focus, because the button goes away with the text.
+        Search.Focus();
+        Search.Text = "";
+    }
 
     void OnTitle(string key)
     {

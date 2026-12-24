@@ -22,61 +22,74 @@
       </Grid>
     </DataTemplate>
 
-    <!-- The rows and their title are one card: each row shows the sides and the lower line of a box that is higher than the row. -->
+    <!-- The rows and their title are one card: each row shows the sides and the lower line of a box that is higher than the row. The list of MAUI has no colour for the row below the mouse. -->
+    <Style x:Key="RowBox" TargetType="Border">
+      <Setter Property="Margin" Value="0,-10,0,0" />
+      <Setter Property="Padding" Value="0,10,0,0" />
+      <Setter Property="VisualStateManager.VisualStateGroups">
+        <VisualStateGroupList>
+          <VisualStateGroup Name="CommonStates">
+            <VisualState Name="Normal" />
+            <VisualState Name="PointerOver"><VisualState.Setters><Setter Property="BackgroundColor" Value="{DynamicResource Hover}" /></VisualState.Setters></VisualState>
+          </VisualStateGroup>
+        </VisualStateGroupList>
+      </Setter>
+    </Style>
+
     <DataTemplate x:Key="RepoLine" x:DataType="p:RepoLine">
       <Grid HeightRequest="53" IsClippedToBounds="True">
-        <Border StyleClass="Card" Margin="0,-10,0,0">
+        <Border StyleClass="Card" Style="{StaticResource RowBox}">
           <Border.StrokeShape><RoundRectangle CornerRadius="{Binding Data.Corners}" /></Border.StrokeShape>
+          <a:Cells Padding="15,0">
+            <VerticalStackLayout a:Cells.Size="*" VerticalOptions="Center" Spacing="1">
+              <Label Text="{Binding Data.Name}" StyleClass="Strong,Cut" ToolTipProperties.Text="{Binding Data.Name}" />
+              <Label Text="{Binding Data.Path}" StyleClass="Small,Faint,Cut" IsVisible="{Binding Data.IsNew}" ToolTipProperties.Text="{Binding Data.Path}" />
+              <a:Badge Text="last read failed" Kind="Warning" Icon="warning" IsVisible="{Binding Data.IsOld}" ToolTipProperties.Text="{Binding Data.OldTip}" />
+            </VerticalStackLayout>
+            <Grid a:Cells.Size="120" a:Cells.From="970">
+              <Label Text="{Binding Data.Branch}" StyleClass="Dim,Cut" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.Branch}" IsVisible="{Binding Data.IsBranchSure}" />
+              <a:Badge Text="{Binding Data.Branch}" Kind="Warning" Icon="warning" ToolTipProperties.Text="{Binding Data.GuessedTip}" IsVisible="{Binding Data.IsBranchGuessed}" />
+            </Grid>
+            <Label a:Cells.Size="60" a:Cells.From="596" Text="{Binding Data.Branches}" StyleClass="Num" VerticalOptions="Center" />
+            <Label a:Cells.Size="70" a:Cells.From="520" Text="{Binding Data.Worktrees}" StyleClass="Num" VerticalOptions="Center">
+              <Label.Triggers><DataTrigger TargetType="Label" Binding="{Binding Data.Worktrees}" Value="0"><Setter Property="TextColor" Value="{DynamicResource Ink3}" /></DataTrigger></Label.Triggers>
+            </Label>
+            <Grid a:Cells.Size="84">
+              <Label Text="0" StyleClass="Num,Faint" VerticalOptions="Center" IsVisible="{Binding Data.IsClean}" />
+              <a:Badge Text="{Binding Data.Dirty}" Kind="Warning" Icon="{Binding Data.DirtyIcon}" HorizontalOptions="End" IsVisible="{Binding Data.IsDirty}" ToolTipProperties.Text="{Binding Data.DirtyTip}" />
+            </Grid>
+            <Label a:Cells.Size="76" a:Cells.From="400" Text="{Binding Data.Open}" StyleClass="Num" VerticalOptions="Center">
+              <Label.Triggers><DataTrigger TargetType="Label" Binding="{Binding Data.Open}" Value="0"><Setter Property="TextColor" Value="{DynamicResource Ink3}" /></DataTrigger></Label.Triggers>
+            </Label>
+            <Grid a:Cells.Size="76" a:Cells.From="310">
+              <Label Text="0" StyleClass="Num,Faint" VerticalOptions="Center" IsVisible="{Binding Data.IsPushed}" />
+              <a:Badge Text="{Binding Data.Unpushed}" Kind="Critical" Icon="push" HorizontalOptions="End" IsVisible="{Binding Data.IsUnpushed}" ToolTipProperties.Text="{Binding Data.UnpushedTip}" />
+            </Grid>
+            <a:AgentIcons a:Cells.Size="120" a:Cells.From="735" Marks="{Binding Data.Agents}" Margin="8,0,0,0" />
+            <Label a:Cells.Size="90" a:Cells.From="840" Text="{Binding Data.Last}" StyleClass="Num,Dim" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.LastTip}" />
+          </a:Cells>
         </Border>
-        <a:Cells Padding="16,0">
-          <VerticalStackLayout a:Cells.Size="*" VerticalOptions="Center" Spacing="1">
-            <Label Text="{Binding Data.Name}" StyleClass="Strong,Cut" ToolTipProperties.Text="{Binding Data.Name}" />
-            <Label Text="{Binding Data.Path}" StyleClass="Small,Faint,Cut" IsVisible="{Binding Data.IsNew}" ToolTipProperties.Text="{Binding Data.Path}" />
-            <a:Badge Text="last read failed" Kind="Warning" Icon="warning" IsVisible="{Binding Data.IsOld}" ToolTipProperties.Text="{Binding Data.OldTip}" />
-          </VerticalStackLayout>
-          <Grid a:Cells.Size="120" a:Cells.From="970">
-            <Label Text="{Binding Data.Branch}" StyleClass="Dim,Cut" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.Branch}" IsVisible="{Binding Data.IsBranchSure}" />
-            <a:Badge Text="{Binding Data.Branch}" Kind="Warning" Icon="warning" ToolTipProperties.Text="{Binding Data.GuessedTip}" IsVisible="{Binding Data.IsBranchGuessed}" />
-          </Grid>
-          <Label a:Cells.Size="60" a:Cells.From="596" Text="{Binding Data.Branches}" StyleClass="Num" VerticalOptions="Center" />
-          <Label a:Cells.Size="70" a:Cells.From="520" Text="{Binding Data.Worktrees}" StyleClass="Num" VerticalOptions="Center">
-            <Label.Triggers><DataTrigger TargetType="Label" Binding="{Binding Data.Worktrees}" Value="0"><Setter Property="TextColor" Value="{DynamicResource Ink3}" /></DataTrigger></Label.Triggers>
-          </Label>
-          <Grid a:Cells.Size="84">
-            <Label Text="0" StyleClass="Num,Faint" VerticalOptions="Center" IsVisible="{Binding Data.IsClean}" />
-            <a:Badge Text="{Binding Data.Dirty}" Kind="Warning" Icon="{Binding Data.DirtyIcon}" HorizontalOptions="End" IsVisible="{Binding Data.IsDirty}" ToolTipProperties.Text="{Binding Data.DirtyTip}" />
-          </Grid>
-          <Label a:Cells.Size="76" Text="{Binding Data.Open}" StyleClass="Num" VerticalOptions="Center">
-            <Label.Triggers><DataTrigger TargetType="Label" Binding="{Binding Data.Open}" Value="0"><Setter Property="TextColor" Value="{DynamicResource Ink3}" /></DataTrigger></Label.Triggers>
-          </Label>
-          <Grid a:Cells.Size="76">
-            <Label Text="0" StyleClass="Num,Faint" VerticalOptions="Center" IsVisible="{Binding Data.IsPushed}" />
-            <a:Badge Text="{Binding Data.Unpushed}" Kind="Critical" Icon="push" HorizontalOptions="End" IsVisible="{Binding Data.IsUnpushed}" ToolTipProperties.Text="{Binding Data.UnpushedTip}" />
-          </Grid>
-          <a:AgentIcons a:Cells.Size="120" a:Cells.From="735" Marks="{Binding Data.Agents}" Margin="8,0,0,0" />
-          <Label a:Cells.Size="90" a:Cells.From="840" Text="{Binding Data.Last}" StyleClass="Num,Dim" VerticalOptions="Center" ToolTipProperties.Text="{Binding Data.LastTip}" />
-        </a:Cells>
       </Grid>
     </DataTemplate>
 
     <DataTemplate x:Key="NoDataLine" x:DataType="p:NoDataLine">
       <Grid HeightRequest="53" IsClippedToBounds="True">
-        <Border StyleClass="Card" Margin="0,-10,0,0">
+        <Border StyleClass="Card" Style="{StaticResource RowBox}">
           <Border.StrokeShape><RoundRectangle CornerRadius="{Binding Data.Corners}" /></Border.StrokeShape>
+          <a:Cells Padding="15,0">
+            <VerticalStackLayout a:Cells.Size="*" VerticalOptions="Center" Spacing="1">
+              <Label Text="{Binding Data.Name}" StyleClass="Strong,Cut" ToolTipProperties.Text="{Binding Data.Name}" />
+              <Label Text="{Binding Data.Path}" StyleClass="Small,Faint,Cut" ToolTipProperties.Text="{Binding Data.Path}" />
+            </VerticalStackLayout>
+            <Grid a:Cells.Size="1.6*">
+              <HorizontalStackLayout Spacing="8" IsVisible="{Binding Data.IsReading}">
+                <ActivityIndicator IsRunning="{Binding Data.IsReading}" WidthRequest="14" HeightRequest="14" VerticalOptions="Center" />
+                <Label Text="Reading" StyleClass="Dim" VerticalOptions="Center" />
+              </HorizontalStackLayout>
+              <a:Badge Text="{Binding Data.Problem}" Kind="Warning" Icon="warning" IsVisible="{Binding Data.HasProblem}" ToolTipProperties.Text="{Binding Data.Problem}" />
+            </Grid>
+          </a:Cells>
         </Border>
-        <a:Cells Padding="16,0">
-          <VerticalStackLayout a:Cells.Size="*" VerticalOptions="Center" Spacing="1">
-            <Label Text="{Binding Data.Name}" StyleClass="Strong,Cut" ToolTipProperties.Text="{Binding Data.Name}" />
-            <Label Text="{Binding Data.Path}" StyleClass="Small,Faint,Cut" ToolTipProperties.Text="{Binding Data.Path}" />
-          </VerticalStackLayout>
-          <Grid a:Cells.Size="1.6*">
-            <HorizontalStackLayout Spacing="8" IsVisible="{Binding Data.IsReading}">
-              <ActivityIndicator IsRunning="{Binding Data.IsReading}" WidthRequest="14" HeightRequest="14" VerticalOptions="Center" />
-              <Label Text="Reading" StyleClass="Dim" VerticalOptions="Center" />
-            </HorizontalStackLayout>
-            <a:Badge Text="{Binding Data.Problem}" Kind="Warning" Icon="warning" IsVisible="{Binding Data.HasProblem}" ToolTipProperties.Text="{Binding Data.Problem}" />
-          </Grid>
-        </a:Cells>
       </Grid>
     </DataTemplate>
   </p:Screen.Resources>
@@ -101,28 +114,28 @@
 
           <Label Text="Agents" StyleClass="H2" Margin="0,22,0,8" />
           <a:Tiles x:Name="Agents" />
-          <HorizontalStackLayout x:Name="NoAgents" Spacing="2" IsVisible="False">
+          <FlexLayout x:Name="NoAgents" Wrap="Wrap" AlignItems="Center" IsVisible="False">
             <Label Text="All agents are off." StyleClass="Dim" VerticalOptions="Center" />
             <a:IconButton Kind="Link" Text="Switch them on in Settings." Clicked="OnSettings" AutomationId="agents-on" />
-          </HorizontalStackLayout>
+          </FlexLayout>
 
           <VerticalStackLayout x:Name="Table">
             <Grid ColumnDefinitions="*,Auto" Margin="0,22,0,8">
               <Label Text="Repositories" StyleClass="H2" VerticalOptions="Center" />
-              <SearchBar x:Name="Search" Grid.Column="1" Placeholder="Find a repository" WidthRequest="260" TextChanged="OnSearch" AutomationId="search" />
+              <SearchBar x:Name="Search" Grid.Column="1" Placeholder="Find a repository" TextChanged="OnSearch" AutomationId="search" />
             </Grid>
             <p:RepoTitles x:Name="Titles" Clicked="OnTitle" />
             <Border x:Name="NoHit" StyleClass="Card" Padding="24,32" IsVisible="False">
-              <HorizontalStackLayout Spacing="10" HorizontalOptions="Center">
-                <Label x:Name="NoHitText" StyleClass="Dim" VerticalOptions="Center" />
-                <a:IconButton Text="Clear" Clicked="OnClear" AutomationId="clear" />
-              </HorizontalStackLayout>
+              <VerticalStackLayout Spacing="10">
+                <Label x:Name="NoHitText" StyleClass="Dim" HorizontalTextAlignment="Center" />
+                <a:IconButton Text="Clear" Clicked="OnClear" AutomationId="clear" HorizontalOptions="Center" />
+              </VerticalStackLayout>
             </Border>
           </VerticalStackLayout>
         </VerticalStackLayout>
       </a:RowsView.Header>
     </a:RowsView>
-    <!-- The titles stay visible when the header is above the window. -->
-    <p:RepoTitles x:Name="FixedTitles" Clicked="OnTitle" Margin="24,0" VerticalOptions="Start" IsVisible="False" />
+    <!-- The titles stay visible when the header is above the window. The background covers the rows behind the round corners. -->
+    <p:RepoTitles x:Name="FixedTitles" Clicked="OnTitle" Margin="24,0" BackgroundColor="{DynamicResource Page}" VerticalOptions="Start" IsVisible="False" />
   </Grid>
 </p:Screen>

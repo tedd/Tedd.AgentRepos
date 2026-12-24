@@ -2,10 +2,10 @@ using Microsoft.Maui.Layouts;
 
 namespace AgentRepos.App.Controls;
 
-/// <summary>Boxes beside each other. They have the same width, and in a row the same height. All are in one row, or two in each row when the space is narrow.</summary>
+/// <summary>Boxes beside each other. They have the same width, and in a row the same height. All are in one row; with less space there are two in each row, or one.</summary>
 public sealed class Tiles : Layout
 {
-    const double Gap = 12, OneRowFrom = 780;
+    const double Gap = 12, OneRowFrom = 780, TwoFrom = 410;
 
     protected override ILayoutManager CreateLayoutManager() => new Manager(this);
 
@@ -14,7 +14,7 @@ public sealed class Tiles : Layout
         List<IView[]> Rows(double width)
         {
             var shown = tiles.Where(c => c.Visibility != Visibility.Collapsed).ToList();
-            return [.. shown.Chunk(width >= OneRowFrom ? Math.Max(1, shown.Count) : 2)];
+            return [.. shown.Chunk(width >= OneRowFrom ? Math.Max(1, shown.Count) : width >= TwoFrom ? 2 : 1)];
         }
 
         static double Cell(double width, List<IView[]> rows) => (width - Gap * (rows[0].Length - 1)) / rows[0].Length;

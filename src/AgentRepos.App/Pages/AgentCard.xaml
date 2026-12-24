@@ -21,7 +21,7 @@
       <Grid ColumnDefinitions="30,*" ColumnSpacing="10">
         <a:AgentIcon Agent="{Binding Agent}" Size="30" />
         <VerticalStackLayout Grid.Column="1" VerticalOptions="Center">
-          <Label Text="{Binding Name}" StyleClass="Strong" SemanticProperties.HeadingLevel="Level3" />
+          <Label Text="{Binding Name}" StyleClass="Strong,Cut" SemanticProperties.HeadingLevel="Level3" />
           <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5" BackgroundColor="Transparent" ToolTipProperties.Text="{Binding StateTip}">
             <BoxView Color="{DynamicResource Good}" WidthRequest="8" HeightRequest="8" CornerRadius="4" VerticalOptions="Center" IsVisible="{Binding Working}" />
             <Label Grid.Column="1" Text="{Binding State}" StyleClass="Small,Cut" TextColor="{DynamicResource Good}" IsVisible="{Binding Working}" />

@@ -3,19 +3,18 @@
              xmlns:a="clr-namespace:AgentRepos.App.Controls"
              xmlns:p="clr-namespace:AgentRepos.App.Pages"
              x:Class="AgentRepos.App.Pages.RepoTitles">
-  <Grid HeightRequest="36">
-    <Border StyleClass="Card" StrokeShape="RoundRectangle 8,8,0,0" />
+  <Border StyleClass="Card" StrokeShape="RoundRectangle 8,8,0,0" HeightRequest="36">
     <!-- The same numbers as in the row of a repository, see OverviewPage.xaml. -->
-    <a:Cells x:Name="Row" Padding="16,0">
+    <a:Cells x:Name="Row" Padding="15,0">
       <p:SortTitle a:Cells.Size="*" Key="name" Text="Repository" Number="False" />
       <Label a:Cells.Size="120" a:Cells.From="970" Text="Local branch" StyleClass="ColumnHead" VerticalOptions="Center" />
       <p:SortTitle a:Cells.Size="60" a:Cells.From="596" Key="branches" Text="Branches" />
       <p:SortTitle a:Cells.Size="70" a:Cells.From="520" Key="worktrees" Text="Worktrees" Tip="Worktrees besides the main folder" />
       <p:SortTitle a:Cells.Size="84" Key="dirty" Text="Uncommitted" Tip="Changed files in all folders of the repository" />
-      <p:SortTitle a:Cells.Size="76" Key="open" Text="Not merged" Tip="Branches with work that is not in your local branches" />
-      <p:SortTitle a:Cells.Size="76" Key="unpushed" Text="Not pushed" Tip="Branches with commits that no remote has" />
+      <p:SortTitle a:Cells.Size="76" a:Cells.From="400" Key="open" Text="Not merged" Tip="Branches with work that is not in your local branches" />
+      <p:SortTitle a:Cells.Size="76" a:Cells.From="310" Key="unpushed" Text="Not pushed" Tip="Branches with commits that no remote has" />
       <Label a:Cells.Size="120" a:Cells.From="735" Text="Agents" StyleClass="ColumnHead" VerticalOptions="Center" Margin="8,0,0,0" />
       <p:SortTitle a:Cells.Size="90" a:Cells.From="840" Key="last" Text="Last activity" />
     </a:Cells>
-  </Grid>
+  </Border>
 </ContentView>

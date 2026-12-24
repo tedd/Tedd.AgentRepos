@@ -311,10 +311,33 @@ public sealed class TodoBuilderTests
         Assert.EndsWith("You can remove the worktree. The removal also deletes 2 ignored files or folders: .env and data/.", Why(new() { Ignored = [".env", "data/"], IgnoredTotal = 2 }));
         Assert.EndsWith("The removal also deletes 1 ignored file or folder: .env.", Why(new() { Ignored = [".env"], IgnoredTotal = 1 }));
         Assert.EndsWith("The removal also deletes 1,200 ignored files or folders: a, b, c and 1,197 more.", Why(new() { Ignored = ["a", "b", "c", "d"], IgnoredTotal = 1200 }));
-        Assert.EndsWith("no uncommitted changes. It has submodules, and the app does not look for changes in them. Look there before you remove the worktree.", Why(new(), true).Replace(" The last change was 12 days ago.", ""));
-        Assert.DoesNotContain("You can remove", Why(new(), true));
+        Assert.EndsWith("You can remove the worktree. It has submodules, so git removes it only with --force.", Why(new(), true));
         Assert.EndsWith("You can remove the worktree.", Why(new()));
         Assert.EndsWith("The removal also deletes 1 ignored file or folder: .env.", Build(Repo([], [Home(), W("w", null, new() { Ignored = [".env"], IgnoredTotal = 1 })])).Single().Why);
+    }
+
+    [Fact]
+    public void Commits_in_a_submodule_that_no_remote_has_stop_the_advice_to_remove_the_worktree()
+    {
+        static ModuleWork M(string path, int commits, int stashes = 0, double days = 12, string tip = "t") => new(path, tip, commits, stashes, Ago(days));
+        static WorktreeInfo Lib(WorktreeInfo w, params ModuleWork[] m) => w with { HasSubmodules = true, ModuleWork = m };
+        var r = Repo([B("done", MergeState.Merged, worktree: "w")], [Home(), Lib(W("w", "done"), M("lib", 2))]);
+        var i = Assert.Single(Build(r));
+        Assert.Equal((TodoKind.SubmoduleUnpushed, Urgency.AtRisk, "worktree:w", "done", 2, false), (i.Kind, i.Urgency, i.ItemKey, i.Title, i.Commits, i.Unmerged));
+        Assert.Equal("The repository in lib has 2 commits that only this computer has. Removing the worktree destroys them.", i.Why);
+        Assert.Equal((Urgency.NotMerged, true), Build(Repo([], [Home(), Lib(W("w", null), M("lib", 2, days: 0.1))])).Select(x => (x.Urgency, x.InProgress)).Single());
+        // The main checkout stays, but a push of its branch leaves the commits here
+        i = Assert.Single(Build(Repo([], [Lib(Home(), M("lib", 1, 1), M("ext/a", 0, 1), M("b", 1), M("c", 1), M("d", 1))])));
+        Assert.Equal("The repositories in lib, ext/a, b and 2 more have 4 commits and 2 stashes that only this computer has. A push of this repository does not push them.", i.Why);
+        // One item for each worktree. The other items tell about the commits too, and new ones open a done item again.
+        foreach (var w in (WorktreeInfo[])[W("w", null, Dirty(2)), W("w", null, unique: 1), W("w", null) with { StatusError = "x" }, W("w", null) with { DroppedTip = "0123456789ab", DroppedCommits = 1 }])
+        {
+            var (a, b) = (Build(Repo([], [Home(), Lib(w, M("lib", 1))])).Single(), Build(Repo([], [Home(), Lib(w, M("lib", 2, tip: "u"))])).Single());
+            Assert.Contains("The repository in lib has 1 commit that only this computer has.", a.Why); Assert.NotEqual(a.Fingerprint, b.Fingerprint);
+        }
+        // A commit in the repository around it says nothing new
+        static string Print(string head, string tip) => Build(Repo([], [Lib(Home() with { Head = head }, M("lib", 1, tip: tip))])).Single().Fingerprint;
+        Assert.Equal(Print("1", "t"), Print("2", "t")); Assert.NotEqual(Print("1", "t"), Print("1", "u"));
     }
 
     [Fact]

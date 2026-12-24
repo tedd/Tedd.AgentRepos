@@ -64,7 +64,7 @@ public class BranchTreeTests
 
     static WorktreeInfo Tree(string id, string? branch) => new() { Id = id, Path = "D:/" + id, Branch = branch, Work = new() };
 
-    public static TheoryData<string> NotHarmless => ["dirty", "status error", "not read", "no .git file", "drive away", "other computer", "dropped commits"];
+    public static TheoryData<string> NotHarmless => ["dirty", "status error", "not read", "no .git file", "drive away", "other computer", "dropped commits", "submodule"];
 
     /// <summary>The group "Merged" is closed at the start, so it must have only branches without other work.</summary>
     [Theory, MemberData(nameof(NotHarmless))]
@@ -81,6 +81,7 @@ public class BranchTreeTests
                 "not read" => (b, w with { Work = null }),
                 "no .git file" => (b, w with { Exists = false, Work = null, Missing = WorktreeMissing.NoGitFile }),
                 "drive away" => (b, w with { Exists = false, Work = null, Missing = WorktreeMissing.NotReachable }),
+                "submodule" => (b, w with { ModuleWork = [new("lib", "t", 1, 0, null)] }),
                 "other computer" => (b, w with { Exists = false, Work = null, Missing = WorktreeMissing.NetworkPath }),
                 _ => (b with { DroppedTip = "d", DroppedCommits = 2 }, w)
             };

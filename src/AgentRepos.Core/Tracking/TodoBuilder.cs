@@ -21,7 +21,7 @@ public static class TodoBuilder
     /// <summary>The order of the kinds in a group: what gets lost most easily goes first.</summary>
     internal static readonly TodoKind[] Order =
     [
-        TodoKind.WorktreeUncommitted, TodoKind.DetachedCommits, TodoKind.DroppedCommits, TodoKind.HiddenSnapshot, TodoKind.OrphanFolder, TodoKind.BranchUnpushed, TodoKind.MainUncommitted, TodoKind.Stash,
+        TodoKind.WorktreeUncommitted, TodoKind.DetachedCommits, TodoKind.DroppedCommits, TodoKind.SubmoduleUnpushed, TodoKind.HiddenSnapshot, TodoKind.OrphanFolder, TodoKind.BranchUnpushed, TodoKind.MainUncommitted, TodoKind.Stash,
         TodoKind.StatusUnknown, TodoKind.WorktreeUnreachable, TodoKind.BranchNotMerged, TodoKind.LocalBranchUnpushed, TodoKind.CleanupMergedWorktree, TodoKind.CleanupMissingFolder, TodoKind.CleanupIdleWorktree, TodoKind.CleanupEmptyBranch
     ];
 
@@ -113,7 +113,7 @@ public static class TodoBuilder
             var a = r.Attribution.GetValueOrDefault(w.Key) ?? ofBranch;
             var key = PathNorm.Key(w.Path);
             var live = _liveAt.GetValueOrDefault(key);
-            var last = Latest(w.Work?.NewestChange, a.LastAgentActivity, ofBranch.LastAgentActivity, own?.TipDate, w.IsMain || w.CreatedSource == DateSource.FirstSeen ? null : w.CreatedAt);
+            var last = Latest(w.Work?.NewestChange, a.LastAgentActivity, ofBranch.LastAgentActivity, own?.TipDate, w.ModuleWork.Max(m => m.At), w.IsMain || w.CreatedSource == DateSource.FirstSeen ? null : w.CreatedAt);
             bool busy = live is not null || IsRecent(last);
             // An entry from before the worktree is about a deleted worktree at the same path.
             bool dated = w.CreatedSource is DateSource.Reflog or DateSource.WorktreeFolder;
@@ -129,12 +129,12 @@ public static class TodoBuilder
             void Item(TodoKind kind, string why, int commits = 0, int rank = 0, bool unmerged = false, Urgency? urgency = null)
             {
                 // Bad news that is added to the text must open a done item again.
-                var tip = string.Concat(kind == TodoKind.DroppedCommits ? "" : w.Head, dropped is null ? "" : "|" + dropped, w.Dirty && b?.DroppedTip is { } reset ? "|" + reset : "", unknown ? "|?" : away ? "|" + w.Missing : "");
+                var tip = string.Concat(kind is TodoKind.DroppedCommits or TodoKind.SubmoduleUnpushed ? "" : w.Head, string.Concat(w.ModuleWork.Select(m => "|" + m.Tip)), dropped is null ? "" : "|" + dropped, w.Dirty && b?.DroppedTip is { } reset ? "|" + reset : "", unknown ? "|?" : away ? "|" + w.Missing : "");
                 Add(r, w.Key, kind, w.IsMain ? ItemText.MainCheckout + " (" + (w.Branch ?? "no branch") + ")" : title(), why, tip, w.Work?.Total ?? 0, kind == TodoKind.StatusUnknown ? w.Work?.ReadAt : w.Work?.NewestChange,
                     busy, last, a, rank, w.Branch, w.Path, commits, w.Exists || away ? risk : null, unmerged, urgency);
             }
             var left = dropped is null ? "" : " " + (w.IsMain ? "The main checkout" : "The worktree") + " moved away from " + Lost(w.DroppedCommits, dropped, "no branch", w.IsMain ? null : "Removing the worktree");
-            var tail = Unfinished(w) + (live is null ? "" : " " + Session(live));
+            var tail = (w.ModuleWork.Count == 0 ? "" : " " + Modules(w)) + Unfinished(w) + (live is null ? "" : " " + Session(live));
 
             if (w is { Exists: true, Work: { IsDirty: true } work })
             {
@@ -146,6 +146,7 @@ public static class TodoBuilder
                 why.Append(w.IsMain ? " Discarding the changes destroys " : " Deleting the folder destroys ").Append(one ? "it." : "them.");
                 if (w.StatusError is not null) why.Append(" This can be old or not complete, because the files cannot be read: ").Append(Reason(w)).Append('.');
                 if (work.Remark is { } remark) why.Append(' ').Append(remark);
+                if (w.ModuleWork.Count > 0) why.Append(' ').Append(Modules(w));
                 why.Append(Unfinished(w));
                 int commits = 0;
                 if (b is null)
@@ -187,6 +188,8 @@ public static class TodoBuilder
                 Item(TodoKind.WorktreeUnreachable, Gone(w) + (w.Missing == WorktreeMissing.NoGitFile ? " Work that is not committed can be there." : " It is not known if it has uncommitted files.") + Lock(w) + tail,
                     urgency: w.Missing == WorktreeMissing.NoGitFile ? null : Urgency.NotMerged);
             else if (unknown) Item(TodoKind.StatusUnknown, (status + tail).TrimStart());
+            else if (w.ModuleWork.Count > 0)
+                Item(TodoKind.SubmoduleUnpushed, Modules(w) + (w.IsMain ? " A push of this repository does not push them." : " Removing the worktree destroys them.") + Unfinished(w) + (live is null ? "" : " " + Session(live)), w.ModuleWork.Sum(m => m.Commits));
             // After a reset the log of the worktree is the last trace of the commits.
             else if (w.IsMain || b?.DroppedTip is not null) return;
             else if (!w.Exists) Item(TodoKind.CleanupMissingFolder, Gone(w) + " Git still lists the worktree." + (w.Branch is null ? "" : " The branch " + w.Branch + " stays when you remove the entry.") + Lock(w));
@@ -334,10 +337,20 @@ public static class TodoBuilder
 
         static string Reason(WorktreeInfo w) => ItemText.Cut(w.StatusError!.ReplaceLineEndings(" ").Trim().TrimEnd('.'), 200);
 
+        /// <summary>"The repository in lib has 2 commits and 1 stash that only this computer has."</summary>
+        static string Modules(WorktreeInfo w)
+        {
+            int commits = w.ModuleWork.Sum(m => m.Commits), stashes = w.ModuleWork.Sum(m => m.Stashes);
+            var names = w.ModuleWork.Take(3).Select(m => ItemText.Cut(m.Path, 60)).ToList();
+            if (w.ModuleWork.Count > names.Count) names.Add((w.ModuleWork.Count - names.Count).ToString(CultureInfo.InvariantCulture) + " more");
+            string[] what = [.. commits == 0 ? [] : new[] { ItemText.Count(commits, "commit") }, .. stashes == 0 ? [] : new[] { ItemText.Count(stashes, "stash", "stashes") }];
+            return (w.ModuleWork.Count == 1 ? "The repository in " : "The repositories in ") + ItemText.Join(names) + (w.ModuleWork.Count == 1 ? " has " : " have ") + ItemText.Join(what) + " that only this computer has.";
+        }
+
         /// <summary>git removes a worktree with ignored files without a question.</summary>
         static string Removal(WorktreeInfo w)
         {
-            var text = w.HasSubmodules ? " It has submodules, and the app does not look for changes in them. Look there before you remove the worktree." : " You can remove the worktree.";
+            var text = " You can remove the worktree." + (w.HasSubmodules ? " It has submodules, so git removes it only with --force." : "");
             if (w.Work is { IgnoredTotal: > 0 and var n } work)
             {
                 var names = work.Ignored.Take(3).Select(f => ItemText.Cut(f, 60)).ToList();

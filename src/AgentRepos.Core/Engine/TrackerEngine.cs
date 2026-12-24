@@ -17,7 +17,7 @@ namespace AgentRepos.Core.Engine;
 public sealed partial class TrackerEngine : IAsyncDisposable
 {
     /// <summary>Change it when an update must read all repositories again.</summary>
-    const int CacheVersion = 3;
+    const int CacheVersion = 4;
     // Only nulls are left out. "false" must be written, because some properties are true when they are missing.
     static readonly JsonSerializerOptions Json = new() { IgnoreReadOnlyProperties = true, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
 

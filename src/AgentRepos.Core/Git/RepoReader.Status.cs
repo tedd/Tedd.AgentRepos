@@ -12,16 +12,18 @@ public sealed partial class RepoReader
     const int MaxSearchedFolders = 100;
     const int MaxComparedFiles = 200;
 
-    /// <summary>One git process per worktree in <paramref name="ids"/>. The other worktrees keep what is known.</summary>
+    /// <summary>One git process per worktree in <paramref name="ids"/>, and one per submodule that is checked out there. The other worktrees keep what is known.</summary>
     async Task<IReadOnlyList<WorktreeInfo>> ReadStatusAsync(GitLayout repo, IReadOnlyList<WorktreeInfo> trees, IReadOnlySet<string>? ids, ConcurrentQueue<string> problems, CancellationToken ct) =>
         await Task.WhenAll(trees.Select(async w =>
         {
             if (!w.Exists || ids is not null && !ids.Contains(w.Id)) return w;
             try
             {
-                var (work, gap) = await ReadWorkingStateAsync(w, trees, background: ids is null && trees.Count > 1, ct).ConfigureAwait(false);
+                var (work, gap, hasModules, modules) = await ReadWorkingStateAsync(w, trees, background: ids is null && trees.Count > 1, ct).ConfigureAwait(false);
                 if (gap is not null) problems.Enqueue($"The status of {w.Path} is not complete. {gap}");
-                return w with { Work = work, StatusError = gap, HasSubmodules = GitFiles.HasSubmodules(w.Path) };
+                // When the same part stays unreadable, the time stays too. Else each scan opens a done item again.
+                if (gap is not null && w.StatusError == gap && w.Work is { } before) work = work with { ReadAt = before.ReadAt };
+                return w with { Work = work, StatusError = gap, HasSubmodules = hasModules, ModuleWork = modules };
             }
             catch (Exception x) when (x is not OperationCanceledException)
             {
@@ -34,50 +36,82 @@ public sealed partial class RepoReader
             }
         })).ConfigureAwait(false);
 
-    /// <returns>Gap: why the answer is not complete. For example, git only warns about folders that it could not open.</returns>
-    async Task<(WorkingState Work, string? Gap)> ReadWorkingStateAsync(WorktreeInfo w, IReadOnlyList<WorktreeInfo> all, bool background, CancellationToken ct)
+    /// <param name="Gap">Why the answer is not complete. For example, git only warns about folders that it could not open.</param>
+    /// <param name="HasModules">Submodules or other repositories are checked out in the folder. Their files are in <paramref name="Work"/>.</param>
+    sealed record FolderState(WorkingState Work, string? Gap, bool HasModules, IReadOnlyList<ModuleWork> Modules);
+
+    Task<FolderState> ReadWorkingStateAsync(WorktreeInfo w, IReadOnlyList<WorktreeInfo> all, bool background, CancellationToken ct)
     {
         var at = GitFiles.Find(w.Path, up: false) ?? throw new IOException("The .git file in the folder does not lead to a repository.");
         if (!w.IsMain && !Path.GetFileName(at.GitDir).Equals(w.Id, StringComparison.OrdinalIgnoreCase)) throw new IOException("The folder belongs to another repository or worktree now.");
-        // "dirty" = report only a submodule that is on another commit. No process and no scan in the submodule.
+        // The files in a folder that lost its .git file belong to this one again, also for git
+        var others = all.Where(o => o.Id != w.Id && o.Missing != WorktreeMissing.NoGitFile).Select(o => o.Path).ToList();
+        return ReadFolderAsync(new(at, w.Path, others, w.IsMain ? null : all.FirstOrDefault(m => m is { IsMain: true, Exists: true })?.Path, w.IsMain && GitFiles.RemoteUrl(at.CommonDir, out _) is null, background), ct);
+    }
+
+    /// <summary>A checkout to read: a worktree or a submodule in it.</summary>
+    /// <param name="Others">The folders of other worktrees, which can be inside of this one.</param>
+    /// <param name="Main">The same folder in the main checkout, see <see cref="ParseStatus"/>.</param>
+    /// <param name="NoRemote">The main checkout of a repository without a remote. Then "not pushed" is no news.</param>
+    sealed record Checkout(GitLayout At, string Folder, IReadOnlyList<string> Others, string? Main, bool NoRemote, bool Background);
+
+    /// <summary>One git process.</summary>
+    async Task<(WorkingState Work, string? Gap, List<string> Links)> ReadFilesAsync(Checkout c, CancellationToken ct)
+    {
+        var (at, folder) = (c.At, c.Folder);
+        // "dirty" = report only a submodule that is on another commit. No unprotected process and no scan in the submodule: the app reads it by itself.
         // "matching" = an ignored folder is one entry, and git does not look into it.
         List<string> args = ["status", "--porcelain=v2", "-z", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=dirty", "--find-renames"];
-        var nested = NestedIn(w, all);
+        var nested = NestedIn(folder, c.Others);
         if (nested.Count > 0) { args.Add("--"); args.Add("."); args.AddRange(nested.Select(n => ":(exclude,top,literal,icase)" + n)); }
         // With a split index each reader sets the write time of the shared part. Then git must run without the right to do that.
         bool split = Directory.EnumerateFiles(at.GitDir, "sharedindex.*").Any();
         if (split && !_git.CanProtect(at.GitDir)) throw new IOException("The repository has a split index, and git would change its write time on this drive.");
-        var env = new Dictionary<string, string>();
-        if (at.NeedsGitDir) (env["GIT_DIR"], env["GIT_WORK_TREE"]) = (at.GitDir, w.Path);
+        var env = PlaceOf(at, folder);
         // git-lfs copies a changed file into its storage each time that it is asked for the state
         var lfs = Path.Combine(_scratch, "lfs-" + Guid.NewGuid().ToString("N")[..12]);
         List<(string Key, string Value)> config = [("lfs.storage", lfs.Replace('\\', '/')), ("core.filemode", "false")];
-        var filters = await ForeignFiltersAsync(at, w.Path, env, ct).ConfigureAwait(false);
+        var filters = await ForeignFiltersAsync(at, folder, env, ct).ConfigureAwait(false);
         foreach (var f in filters) config.AddRange([($"filter.{f}.clean", ""), ($"filter.{f}.process", ""), ($"filter.{f}.required", "false")]);
         // Not with "-c": the name of a filter can have a "="
         env["GIT_CONFIG_COUNT"] = config.Count.ToString(CultureInfo.InvariantCulture);
         for (int i = 0; i < config.Count; i++) (env["GIT_CONFIG_KEY_" + i], env["GIT_CONFIG_VALUE_" + i]) = config[i];
         try
         {
-            var r = await _git.RunAsync(w.Path, args, env: env, background: background, lowIntegrity: split, ct: ct).ConfigureAwait(false);
+            var r = await _git.RunAsync(folder, args, env: env, background: c.Background, lowIntegrity: split, ct: ct).ConfigureAwait(false);
             if (!r.Ok) throw GitFailedException.Of(args, r);
-            var edited = new List<string>();
-            var work = AddUnchecked(ParseStatus(r.Out, w.Path, nested, w.IsMain ? null : all.FirstOrDefault(m => m is { IsMain: true, Exists: true })?.Path, edited), w, at.GitDir);
+            var index = ReadIndex(at); var edited = new List<string>();
+            var work = AddUnchecked(ParseStatus(r.Out, folder, nested, c.Main, edited), folder, index);
             if (split) work = work with { IgnoredFolders = [] }; // tracked files can be in the other part of the index
             if (filters.Count > 0 && edited.Count > 0)
             {
                 // Without the filter git compares the text of the file with the text that the filter made from it
-                var a = await _git.RunAsync(w.Path, ["check-attr", "-z", "--stdin", "filter"], string.Join('\0', edited) + '\0', env, background, lowIntegrity: split, ct: ct).ConfigureAwait(false);
+                var a = await _git.RunAsync(folder, ["check-attr", "-z", "--stdin", "filter"], string.Join('\0', edited) + '\0', env, c.Background, lowIntegrity: split, ct: ct).ConfigureAwait(false);
                 if (!a.Ok) throw GitFailedException.Of(["check-attr"], a);
                 int unsure = a.Out.Split('\0').Chunk(3).Count(f => f.Length == 3 && filters.Contains(f[2])); // path NUL "filter" NUL name NUL
                 if (unsure > 0) work = work with { Remark = $"The repository names its own filter programs. AgentRepos does not start them, so {(unsure == 1 ? "1 file" : unsure.ToString("N0", CultureInfo.InvariantCulture) + " files")} can be in the list without a change." };
             }
-            return (work, GapIn(r.Err));
+            return (work, GapIn(r.Err), [.. index.Links.Except(nested, StringComparer.OrdinalIgnoreCase)]); // "git add ." can put another worktree into the index
         }
         finally { if (Directory.Exists(lfs)) MergeDetector.Delete(lfs); }
     }
 
-    readonly ConcurrentDictionary<string, (DateTime, long, List<(string Path, uint Size, uint WrittenAt)> Files, HashSet<string>? Watched)> _unchecked = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>What <see cref="GitFiles.ReadIndex"/> found in an index file with this time and length.</summary>
+    sealed record IndexFacts(DateTime Time, long Length, List<(string Path, uint Size, uint WrittenAt)> Unchecked, List<string> Links, HashSet<string>? Watched);
+    readonly ConcurrentDictionary<string, IndexFacts> _indexes = new(StringComparer.OrdinalIgnoreCase);
+
+    IndexFacts ReadIndex(GitLayout at)
+    {
+        var index = new FileInfo(Path.Combine(at.GitDir, "index"));
+        if (!index.Exists) return new(default, 0, [], [], []);
+        if (_indexes.TryGetValue(at.GitDir, out var known) && (known.Time, known.Length) == (index.LastWriteTimeUtc, index.Length)) return known;
+        int bytes = GitFiles.OidBytes(at.CommonDir);
+        var (files, links, watched) = GitFiles.ReadIndex(index.FullName, bytes);
+        // The shared part of a split index has most of the entries
+        foreach (var part in Directory.EnumerateFiles(at.GitDir, "sharedindex.*")) links.AddRange(GitFiles.ReadIndex(part, bytes).Links);
+        return _indexes[at.GitDir] = new(index.LastWriteTimeUtc, index.Length, files, [.. links.Where(l => l.Length > 0).Distinct(StringComparer.Ordinal)], watched);
+    }
+
     /// <summary>A sparse checkout marks each file that is not in the folder. More than this are not looked at.</summary>
     const int MaxUnchecked = 1000;
 
@@ -85,17 +119,10 @@ public sealed partial class RepoReader
     /// Adds changed files that git does not look at to the ignored ones: "git worktree remove" deletes both without a question.
     /// Git tells the changes of a tracked file also in an ignored folder. Then the monitor must watch the folder.
     /// </summary>
-    WorkingState AddUnchecked(WorkingState work, WorktreeInfo w, string gitDir)
+    static WorkingState AddUnchecked(WorkingState work, string folder, IndexFacts index)
     {
-        var index = new FileInfo(Path.Combine(gitDir, "index"));
-        if (!index.Exists) return work;
-        if (!_unchecked.TryGetValue(gitDir, out var known) || (known.Item1, known.Item2) != (index.LastWriteTimeUtc, index.Length))
-        {
-            var (files, watched) = GitFiles.ReadIndex(index.FullName, w.Head.Length == 64 ? 32 : 20);
-            _unchecked[gitDir] = known = (index.LastWriteTimeUtc, index.Length, files, watched);
-        }
-        if (known.Watched is not { Count: 0 }) work = work with { IgnoredFolders = [.. work.IgnoredFolders.Where(f => known.Watched?.Contains(f) == false)] };
-        var changed = known.Files.Take(MaxUnchecked).Where(f => new FileInfo(Path.Combine(w.Path, f.Path)) is { Exists: true } now
+        if (index.Watched is not { Count: 0 }) work = work with { IgnoredFolders = [.. work.IgnoredFolders.Where(f => index.Watched?.Contains(f) == false)] };
+        var changed = index.Unchecked.Take(MaxUnchecked).Where(f => new FileInfo(Path.Combine(folder, f.Path)) is { Exists: true } now
             && ((uint)now.Length != f.Size || (uint)new DateTimeOffset(now.LastWriteTimeUtc).ToUnixTimeSeconds() != f.WrittenAt)).Select(f => f.Path).ToList();
         return changed.Count == 0 ? work : work with { Ignored = [.. changed.Concat(work.Ignored).Take(WorkingState.MaxIgnored)], IgnoredTotal = work.IgnoredTotal + changed.Count };
     }
@@ -137,13 +164,12 @@ public sealed partial class RepoReader
     }
 
     /// <summary>Other worktrees inside this one (for example .claude/worktrees/x), relative with '/'. Without the exclusion they are "untracked".</summary>
-    static List<string> NestedIn(WorktreeInfo w, IReadOnlyList<WorktreeInfo> all)
+    static List<string> NestedIn(string folder, IReadOnlyList<string> others)
     {
-        var key = PathNorm.Key(w.Path);
+        var key = PathNorm.Key(folder);
         const int maxChars = 20_000; // Windows allows 32,767 for a command line
         int chars = 0;
-        // The files in a folder that lost its .git file belong to this one again, also for git
-        return all.Where(o => o.Id != w.Id && o.Missing != WorktreeMissing.NoGitFile && PathNorm.Key(o.Path) is var k && k != key && PathNorm.IsUnder(k, key)).Select(o => PathNorm.Native(o.Path)[(key.Length + 1)..].Replace('\\', '/'))
+        return others.Where(o => PathNorm.Key(o) is var k && k != key && PathNorm.IsUnder(k, key)).Select(o => PathNorm.Native(o)[(key.Length + 1)..].Replace('\\', '/'))
             .TakeWhile(p => (chars += p.Length + 40) < maxChars).ToList();
     }
 

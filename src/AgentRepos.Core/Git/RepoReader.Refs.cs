@@ -168,7 +168,7 @@ public sealed partial class RepoReader
             return new WorktreeInfo
             {
                 Id = t.Id, Path = t.Path, IsMain = t.Id.Length == 0, Branch = t.Branch, Head = head, Exists = t.Exists, Missing = t.Missing, Locked = t.Locked, LockReason = t.LockReason, Operation = t.Operation,
-                CreatedAt = t.CreatedAt, CreatedSource = t.CreatedSource, Work = same?.Work, StatusError = same?.StatusError, HasSubmodules = same?.HasSubmodules == true, CodexThreadId = t.CodexThreadId, ClaudeDesktopMark = t.ClaudeDesktopMark,
+                CreatedAt = t.CreatedAt, CreatedSource = t.CreatedSource, Work = same?.Work, StatusError = same?.StatusError, HasSubmodules = same?.HasSubmodules == true, ModuleWork = same?.ModuleWork ?? [], CodexThreadId = t.CodexThreadId, ClaudeDesktopMark = t.ClaudeDesktopMark,
                 DroppedTip = t.HeadOid is not null && same?.Head == head ? same.DroppedTip : null, DroppedCommits = t.HeadOid is not null && same?.Head == head ? same.DroppedCommits : 0,
                 UniqueCommits = t.HeadOid is null ? 0 : facts is not null ? facts.Unique.GetValueOrDefault(t.HeadOid) : before.GetValueOrDefault(t.Id)?.UniqueCommits ?? 0,
             };

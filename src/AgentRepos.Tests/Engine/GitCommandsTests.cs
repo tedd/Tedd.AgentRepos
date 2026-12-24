@@ -202,6 +202,7 @@ public sealed class GitCommandsTests : IDisposable
         Assert.Equal(["See the uncommitted files"], Labels(For(Merged, Tree with { Work = Dirty() })));
         Assert.Empty(For(Merged, Tree with { Operation = GitOperation.Rebase }));
         Assert.Empty(For(Merged, Tree with { HasSubmodules = true }));
+        Assert.Equal([new("See the commits in ext/lib", @"git -C 'D:\wt\x\ext\lib' log HEAD --branches --not --remotes")], For(Merged, Tree with { HasSubmodules = true, ModuleWork = [new("ext/lib", Tip, 1, 0, null), new("b", Tip, 0, 1, null)] }));
         Assert.Empty(For(Merged with { WorktreeId = "" }, Tree with { Id = "", Path = Main, IsMain = true }));
     }
 

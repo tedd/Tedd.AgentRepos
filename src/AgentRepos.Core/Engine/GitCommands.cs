@@ -51,6 +51,8 @@ public static class GitCommands
     static bool IsOid(string s) => s.Length >= 8 && s.All(char.IsAsciiHexDigit);
 
     public static string? Status(string path) => Git(path, "status");
+    /// <summary>For a submodule, whose commits are often on no branch.</summary>
+    public static string? UnpushedCommits(string path) => Git(path, "log HEAD --branches --not --remotes");
     public static string? Switch(string path, string branch) => Git(path, "switch", branch);
     /// <summary>The full reference, because git reads a name that starts with "+" as "overwrite".</summary>
     public static string? Push(string path, string branch) => Git(path, "push -u origin", Heads + branch);
@@ -86,6 +88,7 @@ public static class GitCommands
 
         if (w is { Exists: true, Dirty: true }) Add("See the uncommitted files", Status(w.Path));
         else if (w is { Exists: true, StatusError: not null }) Add("See the status of the folder", Status(w.Path));
+        if (w is { Exists: true }) foreach (var m in w.ModuleWork.Where(m => m.Commits > 0)) Add("See the commits in " + m.Path, UnpushedCommits(Path.Combine(w.Path, m.Path.Replace('/', '\\'))));
         if (w is { Missing: WorktreeMissing.NoGitFile }) Add("Write the missing .git file of the folder again", RepairWorktrees(main));
         // The commits are in the repository, so this works also when the folder is gone.
         if (w is { Branch: null, UniqueCommits: > 0 }) Keep("Keep the commits on a branch", w.Head);
@@ -98,7 +101,7 @@ public static class GitCommands
 
         // "prune" acts on all missing worktrees at once. With the entry of a worktree its reflog goes, and that can be the last trace of commits.
         bool prune = w is { Exists: false } && repo.Worktrees.All(x => x.Exists || x is { Missing: WorktreeMissing.Deleted, UniqueCommits: 0, DroppedTip: null });
-        // git itself refuses when there are submodules, and the app does not look into them.
+        // git itself refuses when there are submodules. A command with "--force" would also delete files that are newer than the last scan.
         bool remove = w is { IsMain: false, KnownClean: true, Operation: GitOperation.None, HasSubmodules: false, DroppedTip: null } && (w.Branch is not null || w.UniqueCommits == 0);
         bool done = b is null ? w is { Branch: null } : b.DroppedTip is null && (b.IsMerged || b.Merge == MergeState.NoCommits);
 

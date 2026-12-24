@@ -315,16 +315,22 @@ internal static partial class GitFiles
                 later.RemoveRange(before.Count, later.Count - before.Count);
                 continue;
             }
-            if (e.OldOid != e.NewOid && !(IsZero(e.OldOid) && !e.Message.StartsWith("commit", StringComparison.Ordinal))) // else nothing moved, or this line is the creation
+            if (HasMoved(e))
             {
                 if (leaves || IsReset(e.Message)) { if (own) (tip, later, own) = (e.OldOid, [], false); }
-                else if (!OnlyMoves(e.Message) && !FromOthers(e.Message)) { own = true; later.Add(e.NewOid); }
+                else if (MakesCommits(e.Message)) { own = true; later.Add(e.NewOid); }
             }
             if (leaves) before = (tip, later, later.Count);
         }
         return tip is null ? null : new(tip, later);
     }
 
+    /// <summary>The commits that were made here. A fetch or a checkout also brings new commits, but others made them.</summary>
+    public static IEnumerable<ReflogEntry> OwnCommits(IEnumerable<ReflogEntry> log) => log.Where(e => HasMoved(e) && MakesCommits(e.Message));
+
+    /// <summary>False: nothing moved, or this line is the creation.</summary>
+    static bool HasMoved(ReflogEntry e) => e.OldOid != e.NewOid && !(IsZero(e.OldOid) && !e.Message.StartsWith("commit", StringComparison.Ordinal));
+    static bool MakesCommits(string m) => !OnlyMoves(m) && !FromOthers(m);
     static bool FromOthers(string m) => m.StartsWith("fetch", StringComparison.Ordinal) || m.StartsWith("clone", StringComparison.Ordinal) || m.StartsWith("branch: Created from", StringComparison.Ordinal)
         || m.StartsWith("checkout", StringComparison.Ordinal) || m.Contains("(start): ", StringComparison.Ordinal) || m.Contains("(abort): ", StringComparison.Ordinal);
     static bool IsReset(string m) => m.StartsWith("branch: Reset to", StringComparison.Ordinal) || m.StartsWith("reset: moving to", StringComparison.Ordinal) || m.EndsWith(": forced-update", StringComparison.Ordinal);
@@ -395,9 +401,33 @@ internal static partial class GitFiles
         return url[..s] + (ssh ? user.Split(':')[0] + "@" : "") + url[(at + 1)..];
     }
 
-    /// <summary>Folders of the submodules that are checked out here.</summary>
-    public static bool HasSubmodules(string worktree) => File.Exists(Path.Combine(worktree, ".gitmodules")) && ReadConfig(worktree, out _, ".gitmodules").Any(c =>
-        c is { Section: "submodule", Key: "path", Value.Length: > 0 } && !Path.IsPathRooted(c.Value) && !c.Value.Contains("..") && Path.Exists(Path.Combine(worktree, c.Value, ".git")));
+    /// <summary>The folder is the root of a checkout and a real part of the worktree. A link leads to files that are not in it.</summary>
+    /// <param name="path">From the index, relative with '/'.</param>
+    public static bool IsCheckedOut(string worktree, string path)
+    {
+        if (path.Length == 0 || Path.IsPathRooted(path) || path.Split('/').Contains("..")) return false;
+        try
+        {
+            var at = worktree;
+            foreach (var part in path.Split('/')) if (File.GetAttributes(at = Path.Combine(at, part)).HasFlag(FileAttributes.ReparsePoint)) return false;
+            return IsThere(Path.Combine(at, ".git"));
+        }
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+
+    /// <summary>
+    /// The setting "ignore" of the submodules by path: the project or the user does not want to see new files ("untracked") or any changes ("dirty", "all").
+    /// The empty path has the value for all others.
+    /// </summary>
+    public static Dictionary<string, string> ReadIgnoreSettings(string worktree, string common)
+    {
+        var res = new Dictionary<string, string>(StringComparer.Ordinal);
+        var own = ReadConfig(common, out _);
+        if (own.LastOrDefault(c => c is { Section: "diff", Key: "ignoresubmodules" }).Value is { } all) res[""] = all;
+        foreach (var m in ReadConfig(worktree, out _, ".gitmodules").Where(c => c.Section == "submodule" && c.Sub is not null).GroupBy(c => c.Sub))
+            if (m.LastOrDefault(c => c.Key == "path").Value is { Length: > 0 } path && (own.LastOrDefault(c => c.Section == "submodule" && c.Sub == m.Key && c.Key == "ignore").Value ?? m.LastOrDefault(c => c.Key == "ignore").Value) is { } value) res[path] = value;
+        return res;
+    }
 
     /// <summary>The text of a configuration file has a word. Not exact, but it needs no process: git must only be asked when this is true.</summary>
     public static bool ConfigHas(string gitDir, string name, string word) => ReadText(Path.Combine(gitDir, name))?.Contains(word, StringComparison.OrdinalIgnoreCase) == true;
@@ -500,19 +530,21 @@ internal static partial class GitFiles
     }
 
     /// <summary>
-    /// Files that the user or an agent marked with "git update-index --skip-worktree" or "--assume-unchanged", with their size and write time at the last
-    /// check. git status leaves out their changes. Reads the index file, because "git ls-files -v" would be one more process for each worktree.
+    /// Unchecked: files that the user or an agent marked with "git update-index --skip-worktree" or "--assume-unchanged", with their size and write time at
+    /// the last check. git status leaves out their changes. Links: folders that are a repository of their own, thus submodules and the repositories that
+    /// "git add ." found. Reads the index file, because "git ls-files" would be one more process for each worktree.
     /// </summary>
     /// <returns>Watched: folders that lead to a tracked file in "bin", "obj" and so on, relative with '/'. Null when the index cannot be read.</returns>
-    public static (List<(string Path, uint Size, uint WrittenAt)> Unchecked, HashSet<string>? Watched) ReadIndex(string indexFile, int oidBytes)
+    public static (List<(string Path, uint Size, uint WrittenAt)> Unchecked, List<string> Links, HashSet<string>? Watched) ReadIndex(string indexFile, int oidBytes)
     {
-        var res = new List<(string, uint, uint)>(); var watched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        const uint gitlink = 0xE000;
+        var res = new List<(string, uint, uint)>(); var links = new List<string>(); var watched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             ReadOnlySpan<byte> all = ReadBytes(indexFile);
             static uint Int(ReadOnlySpan<byte> s) => BinaryPrimitives.ReadUInt32BigEndian(s);
             var version = Int(all[4..]);
-            if (!all.StartsWith("DIRC"u8) || version is < 2 or > 4) return (res, null);
+            if (!all.StartsWith("DIRC"u8) || version is < 2 or > 4) return (res, links, null);
             var name = new List<byte>(); // version 4 stores only the difference to the name before
             byte[] folder = []; // of the entry before: most files follow another one in the same folder
             int at = 12;
@@ -528,19 +560,22 @@ internal static partial class GitFiles
                     name.RemoveRange(name.Count - cut, cut);
                 }
                 int length = e[size..].IndexOf((byte)0);
-                bool marked = (flags & 0x8000) != 0 || (more & 0x4000) != 0;
+                bool marked = (flags & 0x8000) != 0 || (more & 0x4000) != 0, link = Int(e[24..]) == gitlink;
                 if (version == 4) name.AddRange(e.Slice(size, length));
                 var path = version == 4 ? CollectionsMarshal.AsSpan(name) : e.Slice(size, length);
-                if (marked) res.Add((Encoding.UTF8.GetString(path), Int(e[36..]), Int(e[8..])));
+                if (link) links.Add(Encoding.UTF8.GetString(path)); else if (marked) res.Add((Encoding.UTF8.GetString(path), Int(e[36..]), Int(e[8..])));
                 var parent = path[..Math.Max(0, path.LastIndexOf((byte)'/'))];
                 if (!parent.SequenceEqual(folder) && Encoding.UTF8.GetString(folder = parent.ToArray()) is var f && NoiseFolders.IsIn(f, '/'))
                     while (watched.Add(f) && f.LastIndexOf('/') is > 0 and var cut) f = f[..cut];
                 at += version == 4 ? size + length + 1 : (size + length + 8) & ~7;
             }
         }
-        catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException or IndexOutOfRangeException) { return (res, null); }
-        return (res, watched);
+        catch (Exception x) when (x is IOException or UnauthorizedAccessException or ArgumentException or IndexOutOfRangeException) { return (res, links, null); }
+        return (res, links, watched);
     }
+
+    /// <summary>The number of bytes of an object id in this repository.</summary>
+    public static int OidBytes(string common) => ReadConfig(common, out _).Any(c => c is { Section: "extensions", Key: "objectformat", Value: "sha256" }) ? 32 : 20;
 
     /// <summary>Null when the file does not exist.</summary>
     public static DateTimeOffset? WriteTime(string path)

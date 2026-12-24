@@ -6,6 +6,8 @@ public enum TodoKind
     BranchUnpushed, MainUncommitted, Stash, BranchNotMerged,
     /// <summary>One of the user's own local branches has commits that no remote has, and nothing happened there in the idle period.</summary>
     LocalBranchUnpushed,
+    /// <summary>A submodule of a clean worktree has commits or stashes that no remote has.</summary>
+    SubmoduleUnpushed,
     /// <summary>A reset removed commits from a branch, and nothing else has them.</summary>
     DroppedCommits,
     /// <summary>The status of a worktree cannot be read, so uncommitted work can be there.</summary>

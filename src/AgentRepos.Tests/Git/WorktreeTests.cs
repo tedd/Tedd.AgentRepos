@@ -159,12 +159,12 @@ public sealed class WorktreeTests : IDisposable
     }
 
     [Fact]
-    public async Task Submodules_are_not_searched()
+    public async Task Changes_in_a_submodule_are_changes_of_the_worktree()
     {
         var lib = new GitRepo(_dir, "lib"); lib.Commit("lib", ("l.txt", "1"));
         _repo.Run("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib.Path, "lib"); _repo.Commit("add lib");
         _repo.Write("lib/l.txt", "2"); _repo.Write("lib/new.txt", "2");
-        Assert.False((await Read())[""].Dirty);
+        Assert.Equal([("lib/l.txt", 'M'), ("lib/new.txt", '?')], (await Read())[""].Work!.Files.Select(f => (f.Path, f.Status)));
         _repo.CommitIn(Path.Combine(_repo.Path, "lib"), "changed");
         Assert.Equal([("lib", 'M')], (await Read())[""].Work!.Files.Select(f => (f.Path, f.Status)));  // another commit is a change of this repository
         // The submodule itself is a repository with its own main checkout

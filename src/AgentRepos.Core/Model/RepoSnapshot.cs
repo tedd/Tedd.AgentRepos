@@ -137,8 +137,13 @@ public sealed record WorktreeInfo
     public WorkingState? Work { get; init; }
     /// <summary>The last read of the status failed or was not complete. <see cref="Work"/> is then old or null, and "clean" must not be told.</summary>
     public string? StatusError { get; init; }
-    /// <summary>The app does not look for uncommitted files in submodules.</summary>
+    /// <summary>
+    /// A submodule is checked out in the folder, or another repository that git has in its index. Their uncommitted files are in <see cref="Work"/>.
+    /// git removes such a worktree only with "--force".
+    /// </summary>
     public bool HasSubmodules { get; init; }
+    /// <summary>The submodules with commits or stashes that no remote has.</summary>
+    public IReadOnlyList<ModuleWork> ModuleWork { get; init; } = [];
     /// <summary>For a detached HEAD: commits that no branch, remote or tag has.</summary>
     public int UniqueCommits { get; init; }
     /// <summary>For a detached HEAD that moved away from own commits: the last of these commits, if no branch, remote or tag has it. Only the reflog of the worktree keeps it.</summary>
@@ -191,6 +196,12 @@ public sealed record WorkingState
 /// <param name="Path">Relative to the worktree, with '/'.</param>
 /// <param name="Status">M, A, D, R, C, T, U (conflict) or ? (untracked).</param>
 public sealed record ChangedFile(string Path, char Status, DateTimeOffset? WrittenAt);
+
+/// <summary>Commits in a submodule or embedded repository. The repository around it has only the id of one commit, and a push does not bring the others to a server.</summary>
+/// <param name="Path">Relative to the worktree, with '/'.</param>
+/// <param name="Tip">The last of the commits or stashes.</param>
+/// <param name="Commits">Commits that were made here and that no remote has.</param>
+public sealed record ModuleWork(string Path, string Tip, int Commits, int Stashes, DateTimeOffset? At);
 
 public sealed record StashInfo(int Index, string Oid, DateTimeOffset At, string Message, string? Branch);
 

@@ -16,8 +16,8 @@ public enum TreeGroup
 public sealed record TreeNode(string Key, BranchInfo? Branch, WorktreeInfo? Worktree, StashInfo? Stash, HiddenWork? Hidden,
     ItemAttribution Attribution, DateTimeOffset? LastActivity, IReadOnlyList<TreeNode> Children)
 {
-    /// <summary>Work that is only here: uncommitted files, commits that are not pushed, or commits that no branch has.</summary>
-    public bool AtRisk => Worktree is { Dirty: true } or { UniqueCommits: > 0 } or { DroppedTip: not null } or { Exists: false, Missing: WorktreeMissing.NoGitFile }
+    /// <summary>Work that is only here: uncommitted files, commits that are not pushed, also those of a submodule, or commits that no branch has.</summary>
+    public bool AtRisk => Worktree is { Dirty: true } or { UniqueCommits: > 0 } or { DroppedTip: not null } or { ModuleWork.Count: > 0 } or { Exists: false, Missing: WorktreeMissing.NoGitFile }
         || Branch is { HasOpenWork: true, Unpushed: > 0 } or { DroppedTip: not null } || Stash is not null || Hidden is not null;
     /// <summary>The files of the worktree cannot be read now, so uncommitted work can be there.</summary>
     public bool Unknown => Worktree is { Exists: true, StatusError: not null } or { Exists: true, Work: null } or { Exists: false, Missing: WorktreeMissing.NotReachable or WorktreeMissing.NetworkPath };

@@ -408,7 +408,7 @@ internal sealed class JournalReader
         var id = root.WorktreeId ?? (hit.AdminId is null ? "" : repo.WorktreeId(hit.AdminId));
         switch (hit.Kind)
         {
-            case DirKind.Files: if (_present.GetValueOrDefault(root.Path, true)) batch.Add(repo, RefreshParts.Status, id); break;
+            case DirKind.Files or DirKind.Module: if (_present.GetValueOrDefault(root.Path, true)) batch.Add(repo, RefreshParts.Status, id); break;
             case DirKind.GitTop: batch.Add(repo, ChangedGitFiles(root.Path, info.FirstUsn, next), id); break;
             case DirKind.WorktreeAdmin: batch.Add(repo, ChangedGitFiles(AdminFolder(root, hit.AdminId!), info.FirstUsn, next), id); break;
             case DirKind.WorktreeRefTable: batch.Add(repo, GitFiles.Any, id); break;

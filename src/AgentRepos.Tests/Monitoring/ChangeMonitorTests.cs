@@ -66,6 +66,25 @@ public sealed class ChangeMonitorTests : IDisposable
     }
 
     [Theory] [InlineData(false)] [InlineData(true)]
+    public async Task Work_in_a_submodule_is_a_change_of_its_worktree(bool watcher)
+    {
+        await using var m = new MonitorHarness(_dir, watcher);
+        var app = m.NewRepo(); var server = m.NewRepo("lib"); m.Repos.RemoveAt(1);
+        Git(app, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", server, "ext/lib"); Git(app, "commit", "-qm", "add lib");
+        var a = m.AddWorktree("a"); Git(a, "-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init");
+        await m.StartAsync();
+        foreach (var (lib, scope) in (KeyValuePair<string, string>[])[new(_dir["app/ext/lib"], "Status[main]"), new(_dir["wt/a/ext/lib"], "Status[a]")])
+        {
+            Git(lib, "commit", "-q", "--allow-empty", "-m", "own");
+            Assert.Equal(scope, await m.TakeRepoAsync());
+            Git(lib, "push", "-q", "origin", "HEAD:refs/heads/" + Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(lib)))); // writes only refs/remotes
+            Assert.Equal(scope, await m.TakeRepoAsync());
+            Git(lib, "hash-object", "-w", _dir["app/a.txt"]);
+            Assert.Equal("", await m.TakeRepoAsync());
+        }
+    }
+
+    [Theory] [InlineData(false)] [InlineData(true)]
     public async Task Things_that_do_not_matter_are_not_reported(bool watcher)
     {
         await using var m = new MonitorHarness(_dir, watcher);

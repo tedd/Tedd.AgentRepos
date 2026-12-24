@@ -38,7 +38,14 @@ public sealed class WatchMapTests
     [InlineData(@"\r\out\notes", "r::Files")] // git ignores it, but it can be work
     [InlineData(@"\r\bin\x", "r::Files")]
     [InlineData(@"\r\.claude\worktrees\a\bin\x", "-")]
-    [InlineData(@"\r\sub\.git\refs", "-")] // a nested repository that is not a target
+    [InlineData(@"\r\sub\.git", "r::Module")] // a repository in a worktree
+    [InlineData(@"\r\sub\.git\refs", "r::Module")]
+    [InlineData(@"\r\sub\.git\refs\remotes\origin", "r::Module")]
+    [InlineData(@"\r\sub\.git\refs\codex\x", "-")]
+    [InlineData(@"\r\sub\.git\objects\ab", "-")]
+    [InlineData(@"\r\sub\.git\logs\refs", "-")]
+    [InlineData(@"\r\node_modules\x\.git", "-")]
+    [InlineData(@"\r\.claude\worktrees\a\sub\.git\refs\heads", "r:a:Module")]
     [InlineData(@"\r2\src", "-")]
     [InlineData(@"\", "-")]
     [InlineData(@"\r\.claude\worktrees\a", "r:a:Files")]
@@ -61,7 +68,13 @@ public sealed class WatchMapTests
     [InlineData(@"\r\.git\worktrees\b\logs", "-")]
     [InlineData(@"\r\.git\worktrees\b\rebase-merge", "-")]
     [InlineData(@"\r\.git\worktrees\b\reftable", "r:b:WorktreeRefTable")]
-    [InlineData(@"\r\.git\modules\m\refs\heads", "-")]
+    [InlineData(@"\r\.git\modules\ext\m\refs\heads", "r::Module")]
+    [InlineData(@"\r\.git\modules\ext\m", "r::Module")]
+    [InlineData(@"\r\.git\modules\ext\m\modules\deep", "r::Module")]
+    [InlineData(@"\r\.git\modules\ext\m\objects\ab", "-")]
+    [InlineData(@"\r\.git\modules\ext\m\logs", "-")]
+    [InlineData(@"\r\.git\worktrees\b\modules\ext\m\refs", "r:b:Module")]
+    [InlineData(@"\r\.git\worktrees\b\modules\ext\m\objects", "-")]
     public void Folder_kinds(string folder, string expected) => Assert.Equal(expected, Kind(folder));
 
     [Fact]

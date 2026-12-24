@@ -155,7 +155,7 @@ internal sealed class FolderWatcher : IDisposable
             bool wasEmpty = _batch.IsEmpty;
             foreach (var hit in c.Hits)
                 // "Changed" of an ignored build folder, or of another worktree in this one, says only that something in it changed.
-                if (hit.Kind != DirKind.Files || own is null || own.Hits.Any(h => h.Root == hit.Root)) Apply(hit, name, type);
+                if (hit.Kind is not (DirKind.Files or DirKind.Module) || own is null || own.Hits.Any(h => h.Root == hit.Root)) Apply(hit, name, type);
             if (!name.EndsWith("-shm", StringComparison.OrdinalIgnoreCase)) foreach (var a in c.Agents) _batch.AddFolder(a.Root.AgentId, a.Folder);
             if (wasEmpty && !_batch.IsEmpty) _flush.Change(FlushDelay, Timeout.Infinite);
         }
@@ -170,6 +170,7 @@ internal sealed class FolderWatcher : IDisposable
         switch (hit.Kind)
         {
             case DirKind.Files: _batch.Add(repo, RefreshParts.Status, id); break;
+            case DirKind.Module: if (!name.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)) _batch.Add(repo, RefreshParts.Status, id); break;
             case DirKind.GitTop or DirKind.WorktreeAdmin:
                 // "worktrees" itself changes with each entry in it. The entries are reported one level below.
                 if (!changed || !name.Equals("worktrees", StringComparison.OrdinalIgnoreCase)) _batch.Add(repo, GitFiles.PartsOf(name), id);

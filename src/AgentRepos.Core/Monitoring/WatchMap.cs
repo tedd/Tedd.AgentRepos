@@ -25,6 +25,11 @@ internal enum DirKind : byte
     WorktreeAdmin,
     /// <summary>&lt;common&gt;/worktrees/&lt;id&gt;/reftable: HEAD of one worktree.</summary>
     WorktreeRefTable,
+    /// <summary>
+    /// The git folder of a submodule or of another repository in a worktree, and its refs. A commit, a push or a stash there changes no file of the worktree.
+    /// The name of a submodule can have more than one part, so the folder itself cannot be told from the folders above it.
+    /// </summary>
+    Module,
     Count
 }
 
@@ -186,11 +191,14 @@ internal sealed class WatchMap
         admin = null;
         if (root.WorktreeId is not null)
         {
-            foreach (var seg in rest.Split('\\')) if (Is(rest[seg], ".git")) return DirKind.Quiet;
             // Other ignored folders can hold work, and "git worktree remove" deletes it. The list of these is a part of the status.
             var ignored = root.Repo.IgnoredIn(root.WorktreeId);
             if (ignored.Count > 0 && NoiseFolders.IsIn(rest, '\\'))
-                for (var at = ignored.GetAlternateLookup<ReadOnlySpan<char>>(); rest.Length > 0; rest = rest[..rest.LastIndexOf('\\')]) if (at.Contains(rest)) return DirKind.Quiet;
+            {
+                var at = ignored.GetAlternateLookup<ReadOnlySpan<char>>();
+                for (var p = rest; p.Length > 0; p = p[..p.LastIndexOf('\\')]) if (at.Contains(p)) return DirKind.Quiet;
+            }
+            while (rest.Length > 0) if (Is(Next(ref rest), ".git")) return ModuleKind(rest);
             return DirKind.Files;
         }
         if (rest.Length == 0) return DirKind.GitTop;
@@ -204,12 +212,25 @@ internal sealed class WatchMap
         }
         if (Is(top, "logs")) return rest.Length == 0 ? DirKind.Logs : Is(Next(ref rest), "refs") && rest.Length == 0 ? DirKind.Stash : DirKind.Quiet;
         if (Is(top, "reftable")) return DirKind.RefTable;
+        if (Is(top, "modules")) return ModuleKind(rest);
         if (!Is(top, "worktrees")) return DirKind.Quiet;
         if (rest.Length == 0) return DirKind.WorktreeList;
         var id = Next(ref rest);
-        var kind = rest.Length == 0 ? DirKind.WorktreeAdmin : Is(Next(ref rest), "reftable") ? DirKind.WorktreeRefTable : DirKind.Quiet;
+        var kind = DirKind.WorktreeAdmin;
+        if (rest.Length > 0) { var sub = Next(ref rest); kind = Is(sub, "reftable") ? DirKind.WorktreeRefTable : Is(sub, "modules") ? ModuleKind(rest) : DirKind.Quiet; }
         if (kind != DirKind.Quiet) admin = id.ToString();
         return kind;
+    }
+
+    static DirKind ModuleKind(ReadOnlySpan<char> rest)
+    {
+        while (rest.Length > 0)
+        {
+            var seg = Next(ref rest);
+            if (Is(seg, "objects") || Is(seg, "logs") || Is(seg, "lfs") || Is(seg, "worktrees")) return DirKind.Quiet;
+            if (Is(seg, "refs")) return rest.Length == 0 || Next(ref rest) is var space && (Is(space, "heads") || Is(space, "remotes")) ? DirKind.Module : DirKind.Quiet;
+        }
+        return DirKind.Module;
     }
 
     static ReadOnlySpan<char> Next(ref ReadOnlySpan<char> rest)

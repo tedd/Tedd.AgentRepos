@@ -88,8 +88,8 @@ sealed class IconButtonHandler() : ViewHandler<IconButton, WC.Button>(Map)
 
     void SetName(IconButton v)
     {
-        if (string.IsNullOrEmpty(v.Text) && string.IsNullOrEmpty(SemanticProperties.GetDescription(v)) && ToolTipProperties.GetText(v) is string { Length: > 0 } tip)
-            W.Automation.AutomationProperties.SetName(PlatformView, tip.Split('\n')[0]);
+        if (string.IsNullOrEmpty(SemanticProperties.GetDescription(v)) && (string.IsNullOrEmpty(v.Text) ? ToolTipProperties.GetText(v) as string : v.Text) is { Length: > 0 } name)
+            W.Automation.AutomationProperties.SetName(PlatformView, name.Split('\n')[0]);
     }
 
     void SetColor(Color? c)

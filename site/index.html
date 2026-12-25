@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7faf9">
+  <meta name="description" content="AgentRepos is a free Windows app that shows the branches, worktrees and uncommitted work that Claude, Codex, Antigravity and Cursor left in your git repositories.">
+  <meta property="og:title" content="AgentRepos: find the work your AI agents left behind">
+  <meta property="og:description" content="Branches, worktrees, uncommitted files and chats of your AI agents, in one Windows app that only reads.">
+  <meta property="og:image" content="https://tedd.no/Tedd.AgentRepos/assets/overview.png">
+  <title>AgentRepos — find the work your AI agents left behind</title>
+  <link rel="icon" href="assets/app-icon.svg" type="image/svg+xml">
+  <script>document.documentElement.classList.add('js')</script>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <a class="brand" href="#top" aria-label="AgentRepos home">
+      <img src="assets/app-icon.svg" width="34" height="34" alt="">
+      <span>TEDD<span class="brand-slash">/</span>AGENTREPOS</span>
+    </a>
+    <nav aria-label="Primary navigation">
+      <a href="#app">The app</a>
+      <a href="#features">Features</a>
+      <a href="#facts">Facts</a>
+      <a href="#updates">Updates</a>
+      <a href="https://github.com/tedd/Tedd.AgentRepos" target="_blank" rel="noopener noreferrer">Source</a>
+      <a class="nav-cta" href="#download">Download</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="hero-grid" aria-hidden="true"></div>
+      <div class="hero-copy">
+        <p class="eyebrow"><span></span> Free, open source · Windows</p>
+        <h1>Find the work your agents <em>left behind.</em></h1>
+        <p class="lede">Claude, Codex, Antigravity and Cursor make branches and worktrees all day. AgentRepos shows which ones exist, who made them, and what is not committed, not pushed or not merged.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="#download"><span>Download for Windows</span><span aria-hidden="true">↓</span></a>
+          <a class="button secondary" href="#app">See the app</a>
+        </div>
+        <ul class="hero-checks" aria-label="Essentials">
+          <li>Never changes a repository</li>
+          <li>Your data stays on your computer</li>
+          <li>No account</li>
+        </ul>
+      </div>
+
+      <figure class="hero-product">
+        <img src="assets/overview.png" alt="The overview: work at risk, four agents with chats, tokens and quota, and a table of six repositories" width="1682" height="1116">
+        <figcaption><strong>One page for all repositories.</strong> The pictures on this page show demo mode. The repositories are public projects; the branches, chats and numbers are invented.</figcaption>
+      </figure>
+    </section>
+
+    <section class="proof-strip" aria-label="Facts about the app">
+      <p><strong>4 agents</strong><span>Claude, Codex, Antigravity, Cursor</span></p>
+      <p><strong>Read only</strong><span>It never changes a repository</span></p>
+      <p><strong>Local</strong><span>The search index is on your disk</span></p>
+      <p><strong>$0</strong><span>Apache License 2.0</span></p>
+    </section>
+
+    <section class="product section-shell" id="app">
+      <div class="section-intro reveal">
+        <div>
+          <p class="eyebrow">Branches and worktrees</p>
+          <h2>Every branch has an author and a state.</h2>
+        </div>
+        <p>A tree shows each branch with its worktrees, the agent that made it and the date. Badges show files that are not committed and commits that no server has.</p>
+      </div>
+
+      <figure class="app-stage reveal">
+        <img src="assets/repository.png" alt="The branches and worktrees of one repository, with agent icons, uncommitted files and commits that are not pushed" width="1682" height="1116" loading="lazy">
+        <figcaption>A branch that starts on another branch stands below it, so you see which work belongs together.</figcaption>
+      </figure>
+
+      <div class="detail-gallery" aria-label="More of the app">
+        <article class="detail-card reveal">
+          <div class="app-crop crop-todo"><img src="assets/todo.png" alt="The to-do list with work that is only on this computer" width="1682" height="1116" loading="lazy"></div>
+          <div class="detail-copy"><span>01</span><h3>A list of work at risk</h3><p>Uncommitted files, stashes, commits without a branch, and commits that a reset or a rebase removed. Snooze an item or mark it as done. It comes back when it changes.</p></div>
+        </article>
+        <article class="detail-card reveal">
+          <div class="app-crop crop-item"><img src="assets/item.png" alt="The window of one branch: who made it, the state and git commands to copy" width="1682" height="1116" loading="lazy"></div>
+          <div class="detail-copy"><span>02</span><h3>The answer for one branch</h3><p>Who made it, in which chat, what is missing in your local branch, and the git commands to look at it, push it or remove it.</p></div>
+        </article>
+        <article class="detail-card reveal">
+          <div class="app-crop crop-chats"><img src="assets/chats.png" alt="A chat of an agent with code and a table" width="1682" height="1116" loading="lazy"></div>
+          <div class="detail-copy"><span>03</span><h3>The chats of all agents</h3><p>Read the chats of four agents in one place, for one repository or for all, and search the full text.</p></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="features section-shell" id="features">
+      <div class="section-intro reveal">
+        <div>
+          <p class="eyebrow">Features</p>
+          <h2>It watches, so that you can work.</h2>
+        </div>
+        <p>AgentRepos reads the files that git and the agents already write. It needs no hooks and no plug-ins in the agents.</p>
+      </div>
+      <div class="feature-grid">
+        <article class="feature-card reveal featured"><span class="feature-icon" aria-hidden="true">⌁</span><h3>Sees changes at once</h3><p>The app reads the change journal of NTFS and ReFS drives, without administrator rights. After a change it reads only the part that changed.</p></article>
+        <article class="feature-card reveal"><span class="feature-icon" aria-hidden="true">◔</span><h3>Quota and tokens</h3><p>Chats, tokens, the remaining quota and the time of the reset for each agent, if the agent stores them on this computer.</p></article>
+        <article class="feature-card reveal"><span class="feature-icon" aria-hidden="true">◨</span><h3>Pop-ups that count</h3><p>New and changed branches and worktrees. Changes of one repository come together in one pop-up. You select the kinds.</p></article>
+        <article class="feature-card reveal"><span class="feature-icon" aria-hidden="true">⑂</span><h3>Your own local branches</h3><p>Set main, develop or other branches as your own. Work counts as merged when it is in one of them, also after a squash or a rebase.</p></article>
+        <article class="feature-card reveal"><span class="feature-icon" aria-hidden="true">⌕</span><h3>Finds lost folders</h3><p>Worktrees that git does not list any more, folders without a .git file and drives that are not there now.</p></article>
+        <article class="feature-card reveal"><span class="feature-icon" aria-hidden="true">⊘</span><h3>Hides secrets</h3><p>Before the app stores a text, it hides what looks like a key, a password or an e-mail address. This works with patterns, so it cannot find all of them.</p></article>
+      </div>
+    </section>
+
+    <section class="control-band" id="facts">
+      <div class="control-intro reveal">
+        <p class="eyebrow">Facts and guesses</p>
+        <h2>It tells you how safe an answer is.</h2>
+      </div>
+      <div class="control-list reveal">
+        <div><strong>Who made it</strong><span>“Created by”, “Probably” or “Possibly”, from the git commands, edits and commits in the chats. Without a record it says so.</span></div>
+        <div><strong>Merged</strong><span>All commits are in a local branch, or a squash or rebase brought the same changes there.</span></div>
+        <div><strong>Pushed</strong><span>As your last fetch or push left it. The app never contacts your git server.</span></div>
+        <div><strong>Not known</strong><span>When a folder cannot be read, the app says that. It does not call it clean.</span></div>
+      </div>
+    </section>
+
+    <section class="how section-shell" id="how">
+      <div class="how-heading reveal">
+        <p class="eyebrow">First steps</p>
+        <h2>From setup to the list in three steps.</h2>
+        <p>The first start reads all chats. This takes some minutes when there are thousands of them. You can use the app during this time.</p>
+      </div>
+      <ol class="steps">
+        <li class="reveal"><span>1</span><div><h3>Install</h3><p>Start the setup program. It installs for your user only and needs no administrator rights.</p></div></li>
+        <li class="reveal"><span>2</span><div><h3>Add your repositories</h3><p>Open Settings, select “Find in a folder” and select the folder that contains your repositories.</p></div></li>
+        <li class="reveal"><span>3</span><div><h3>Open To-do</h3><p>The work that exists only on this computer, and that nobody uses now, is at the top.</p></div></li>
+      </ol>
+    </section>
+
+    <section class="update section-shell" id="updates">
+      <div class="update-copy reveal">
+        <p class="eyebrow">Updates</p>
+        <h2>You decide when.</h2>
+        <p>Once a day the app asks GitHub for the number of the newest version. When there is a new one, you choose:</p>
+        <ul>
+          <li><strong>Update now.</strong> The app closes, updates itself and opens again.</li>
+          <li><strong>Update when the app ends.</strong> The update waits until you are done.</li>
+          <li><strong>Skip this version.</strong> The app asks again when there is a later one.</li>
+        </ul>
+        <p>The app checks the SHA-256 of the file before it starts it. You can switch the daily question to GitHub off in the settings.</p>
+      </div>
+      <div class="app-crop reveal"><img src="assets/update.png" alt="A line at the top of the window: a new version is available, with the buttons Update now, Update when the app ends and Skip this version" width="1857" height="1216" loading="lazy"></div>
+    </section>
+
+    <section class="free section-shell" id="download">
+      <div class="free-card reveal">
+        <div class="price-block">
+          <p class="eyebrow">Free</p>
+          <div class="price"><span>$</span>0</div>
+          <p>No account and no paid version.</p>
+        </div>
+        <div class="included">
+          <h2>Download AgentRepos.</h2>
+          <ul>
+            <li>Windows 10 version 2004 or later, x64</li>
+            <li>.NET and the Windows App Runtime are included</li>
+            <li>Needs git</li>
+            <li>Open source, Apache License 2.0</li>
+          </ul>
+          <div class="hero-actions">
+            <a class="button primary" href="https://github.com/tedd/Tedd.AgentRepos/releases/latest/download/AgentRepos-Setup-win-x64.exe" target="_blank" rel="noopener noreferrer">Setup for Windows x64 <span aria-hidden="true">↓</span></a>
+            <a class="button secondary" href="https://github.com/tedd/Tedd.AgentRepos/releases/latest" target="_blank" rel="noopener noreferrer">What is new</a>
+          </div>
+          <p class="download-note">The setup program is not signed, so Windows can show a warning before the first start. Compare the file with its <a href="https://github.com/tedd/Tedd.AgentRepos/releases/latest/download/AgentRepos-Setup-win-x64.exe.sha256" target="_blank" rel="noopener noreferrer">SHA-256</a> if you want to be sure. You can also <a href="https://github.com/tedd/Tedd.AgentRepos#build-and-start" target="_blank" rel="noopener noreferrer">build the app yourself</a>.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="final-cta">
+      <div class="cta-grid" aria-hidden="true"></div>
+      <p class="eyebrow">AgentRepos for Windows</p>
+      <h2>Your agents made it.<br><span>Do not lose it.</span></h2>
+      <div class="hero-actions centered">
+        <a class="button primary" href="#download">Download <span aria-hidden="true">↓</span></a>
+        <a class="button secondary" href="https://github.com/tedd/Tedd.AgentRepos" target="_blank" rel="noopener noreferrer">Read the source</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <a class="brand" href="#top"><img src="assets/app-icon.svg" width="28" height="28" alt=""><span>TEDD/AGENTREPOS</span></a>
+    <p>Free and open-source software.</p>
+    <div><a href="https://github.com/tedd/Tedd.AgentRepos/releases" target="_blank" rel="noopener noreferrer">Releases</a><a href="https://github.com/tedd/Tedd.AgentRepos" target="_blank" rel="noopener noreferrer">Source</a><a href="https://github.com/tedd/Tedd.AgentRepos/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Apache-2.0</a></div>
+  </footer>
+</body>
+</html>

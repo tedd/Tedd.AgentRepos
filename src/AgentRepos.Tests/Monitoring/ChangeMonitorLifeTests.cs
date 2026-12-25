@@ -83,6 +83,12 @@ public sealed class ChangeMonitorLifeTests : IDisposable
         var state = new MemoryState();
         await using (var m = new MonitorHarness(_dir, state: state)) { m.NewRepo(); await m.StartAsync(); m.Monitor.SavePositions(); }
         var p = JournalPosition.Parse(state.Positions[_volume])!;
+        if (what == "wrapped")
+        {
+            using var h = UsnNative.OpenForQuery(_volume);
+            Assert.True(JournalReader.Query(h, out var journal, out _));
+            Assert.SkipWhen(journal.FirstUsn == 0, "The journal of this drive is new, so nothing in it is overwritten yet.");
+        }
         state.Positions[_volume] = what switch
         {
             "other journal" => (p with { JournalId = p.JournalId + 1 }).ToString(),

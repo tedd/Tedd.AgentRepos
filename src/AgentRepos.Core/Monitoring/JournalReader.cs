@@ -183,7 +183,7 @@ internal sealed class JournalReader
 
     // ---- Journal
 
-    static unsafe bool Query(SafeFileHandle h, out USN_JOURNAL_DATA_V2 jd, out int error)
+    internal static unsafe bool Query(SafeFileHandle h, out USN_JOURNAL_DATA_V2 jd, out int error)
     {
         USN_JOURNAL_DATA_V2 d = default; int n;
         bool ok = DeviceIoControl(h, FSCTL_QUERY_USN_JOURNAL, null, 0, &d, sizeof(USN_JOURNAL_DATA_V2), &n, null);

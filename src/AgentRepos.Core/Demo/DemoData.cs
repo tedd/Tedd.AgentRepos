@@ -7,7 +7,7 @@ using AgentRepos.Core.Monitoring;
 
 namespace AgentRepos.Core.Demo;
 
-/// <summary>Invented repositories and conversations. AGENTREPOS_DEMO=1 shows them, for screenshots and for work on the user interface.</summary>
+/// <summary>Invented branches, worktrees and conversations. Only the names of the repositories are real: they are public projects on tedd.no. AGENTREPOS_DEMO=1 shows them, for screenshots and for work on the user interface.</summary>
 public static class DemoData
 {
     internal static readonly DateTimeOffset Now = DateTimeOffset.Now;
@@ -27,41 +27,41 @@ public static class DemoData
     internal const string Root = @"D:\Code";
     internal static readonly Repo[] Repos =
     [
-        new("demo-shop", "Acme.Webshop", "main",
+        new("demo-defrag", "Tedd.Defrag", "main",
         [
-            new("claude/checkout-retry", AgentIds.Claude, 12.2, 11.8, 3, 3, "Retry the payment call after a timeout", Tree: "checkout-retry", Dirty: 7, DirtyAge: 11.6, Chat: "Retry failed payments at checkout"),
-            new("claude/checkout-retry-metrics", AgentIds.Claude, 11.9, 11.7, 5, 2, "Count the retries", On: "claude/checkout-retry", Chat: "Add metrics to the checkout retry"),
-            new("codex/search-index", AgentIds.Codex, 6.4, 5.9, 8, 0, "Build the search index in the background", Tree: "search-index", Chat: "Move the search index to a background job"),
-            new("cursor/cart-drawer", AgentIds.Cursor, 3.1, 2.8, 2, 2, "Animate the cart drawer", Tree: "cart-drawer", Dirty: 3, DirtyAge: 2.7, Chat: "Cart drawer animation"),
-            new("feature/invoice-pdf", AgentIds.Codex, 0.12, 0.02, 4, 4, "Write invoice lines to the PDF", Tree: "invoice-pdf", Dirty: 5, DirtyAge: 0.01, Chat: "Create PDF invoices"),
-            new("feature/tax-rounding", AgentIds.Antigravity, 21, 20.5, 1, 1, "Round the tax per line, not per order", Conflicts: true, Chat: "Tax rounding differs from the ledger"),
-            new("security-headers-4815162342108451623", AgentIds.Jules, 34, 34, 2, 0, "Add the missing security headers"),
-            new("claude/fix-login-redirect", AgentIds.Claude, 15, 14.6, 0, 0, "Fix the redirect after login", MergeState.MergedBySquash, Tree: "fix-login-redirect", Chat: "Login redirects to the wrong page", Ignored: [".env", "appsettings.local.json", "data/"]),
-            new("codex/image-cache", AgentIds.Codex, 26, 25, 0, 0, "Cache product images", MergeState.Merged, Chat: "Product image cache"),
-            new("feature/coupons", AgentIds.Claude, 44, 40, 0, 0, "Coupon codes", MergeState.MergedByRebase, Tree: "coupons", Missing: true, Chat: "Coupon codes"),
-            new("codex/stock-sync", AgentIds.Codex, 10.5, 10.1, 0, 0, "Read the stock levels once per hour", MergeState.Merged, Tree: "stock-sync", Chat: "Stock levels are old after a sync", Unread: "the index file is damaged"),
-            new("claude/price-filter", AgentIds.Claude, 7.3, 6.8, 0, 0, "Filter products by price", MergeState.Merged, Chat: "Filter by price", Dropped: 2)
-        ], MainDirty: 2, Stashes: ["WIP on main: half of the address form"]),
-        new("demo-api", "Acme.Api", "develop",
+            new("claude/retry-locked-files", AgentIds.Claude, 12.2, 11.8, 3, 3, "Retry a move when the file is in use", Tree: "retry-locked-files", Dirty: 7, DirtyAge: 11.6, Chat: "Retry moves of files in use"),
+            new("claude/retry-statistics", AgentIds.Claude, 11.9, 11.7, 5, 2, "Count the retries", On: "claude/retry-locked-files", Chat: "Add statistics to the retries"),
+            new("codex/hilbert-map", AgentIds.Codex, 6.4, 5.9, 8, 0, "Draw the cluster map as a Hilbert curve", Tree: "hilbert-map", Chat: "Cluster map as a Hilbert curve"),
+            new("cursor/map-zoom", AgentIds.Cursor, 3.1, 2.8, 2, 2, "Zoom the map with the mouse wheel", Tree: "map-zoom", Dirty: 3, DirtyAge: 2.7, Chat: "Zoom in the cluster map"),
+            new("feature/job-report", AgentIds.Codex, 0.12, 0.02, 4, 4, "Write the result of a job to a report", Tree: "job-report", Dirty: 5, DirtyAge: 0.01, Chat: "Report after each job"),
+            new("feature/fragment-count", AgentIds.Antigravity, 21, 20.5, 1, 1, "Count a sparse file as one fragment", Conflicts: true, Chat: "Fragment count differs from Windows"),
+            new("pipe-access-4815162342108451623", AgentIds.Jules, 34, 34, 2, 0, "Limit the access to the worker pipe"),
+            new("claude/fix-drive-list", AgentIds.Claude, 15, 14.6, 0, 0, "Show drives without a letter", MergeState.MergedBySquash, Tree: "fix-drive-list", Chat: "Some drives are not in the list", Ignored: [".env", "local.settings.json", "traces/"]),
+            new("codex/bitmap-cache", AgentIds.Codex, 26, 25, 0, 0, "Cache the volume bitmap", MergeState.Merged, Chat: "Volume bitmap cache"),
+            new("feature/cli-json", AgentIds.Claude, 44, 40, 0, 0, "JSON output of the command line", MergeState.MergedByRebase, Tree: "cli-json", Missing: true, Chat: "JSON output of the command line"),
+            new("codex/trim-schedule", AgentIds.Codex, 10.5, 10.1, 0, 0, "Start the TRIM once per week", MergeState.Merged, Tree: "trim-schedule", Chat: "TRIM does not start by itself", Unread: "the index file is damaged"),
+            new("claude/size-filter", AgentIds.Claude, 7.3, 6.8, 0, 0, "Filter files by size", MergeState.Merged, Chat: "Filter by size", Dropped: 2)
+        ], MainDirty: 2, Stashes: ["WIP on main: half of the settings page"]),
+        new("demo-tui", "Tedd.TUI", "develop",
         [
-            new("claude/rate-limits", AgentIds.Claude, 8.5, 8.1, 6, 6, "Limit requests per customer", Tree: "rate-limits", Dirty: 1, DirtyAge: 8.0, Chat: "Rate limits per customer"),
-            new("claude/openapi-export", AgentIds.Claude, 1.4, 0.03, 2, 2, "Export the OpenAPI document", Tree: "openapi-export", Dirty: 4, DirtyAge: 0.005, Chat: "Export OpenAPI at build time"),
-            new("codex/audit-log", AgentIds.Codex, 17, 16.2, 9, 0, "Write the audit log in batches", Chat: "Batch the audit log"),
-            new("feature/webhooks", null, 58, 55, 3, 3, "First sketch of webhooks"),
-            new("cursor/fix-pagination", AgentIds.Cursor, 9.8, 9.7, 0, 0, "Fix the last page", MergeState.Merged, Chat: "Pagination skips the last page")
+            new("claude/frame-limit", AgentIds.Claude, 8.5, 8.1, 6, 6, "Limit the frames per second", Tree: "frame-limit", Dirty: 1, DirtyAge: 8.0, Chat: "Limit the frame rate"),
+            new("claude/markdown-tables", AgentIds.Claude, 1.4, 0.03, 2, 2, "Draw Markdown tables", Tree: "markdown-tables", Dirty: 4, DirtyAge: 0.005, Chat: "Tables in the Markdown viewer"),
+            new("codex/batch-output", AgentIds.Codex, 17, 16.2, 9, 0, "Write the screen in batches", Chat: "Batch the screen output"),
+            new("feature/mouse-input", null, 58, 55, 3, 3, "First sketch of mouse input"),
+            new("cursor/fix-list-scroll", AgentIds.Cursor, 9.8, 9.7, 0, 0, "Fix the last row", MergeState.Merged, Chat: "The list skips the last row")
         ], Hidden: true),
-        new("demo-mobile", "Acme.Mobile", "main",
+        new("demo-commodore", "Tedd.Commodore", "main",
         [
-            new("antigravity/offline-mode", AgentIds.Antigravity, 5.2, 4.4, 12, 12, "Queue changes while offline", Tree: "offline-mode", Dirty: 16, DirtyAge: 4.3, Chat: "Offline mode", Submodules: true),
-            new("codex/push-tokens", AgentIds.Codex, 2.2, 2.1, 1, 0, "Refresh the push token", Chat: "Push tokens expire"),
-            new("claude/dark-theme", AgentIds.Claude, 30, 29, 0, 0, "Dark theme", MergeState.Merged, Chat: "Dark theme"),
-            new("cursor/map-view", AgentIds.Cursor, 4.6, 4.5, 3, 0, "Show the stores on a map", Tree: "map-view", Missing: true, Reason: WorktreeMissing.NoGitFile, Chat: "Map with all stores"),
-            new("antigravity/tablet-layout", AgentIds.Antigravity, 13, 12.5, 0, 0, "Two columns on tablets", MergeState.NoCommits, Tree: "tablet-layout", Missing: true, Reason: WorktreeMissing.NotReachable, Chat: "Layout for tablets")
+            new("antigravity/cartridges", AgentIds.Antigravity, 5.2, 4.4, 12, 12, "Read cartridge files", Tree: "cartridges", Dirty: 16, DirtyAge: 4.3, Chat: "Cartridge support", Submodules: true),
+            new("codex/sid-filter", AgentIds.Codex, 2.2, 2.1, 1, 0, "Correct the SID filter", Chat: "The SID filter sounds too dark"),
+            new("claude/crt-picture", AgentIds.Claude, 30, 29, 0, 0, "Picture of an old monitor", MergeState.Merged, Chat: "Picture of an old monitor"),
+            new("cursor/memory-view", AgentIds.Cursor, 4.6, 4.5, 3, 0, "Show the memory as a map", Tree: "memory-view", Missing: true, Reason: WorktreeMissing.NoGitFile, Chat: "Memory viewer"),
+            new("antigravity/touch-joystick", AgentIds.Antigravity, 13, 12.5, 0, 0, "Joystick for touch screens", MergeState.NoCommits, Tree: "touch-joystick", Missing: true, Reason: WorktreeMissing.NotReachable, Chat: "Joystick on a tablet")
         ]),
-        new("demo-docs", "handbook", "main", [ new("claude/style-guide", AgentIds.Claude, 0.9, 0.8, 2, 0, "Rewrite the style guide", Chat: "Style guide for the handbook"),
+        new("demo-llm", "Tedd.LLM", "main", [ new("claude/vulkan-setup", AgentIds.Claude, 0.9, 0.8, 2, 0, "Describe the Vulkan setup", Chat: "Setup guide for Vulkan"),
             new("cursor/what's-new", AgentIds.Cursor, 3.4, 3.3, 1, 1, "Add the page What's new", Chat: "Page with the news") ]),
-        new("demo-tools", "build-tools", "main", [ new("codex/cache-restore", AgentIds.Codex, 19, 18.9, 0, 0, "Restore the build cache", MergeState.Merged, Chat: "Build cache") ]),
-        new("demo-site", "landing-page", "site-next", [ new("claude/hero-image", AgentIds.Claude, 16, 15.7, 0, 0, "Load the hero image first", MergeState.Merged, Chat: "The first page loads slowly") ], Guessed: true)
+        new("demo-dns", "Tedd.DNS", "main", [ new("codex/cache-restore", AgentIds.Codex, 19, 18.9, 0, 0, "Restore the cache after a restart", MergeState.Merged, Chat: "DNS cache") ]),
+        new("demo-lab", "Tedd.DotNetLab", "site-next", [ new("claude/faster-start", AgentIds.Claude, 16, 15.7, 0, 0, "Load the profiler first", MergeState.Merged, Chat: "The first start is slow") ], Guessed: true)
     ];
 
     internal static string PathOf(Repo r) => Path.Combine(Root, r.Name);
@@ -72,8 +72,8 @@ public static class DemoData
         AgentIds.Cursor => Path.Combine(@"C:\Users\demo\.cursor\worktrees", r.Name, i.Tree!),
         _ => Path.Combine(i.Reason == WorktreeMissing.NotReachable ? @"E:\Work" : @"D:\Work", i.Tree!, r.Name)
     };
-    internal static readonly string[] Files = ["src/Payments/PaymentClient.cs", "src/Payments/RetryPolicy.cs", "tests/PaymentClientTests.cs", "src/Checkout/CheckoutPage.razor", "src/Checkout/Totals.cs", "docs/checkout.md", "src/appsettings.json",
-        "src/Offline/ChangeQueue.cs", "src/Offline/SyncWorker.cs", "src/Offline/Conflict.cs", "src/Offline/Store.cs", "tests/ChangeQueueTests.cs", "tests/SyncWorkerTests.cs", "assets/offline.svg", "src/App.xaml", "notes.txt"];
+    internal static readonly string[] Files = ["src/Engine/MoveQueue.cs", "src/Engine/RetryPolicy.cs", "tests/MoveQueueTests.cs", "src/Desktop/MapPage.xaml", "src/Desktop/Totals.cs", "docs/moves.md", "src/appsettings.json",
+        "src/Cartridges/CartridgeReader.cs", "src/Cartridges/BankSwitch.cs", "src/Cartridges/Header.cs", "src/Cartridges/Rom.cs", "tests/CartridgeReaderTests.cs", "tests/BankSwitchTests.cs", "assets/cartridge.svg", "src/App.xaml", "notes.txt"];
 
     public static AppSettings Settings => new()
     {
@@ -94,8 +94,8 @@ public sealed class DemoRepoReader : IRepoReader
         Upstream = "origin/" + name, CreatedAt = DemoData.Ago(400), CreatedSource = DateSource.Reflog, WorktreeId = tree
     };
 
-    DemoData.Item[] Items(DemoData.Repo r) => Extra && r.Id == "demo-mobile"
-        ? [.. r.Items, new("codex/widget-refresh", AgentIds.Codex, 0, 0, 1, 1, "Refresh the widget after a sync", Tree: "widget-refresh", Dirty: 2, Chat: "Widget shows old data")] : r.Items;
+    DemoData.Item[] Items(DemoData.Repo r) => Extra && r.Id == "demo-commodore"
+        ? [.. r.Items, new("codex/drive-light", AgentIds.Codex, 0, 0, 1, 1, "Show the drive light after a reset", Tree: "drive-light", Dirty: 2, Chat: "The drive light stays off")] : r.Items;
 
     static WorkingState Work(int n, double age) => new()
     {
@@ -127,12 +127,12 @@ public sealed class DemoRepoReader : IRepoReader
             Missing = i.Missing ? i.Reason : WorktreeMissing.None, StatusError = i.Unread, HasSubmodules = i.Submodules,
             Work = i.Missing || i.Unread is not null ? null : Work(i.Dirty, i.DirtyAge) with { Ignored = i.Ignored ?? [], IgnoredTotal = i.Ignored?.Length ?? 0 }
         }));
-        if (r.Id == "demo-api")
-            trees.Add(new() { Id = "probe", Path = @"C:\Users\demo\.codex\worktrees\7c1e\Acme.Api", Head = DemoData.Oid(Extra ? "detached again" : "detached"), UniqueCommits = Extra ? 3 : 2, CreatedAt = DemoData.Ago(13), CreatedSource = DateSource.WorktreeFolder, Work = Work(0, 13), CodexThreadId = "demo-codex-probe" });
+        if (r.Id == "demo-tui")
+            trees.Add(new() { Id = "probe", Path = @"C:\Users\demo\.codex\worktrees\7c1e\Tedd.TUI", Head = DemoData.Oid(Extra ? "detached again" : "detached"), UniqueCommits = Extra ? 3 : 2, CreatedAt = DemoData.Ago(13), CreatedSource = DateSource.WorktreeFolder, Work = Work(0, 13), CodexThreadId = "demo-codex-probe" });
         return Task.FromResult(new RepoSnapshot
         {
             RepoId = r.Id, Path = DemoData.PathOf(r), CommonDir = Path.Combine(DemoData.PathOf(r), ".git"), State = RepoState.Ok, ScannedAt = DateTimeOffset.UtcNow, RemoteStateAsOf = DemoData.Ago(0.08),
-            RemoteUrl = "https://example.com/acme/" + r.Name + ".git", LocalBranches = chosen.Count > 0 ? chosen : r.Local == home ? [home] : [r.Local, "main"], LocalBranchGuessed = r.Guessed && chosen.Count == 0, Branches = branches, Worktrees = trees,
+            RemoteUrl = "https://example.com/demo/" + r.Name + ".git", LocalBranches = chosen.Count > 0 ? chosen : r.Local == home ? [home] : [r.Local, "main"], LocalBranchGuessed = r.Guessed && chosen.Count == 0, Branches = branches, Worktrees = trees,
             Stashes = (r.Stashes ?? []).Select((s, i) => new StashInfo(i, DemoData.Oid(s), DemoData.Ago(23), s, "main")).ToList(),
             Hidden = r.Hidden ? [new("refs/codex/snapshots/demo", DemoData.Oid("hidden"), DemoData.Ago(27), "Snapshot before a reset", 1)] : []
         });
@@ -168,7 +168,7 @@ public sealed class DemoRepoReader : IRepoReader
         Task.FromResult(new RepoIdentity(RepoState.NotAGitRepository, path, "", null, null, [], "Demo mode cannot add repositories."));
     public Task<IReadOnlyList<string>> FindRepositoriesAsync(string folder, int maxDepth, CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([@"D:\Code\sample-one", @"D:\Code\sample-two"]);
     public IReadOnlyList<OrphanFolder> FindOrphans(IEnumerable<(string Root, string? Agent)> managedRoots, CancellationToken ct) =>
-        [new(@"C:\Users\demo\.codex\worktrees\3f9a\Acme.Webshop", AgentIds.Codex, @"D:\Code\Acme.Webshop\.git\worktrees\old", DemoData.Ago(39), "The repository does not list this folder any more.")];
+        [new(@"C:\Users\demo\.codex\worktrees\3f9a\Tedd.Defrag", AgentIds.Codex, @"D:\Code\Tedd.Defrag\.git\worktrees\old", DemoData.Ago(39), "The repository does not list this folder any more.")];
 }
 
 /// <summary>Reports two changes after some seconds.</summary>
@@ -187,8 +187,8 @@ public sealed class DemoMonitor(DemoRepoReader git) : IChangeMonitor
             {
                 await Task.Delay(TimeSpan.FromSeconds(int.TryParse(Environment.GetEnvironmentVariable("AGENTREPOS_DEMO_EVENT"), out var s) ? s : 25), _stop.Token);
                 git.Extra = true;
-                RepoChanged?.Invoke(new("demo-mobile", RefreshScope.Everything));
-                RepoChanged?.Invoke(new("demo-api", RefreshScope.Everything));
+                RepoChanged?.Invoke(new("demo-commodore", RefreshScope.Everything));
+                RepoChanged?.Invoke(new("demo-tui", RefreshScope.Everything));
                 AgentChanged?.Invoke(new(AgentIds.Codex, false, [], []));
             });
         return Task.CompletedTask;
@@ -212,8 +212,8 @@ public sealed class DemoSource(string agent) : IAgentSource
     public IReadOnlyList<string> PolledFiles => [];
     public IReadOnlyList<LiveSession> GetLiveSessions() => agent switch
     {
-        AgentIds.Claude => [new(agent, "demo-api-claude/openapi-export", "Export OpenAPI at build time", @"D:\Code\Acme.Api\.claude\worktrees\openapi-export", true, DateTimeOffset.Now)],
-        AgentIds.Codex => [new(agent, "demo-shop-feature/invoice-pdf", "Create PDF invoices", DemoData.TreePath(DemoData.Repos[0], DemoData.Repos[0].Items[4]), true, DateTimeOffset.Now)],
+        AgentIds.Claude => [new(agent, "demo-tui-claude/markdown-tables", "Tables in the Markdown viewer", @"D:\Code\Tedd.TUI\.claude\worktrees\markdown-tables", true, DateTimeOffset.Now)],
+        AgentIds.Codex => [new(agent, "demo-defrag-feature/job-report", "Report after each job", DemoData.TreePath(DemoData.Repos[0], DemoData.Repos[0].Items[4]), true, DateTimeOffset.Now)],
         _ => []
     };
 
@@ -221,14 +221,14 @@ public sealed class DemoSource(string agent) : IAgentSource
     {
         var b = new ImportBatch();
         foreach (var r in DemoData.Repos)
-            foreach (var i in r.Items.Append(new("codex/widget-refresh", AgentIds.Codex, 0, 0, 1, 1, "Refresh the widget after a sync", Tree: "widget-refresh", Chat: r.Id == "demo-mobile" ? "Widget shows old data" : null)))
+            foreach (var i in r.Items.Append(new("codex/drive-light", AgentIds.Codex, 0, 0, 1, 1, "Show the drive light after a reset", Tree: "drive-light", Chat: r.Id == "demo-commodore" ? "The drive light stays off" : null)))
                 if (i.Agent == agent && i.Chat is not null) Add(b, r, i);
         for (int n = 0; n < 14; n++) Plain(b, DemoData.Repos[n % DemoData.Repos.Length], n);
         if (agent == AgentIds.Codex)
         {
-            b.Conversations.Add(new() { SourceId = "demo-codex-probe", Title = "Why does the audit log lose lines?", Folder = @"C:\Users\demo\.codex\worktrees\7c1e\Acme.Api", Model = "demo-large", StartedAt = DemoData.Ago(13), LastActiveAt = DemoData.Ago(12.8), Tokens = TokenCoverage.Recorded });
-            b.Messages.Add(new("demo-codex-probe", "0", 0, MessageRole.User, "Find out why the audit log loses lines under load.", DemoData.Ago(13)));
-            b.Worktrees.Add(new(@"C:\Users\demo\.codex\worktrees\7c1e\Acme.Api", null, "develop", @"D:\Code\Acme.Api", DemoData.Ago(13), "demo-codex-probe", "the thread list of the Codex app"));
+            b.Conversations.Add(new() { SourceId = "demo-codex-probe", Title = "Why does the screen lose lines?", Folder = @"C:\Users\demo\.codex\worktrees\7c1e\Tedd.TUI", Model = "demo-large", StartedAt = DemoData.Ago(13), LastActiveAt = DemoData.Ago(12.8), Tokens = TokenCoverage.Recorded });
+            b.Messages.Add(new("demo-codex-probe", "0", 0, MessageRole.User, "Find out why the screen loses lines when the window changes its size.", DemoData.Ago(13)));
+            b.Worktrees.Add(new(@"C:\Users\demo\.codex\worktrees\7c1e\Tedd.TUI", null, "develop", @"D:\Code\Tedd.TUI", DemoData.Ago(13), "demo-codex-probe", "the thread list of the Codex app"));
         }
         if (agent == AgentIds.Claude)
         {

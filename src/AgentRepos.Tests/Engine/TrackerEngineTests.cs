@@ -62,7 +62,7 @@ public sealed class TrackerEngineTests : IDisposable
     {
         e.Start();
         await Until(() => e.Repos.All(r => r.Snapshot.State == RepoState.Ok) && e.Agents.All(a => a.Totals is { Conversations: > 0 } && !a.Syncing), "first read");
-        await Until(() => e.GetRepo("demo-shop")!.For("branch:claude/checkout-retry").Creator is { ConversationTitle: not null }, "attribution");
+        await Until(() => e.GetRepo("demo-defrag")!.For("branch:claude/retry-locked-files").Creator is { ConversationTitle: not null }, "attribution");
     }
 
     [Fact]
@@ -72,11 +72,11 @@ public sealed class TrackerEngineTests : IDisposable
         int notices = 0; e.NoticeRaised += _ => notices++;
         await ReadyAsync(e);
         await Until(() => e.Todo.Any(t => t.Urgency == Urgency.AtRisk) && _monitor.Targets?.Repos.Count == 6, "to-do list");
-        var creator = e.GetRepo("demo-shop")!.For("branch:claude/checkout-retry").Creator!;
+        var creator = e.GetRepo("demo-defrag")!.For("branch:claude/retry-locked-files").Creator!;
         Assert.Equal(ClaimLevel.Certain, creator.Level);
-        Assert.Equal("Retry failed payments at checkout", creator.ConversationTitle);
-        Assert.Contains(e.Todo, t => t.Title.Contains("cart-drawer") && t.Urgency == Urgency.AtRisk);
-        await Until(() => e.GetConversationCounts("demo-shop").ContainsKey(AgentIds.Codex), "chats of the repository");
+        Assert.Equal("Retry moves of files in use", creator.ConversationTitle);
+        Assert.Contains(e.Todo, t => t.Title.Contains("map-zoom") && t.Urgency == Urgency.AtRisk);
+        await Until(() => e.GetConversationCounts("demo-defrag").ContainsKey(AgentIds.Codex), "chats of the repository");
         await Task.Delay(1500, TestContext.Current.CancellationToken);
         Assert.Equal(0, notices);
         Assert.Empty(e.Index.GetActivity(null, 10));
@@ -89,13 +89,13 @@ public sealed class TrackerEngineTests : IDisposable
         var notices = new List<Notice>(); e.NoticeRaised += n => { lock (notices) notices.Add(n); };
         await ReadyAsync(e);
         _git.Inner.Extra = true;
-        _monitor.Tell("demo-mobile");
+        _monitor.Tell("demo-commodore");
         await Until(() => { lock (notices) return notices.Count > 0; }, "pop-up");
         await Task.Delay(500, TestContext.Current.CancellationToken);
         var n = Assert.Single(notices);
-        Assert.Equal(("New worktree in Acme.Mobile", AgentIds.Codex), (n.Title, n.Agent));
-        Assert.Contains("codex/widget-refresh", n.Text);
-        Assert.NotEmpty(e.Index.GetActivity("demo-mobile", 10));
+        Assert.Equal(("New worktree in Tedd.Commodore", AgentIds.Codex), (n.Title, n.Agent));
+        Assert.Contains("codex/drive-light", n.Text);
+        Assert.NotEmpty(e.Index.GetActivity("demo-commodore", 10));
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public sealed class TrackerEngineTests : IDisposable
         Assert.True(_monitor.Saved > 0);
         _git.Inner.Extra = true;
         await using var again = Create();
-        Assert.Equal(RepoState.Ok, again.GetRepo("demo-shop")!.Snapshot.State);
+        Assert.Equal(RepoState.Ok, again.GetRepo("demo-defrag")!.Snapshot.State);
         Notice? got = null; again.NoticeRaised += n => got = n;
         again.Start();
         await Until(() => got is not null, "pop-up");
@@ -137,8 +137,8 @@ public sealed class TrackerEngineTests : IDisposable
         int notices = 0; e.NoticeRaised += _ => notices++;
         await ReadyAsync(e);
         _git.Inner.Extra = true;
-        _monitor.Tell("demo-mobile");
-        await Until(() => e.Index.GetActivity("demo-mobile", 10).Count > 0, "activity");
+        _monitor.Tell("demo-commodore");
+        await Until(() => e.Index.GetActivity("demo-commodore", 10).Count > 0, "activity");
         await Task.Delay(1500, TestContext.Current.CancellationToken);
         Assert.Equal(0, notices);
     }
@@ -155,15 +155,15 @@ public sealed class TrackerEngineTests : IDisposable
         e.MarkTodo(item, TodoState.Open);
         Assert.Equal(TodoState.Open, e.Todo.Single(t => t.Key == item.Key).State);
 
-        e.UpdateRepo("demo-shop", r => r with { Monitored = false });
-        await Until(() => e.Todo.All(t => t.RepoId != "demo-shop") && _monitor.Targets!.Repos.All(r => r.RepoId != "demo-shop"), "monitor off");
-        Assert.DoesNotContain(e.Repos, r => r.Config.Id == "demo-shop");
-        e.UpdateRepo("demo-shop", r => r with { Monitored = true });
-        await Until(() => e.Todo.Any(t => t.RepoId == "demo-shop"), "monitor on");
-        e.RemoveRepo("demo-shop");
-        await Until(() => e.GetRepo("demo-shop") is null && e.Todo.All(t => t.RepoId != "demo-shop"), "removed");
+        e.UpdateRepo("demo-defrag", r => r with { Monitored = false });
+        await Until(() => e.Todo.All(t => t.RepoId != "demo-defrag") && _monitor.Targets!.Repos.All(r => r.RepoId != "demo-defrag"), "monitor off");
+        Assert.DoesNotContain(e.Repos, r => r.Config.Id == "demo-defrag");
+        e.UpdateRepo("demo-defrag", r => r with { Monitored = true });
+        await Until(() => e.Todo.Any(t => t.RepoId == "demo-defrag"), "monitor on");
+        e.RemoveRepo("demo-defrag");
+        await Until(() => e.GetRepo("demo-defrag") is null && e.Todo.All(t => t.RepoId != "demo-defrag"), "removed");
 
-        Assert.Equal((1, 1), (await e.AddReposAsync([@"D:\Code\Acme.Api\", @"D:\Code\new-one"], TestContext.Current.CancellationToken)) is var a ? (a.Added, a.Known) : default);
+        Assert.Equal((1, 1), (await e.AddReposAsync([@"D:\Code\Tedd.TUI\", @"D:\Code\new-one"], TestContext.Current.CancellationToken)) is var a ? (a.Added, a.Known) : default);
         e.Settings.Update(s => s with { Agents = s.Agents.SetItem(AgentIds.Cursor, false) });
         Assert.DoesNotContain(AgentIds.Cursor, e.TrackedAgents);
         Assert.False(e.Agents.Single(x => x.Agent == AgentIds.Cursor).Tracked);
@@ -186,12 +186,12 @@ public sealed class TrackerEngineTests : IDisposable
     {
         await using var e = Create();
         await ReadyAsync(e);
-        var d = await e.GetDetailsAsync("demo-shop", "worktree:checkout-retry", TestContext.Current.CancellationToken);
-        Assert.Equal("claude/checkout-retry", d!.Branch!.Name);
+        var d = await e.GetDetailsAsync("demo-defrag", "worktree:retry-locked-files", TestContext.Current.CancellationToken);
+        Assert.Equal("claude/retry-locked-files", d!.Branch!.Name);
         Assert.Equal(3, d.Commits.Count);
         Assert.All(d.Commits, c => Assert.Equal(AgentIds.Claude, d.CommitAgents[c.Oid]));
         Assert.All(d.Worktree!.Work!.Files, f => Assert.Equal(AgentIds.Claude, d.FileAgents[f.Path]));
-        Assert.Equal("Retry failed payments at checkout", Assert.Single(d.Conversations).Row.Title);
-        Assert.Null(await e.GetDetailsAsync("demo-shop", "branch:none", TestContext.Current.CancellationToken));
+        Assert.Equal("Retry moves of files in use", Assert.Single(d.Conversations).Row.Title);
+        Assert.Null(await e.GetDetailsAsync("demo-defrag", "branch:none", TestContext.Current.CancellationToken));
     }
 }

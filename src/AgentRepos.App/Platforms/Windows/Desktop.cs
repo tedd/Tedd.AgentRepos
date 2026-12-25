@@ -194,7 +194,10 @@ static class Desktop
         _hiddenTimer?.Start();
     }
 
-    public static void Exit()
+    public static void Exit() => Exit(update: true);
+
+    /// <param name="update">Start the setup program when the user chose "Update when the app ends".</param>
+    static void Exit(bool update)
     {
         if (_exiting) return;
         _exiting = true;
@@ -203,6 +206,7 @@ static class Desktop
         _tray?.Dispose();
         Toasts.Stop();
         MauiProgram.Stop();
+        if (update) Updates.AtExit();
         Microsoft.UI.Xaml.Application.Current.Exit();
     }
 
@@ -212,7 +216,7 @@ static class Desktop
         if (_exiting) return;
         SavePlacement();
         MauiProgram.SaveNow();
-        OnUi(Exit); // for an installer that closes the app and waits for its end
+        OnUi(() => Exit(update: false)); // for an installer that closes the app and waits for its end. Windows would also stop a setup program that starts now.
     }
 
     public static void SetTrayTip(string tip) { _tip = tip; OnUi(() => _tray?.SetTip(tip)); }
@@ -220,7 +224,7 @@ static class Desktop
     /// <summary>What a second start asks for.</summary>
     static void Run(StartCommand c)
     {
-        if (c.Action == StartAction.Exit) Exit();
+        if (c.Action == StartAction.Exit) Exit(update: false); // a script wants to replace the files, or the app is being removed
         else if (c.Action == StartAction.Hide) Hide();
         else if (c.Action == StartAction.Show || c.Route is not null) Show(c.Route);
         // "--tray" asks for an app in the notification area, and it runs already.

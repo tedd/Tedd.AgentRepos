@@ -54,14 +54,15 @@
       </Grid>
     </Grid>
     <BoxView Color="{DynamicResource Line}" WidthRequest="1" HorizontalOptions="End" />
-    <Grid Grid.Column="1" RowDefinitions="Auto,*">
-      <Border x:Name="SettingsNote" StyleClass="Note,NoteWarning" Margin="24,8,24,0" IsVisible="False" AutomationId="settings-problem">
+    <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*">
+      <p:UpdateNote x:Name="UpdateNote" Margin="24,8,24,0" />
+      <Border x:Name="SettingsNote" Grid.Row="1" StyleClass="Note,NoteWarning" Margin="24,8,24,0" IsVisible="False" AutomationId="settings-problem">
         <Grid ColumnDefinitions="16,*" ColumnSpacing="9">
           <a:Icon Name="warning" Color="{DynamicResource Warning}" VerticalOptions="Start" Margin="0,1,0,0" />
           <a:SelectableLabel x:Name="SettingsProblem" Grid.Column="1" />
         </Grid>
       </Border>
-      <Grid x:Name="Host" Grid.Row="1" AutomationId="page" />
+      <Grid x:Name="Host" Grid.Row="2" AutomationId="page" />
     </Grid>
 
     <Grid x:Name="Overlay" Grid.ColumnSpan="2" IsVisible="False" AutomationId="overlay">

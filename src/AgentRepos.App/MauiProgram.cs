@@ -34,6 +34,7 @@ public static class MauiProgram
         {
             Ui = new UiState(engine);
             engine.Start();
+            Updates.Start(engine.Settings);
         }
         AppLog.Info("start", "Version " + typeof(MauiProgram).Assembly.GetName().Version?.ToString(3) + ", data in " + AppFolders.Data);
         return builder.Build();

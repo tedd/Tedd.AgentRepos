@@ -1,0 +1,18 @@
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:a="clr-namespace:AgentRepos.App.Controls"
+             x:Class="AgentRepos.App.Pages.UpdateNote"
+             IsVisible="False">
+  <Border StyleClass="Note" AutomationId="update">
+    <Grid ColumnDefinitions="16,*" ColumnSpacing="9">
+      <a:Icon x:Name="Picture" Name="info" Color="{DynamicResource Accent}" VerticalOptions="Start" Margin="0,7,0,0" />
+      <a:Flow Grid.Column="1" Spacing="8" LineSpacing="6">
+        <Label x:Name="Words" VerticalOptions="Center" Margin="0,0,8,0" AutomationId="update-text" />
+        <a:IconButton x:Name="Now" Text="Update now" Kind="Primary" Clicked="OnNow" AutomationId="update-now" ToolTipProperties.Text="AgentRepos closes, updates itself and opens again." />
+        <a:IconButton x:Name="Later" Text="Update when the app ends" Clicked="OnLater" AutomationId="update-later" />
+        <a:IconButton x:Name="Never" Text="Skip this version" Clicked="OnSkip" AutomationId="update-skip" ToolTipProperties.Text="AgentRepos asks again when there is a later version." />
+        <a:IconButton Text="What is new" Kind="Link" Clicked="OnNews" AutomationId="update-news" />
+      </a:Flow>
+    </Grid>
+  </Border>
+</ContentView>

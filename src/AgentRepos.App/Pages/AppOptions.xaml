@@ -24,7 +24,7 @@
         <VerticalStackLayout>
           <VerticalStackLayout x:Name="AgentList" BindableLayout.ItemTemplate="{StaticResource AgentSetLine}" />
           <Label Text="The app does not read the files of an agent that is off, and hides its chats. Branches and worktrees keep the icon of the agent that made them." StyleClass="Dim" Margin="0,8,0,0" />
-          <Label Text="AgentRepos only reads the files of the agents. It does not read passwords or keys and sends nothing to a server." StyleClass="Dim" Margin="0,8,0,0" />
+          <Label Text="AgentRepos only reads the files of the agents. It does not read passwords or keys and sends none of your data to a server." StyleClass="Dim" Margin="0,8,0,0" />
         </VerticalStackLayout>
       </Border>
 
@@ -56,6 +56,8 @@
           <a:Check x:Name="StartWithWindows" Text="Start with Windows" Toggled="OnStartWithWindows" AutomationId="start-with-windows" />
           <Label x:Name="StartIsOff" Text="Switched off in Windows: Settings, Apps, Startup" StyleClass="Dim" Margin="28,-10,0,0" />
           <Label x:Name="NoStart" Text="Not possible for this copy of the app" StyleClass="Dim" Margin="28,-10,0,0" />
+          <a:Check x:Name="LookForUpdates" Text="Ask GitHub once a day for a new version of AgentRepos" Toggled="OnLookForUpdates" AutomationId="look-for-updates" />
+          <Label x:Name="NoUpdates" Text="Only for a copy that was installed with the setup program" StyleClass="Dim" Margin="28,-10,0,0" />
         </VerticalStackLayout>
       </Border>
 
@@ -69,8 +71,9 @@
           <Label Grid.Row="2" Text="Data folder" StyleClass="Dim" VerticalOptions="Center" />
           <a:SelectableLabel x:Name="Folder" Grid.Row="2" Grid.Column="1" StyleClass="Mono" LineBreakMode="CharacterWrap" VerticalOptions="Center" />
           <a:IconButton Grid.Row="2" Grid.Column="2" Text="Open" Icon="folder" Clicked="OnFolder" VerticalOptions="Center" />
-          <Label Grid.Row="3" Text="Version" StyleClass="Dim" />
-          <a:SelectableLabel x:Name="Version" Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="2" />
+          <Label Grid.Row="3" Text="Version" StyleClass="Dim" VerticalOptions="Center" />
+          <a:SelectableLabel x:Name="Version" Grid.Row="3" Grid.Column="1" VerticalOptions="Center" AutomationId="version" />
+          <a:IconButton x:Name="Look" Grid.Row="3" Grid.Column="2" Text="Look for a new version" Icon="refresh" Clicked="OnLook" VerticalOptions="Center" AutomationId="look-now" />
         </Grid>
       </Border>
     </VerticalStackLayout>

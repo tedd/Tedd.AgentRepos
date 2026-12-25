@@ -22,6 +22,7 @@ public partial class AppOptions : ContentView
 
     static TrackerEngine Engine => MauiProgram.Engine!;
     static AppSettings S => Engine.Settings.Current;
+    static string AppVersion => typeof(MauiProgram).Assembly.GetName().Version!.ToString(3);
 
     readonly LineList _agents = [];
     readonly List<(int Hours, string Text)> _idle = [(4, "4 hours"), (12, "12 hours"), (24, "1 day"), (72, "3 days"), (168, "1 week")];
@@ -41,7 +42,9 @@ public partial class AppOptions : ContentView
         Idle.ItemsSource = _idle.ConvertAll(i => i.Text);
         Theme.ItemsSource = Array.ConvertAll(Themes, t => t.Text);
         Folder.Text = AppFolders.Data;
-        Version.Text = typeof(MauiProgram).Assembly.GetName().Version?.ToString(3);
+        Version.Text = AppVersion;
+        LookForUpdates.IsEnabled = Look.IsVisible = Updates.Updater is not null;
+        NoUpdates.IsVisible = Updates.Updater is null;
         StartWithWindows.IsEnabled = Desktop.CanStartWithWindows;
         NoStart.IsVisible = !Desktop.CanStartWithWindows;
     }
@@ -68,6 +71,7 @@ public partial class AppOptions : ContentView
         Theme.SelectedIndex = Array.FindIndex(Themes, t => t.Key == S.Theme);
         CloseToTray.IsChecked = S.CloseToTray;
         StartWithWindows.IsChecked = S.StartWithWindows;
+        LookForUpdates.IsChecked = S.LookForUpdates;
         StartIsOff.IsVisible = S.StartWithWindows && Desktop.CanStartWithWindows && Desktop.IsAutostartOffInWindows;
 
         var volumes = Engine.MonitorStatus;
@@ -101,6 +105,18 @@ public partial class AppOptions : ContentView
     void OnNotify(object? sender, bool on) => Change(s => s with { Notifications = s.Notifications with { Enabled = on } });
     void OnCloseToTray(object? sender, bool on) => Change(s => s with { CloseToTray = on });
     void OnStartWithWindows(object? sender, bool on) => Change(s => s with { StartWithWindows = on });
+    void OnLookForUpdates(object? sender, bool on) => Change(s => s with { LookForUpdates = on });
+
+    /// <summary>A newer version shows the question at the top of the window.</summary>
+    async void OnLook(object? sender, EventArgs e)
+    {
+        Look.IsEnabled = false;
+        Version.Text = AppVersion + ". Asking GitHub…";
+        try { Version.Text = AppVersion + (await Updates.Updater!.LookAsync(byUser: true) is { } r ? $". Version {r.Version} is available." : ". This is the newest version."); }
+        catch (Exception ex) { AppLog.Warn("update", ex.Message); Version.Text = AppVersion + ". GitHub did not answer: " + ex.Message; }
+        Look.IsEnabled = true;
+    }
+
     static void OnTest(object? sender, EventArgs e) => Toasts.Show("AgentRepos", "This is a test.", null, "activity", "test");
     static void OnFolder(object? sender, EventArgs e) => _ = MauiProgram.Ui!.OpenPathAsync(AppFolders.Data);
 

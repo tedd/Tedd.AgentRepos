@@ -95,7 +95,7 @@ public partial class MainPage : ContentPage
         _wide = wide;
         Root.ColumnDefinitions[0].Width = wide ? 236 : 52;
         RepoTitle.IsVisible = RepoList.IsVisible = wide;
-        SettingsNote.Margin = wide ? new(24, 8, 24, 0) : new(16, 8, 16, 0);
+        UpdateNote.Margin = SettingsNote.Margin = wide ? new(24, 8, 24, 0) : new(16, 8, 16, 0);
         ReadSide();
     }
 

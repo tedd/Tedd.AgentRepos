@@ -1,7 +1,7 @@
 # Drives the window of the app with UI Automation and takes pictures. It moves no mouse and sends no keys, so the user can go on with their work.
 # Steps come as JSON from a file. Each step has one action; "id" is an AutomationId, "name" is a text that the element contains:
-#   {"wait":500} {"shot":"file.png"} {"size":[1500,980]} {"click":{"id":"nav-todo"}} {"click":{"name":"Settings","type":"Button","nth":0}}
-#   {"set":{"id":"search"},"value":"text"} {"pick":{"id":"repo"},"value":"Acme.Api"} {"find":{"name":"files"}} {"text":{"id":"foot"}} {"tree":{"id":"page"},"depth":6} {"scroll":{"id":"list"},"to":50}
+#   {"close":true} {"wait":500} {"shot":"file.png"} {"size":[1500,980]} {"click":{"id":"nav-todo"}} {"click":{"name":"Settings","type":"Button","nth":0}}
+#   {"set":{"id":"search"},"value":"text"} {"pick":{"id":"repo"},"value":"Tedd.TUI"} {"find":{"name":"files"}} {"text":{"id":"foot"}} {"tree":{"id":"page"},"depth":6} {"scroll":{"id":"list"},"to":50}
 # -Here: for a window on the desktop of the user.
 param([Parameter(Mandatory)][int]$ProcId, [Parameter(Mandatory)][string]$Steps, [switch]$Here)
 $ErrorActionPreference = 'Stop'
@@ -42,7 +42,7 @@ function Find($q) {
   $cond = if ($c.Count -eq 0) { $all } elseif ($c.Count -eq 1) { $c[0] } else { [System.Windows.Automation.AndCondition]::new($c.ToArray()) }
   $from = if ($q.in) { Find $q.in } else { $root }
   if ($null -eq $from) { return $null }
-  $hits = @($from.FindAll('Descendants', $cond) | Where-Object { -not $q.name -or $_.Current.Name.Contains([string]$q.name) })
+  $hits = @($from.FindAll('Descendants', $cond) | Where-Object { -not $q.name -or "$($_.Current.Name)".Contains([string]$q.name) })
   $nth = if ($q.nth) { $q.nth } else { 0 }
   if ($hits.Count -gt $nth) { $hits[$nth] } else { $null }
 }
@@ -66,6 +66,7 @@ foreach ($s in (Get-Content -Raw $Steps | ConvertFrom-Json)) {
   try {
     if ($s.wait) { Start-Sleep -Milliseconds $s.wait }
     elseif ($s.window) { (Pattern $root ([System.Windows.Automation.WindowPattern])).SetWindowVisualState([System.Windows.Automation.WindowVisualState]::($s.window)); Start-Sleep -Milliseconds 1200; "window $($s.window)" }
+    elseif ($s.close) { (Pattern $root ([System.Windows.Automation.WindowPattern])).Close(); 'close' }
     elseif ($s.size) { $k = [Win]::GetDpiForWindow($h) / 96; [void][Win]::SetWindowPos($h, 0, 0, 0, [int]($s.size[0] * $k), [int]($s.size[1] * $k), 0x416); Start-Sleep -Milliseconds 400 # 0x400: else the window makes itself smaller than the display
       $r = New-Object Win+RECT; [void][Win]::GetWindowRect($h, [ref]$r); $got = @([int](($r.R - $r.L) / $k), [int](($r.B - $r.T) / $k)); if ([Math]::Abs($got[0] - $s.size[0]) + [Math]::Abs($got[1] - $s.size[1]) -gt 4) { "The size is $($got -join 'x')" } }
     elseif ($s.click) { "click $($s.click | ConvertTo-Json -Compress): $(Press (Need $s.click))"; Start-Sleep -Milliseconds 250 }

@@ -16,6 +16,10 @@ public sealed record AppSettings
     public bool StartWithWindows { get; init; }
     /// <summary>Work without a change for this time is "idle" and moves to the warning list.</summary>
     public int IdleHours { get; init; } = 24;
+    /// <summary>Ask GitHub once a day for the newest version of the app.</summary>
+    public bool LookForUpdates { get; init; } = true;
+    /// <summary>The user does not want this version of the app. A later one is told again.</summary>
+    public string? SkippedVersion { get; init; }
 
     public bool IsTracked(string agent) => !Agents.TryGetValue(agent, out var on) || on;
 }

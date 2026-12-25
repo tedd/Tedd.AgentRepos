@@ -1,0 +1,98 @@
+name: Release
+
+# A push to "deploy" builds the setup program and publishes it as a GitHub release. The app finds its updates there.
+on:
+  push:
+    branches: [deploy]
+    paths-ignore: ["site/**", "docs/**", "**/*.md", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/deploy'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The version in Directory.Build.props, or the newest release plus one patch when that is higher.
+      - name: Find the version
+        id: version
+        shell: pwsh
+        run: |
+          $version = [version]([xml](Get-Content Directory.Build.props -Raw)).SelectSingleNode('//Version').InnerText
+          $refs = git ls-remote --tags --refs origin
+          if ($LASTEXITCODE) { throw 'The tags cannot be read.' }
+          $latest = $refs | ForEach-Object { if ($_ -match 'refs/tags/v(\d+\.\d+\.\d+)$') { [version]$Matches[1] } } | Sort-Object | Select-Object -Last 1
+          if ($latest) {
+            $next = [version]::new($latest.Major, $latest.Minor, $latest.Build + 1)
+            if ($next -gt $version) { $version = $next }
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "Version $version"
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Install the MAUI workload
+        run: dotnet workload install maui-windows
+
+      - name: Test
+        run: dotnet run --project src/AgentRepos.Tests -c Release
+
+      - name: Build the setup program
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./scripts/Publish.ps1 -Version $env:VERSION
+
+      - name: Install, start and uninstall
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          AGENTREPOS_DEMO: "1"
+          AGENTREPOS_NO_TOAST: "1"
+          AGENTREPOS_DATA: ${{ runner.temp }}/data
+        run: ./scripts/Test-Setup.ps1 -Setup artifacts/dist/AgentRepos-Setup-win-x64.exe -Version $env:VERSION -Dir "$env:RUNNER_TEMP/app"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: setup
+          path: artifacts/dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: setup
+          path: dist
+
+      - name: Check the checksum
+        working-directory: dist
+        run: tr -d '\r' < AgentRepos-Setup-win-x64.exe.sha256 | sha256sum --check --strict
+
+      # gh uploads the files to a draft and publishes it after that, so no app sees a release without files.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.build.outputs.version }}
+        run: >-
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+          --title "AgentRepos $TAG" --generate-notes --latest

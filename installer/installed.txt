@@ -1,0 +1,2 @@
+This copy of AgentRepos was installed with its setup program.
+The app uses this file to know that it can update itself.

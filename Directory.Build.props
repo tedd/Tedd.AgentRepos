@@ -8,6 +8,7 @@
     <Deterministic>true</Deterministic>
     <Company>Tedd</Company>
     <Product>AgentRepos</Product>
-    <Version>0.1.0</Version>
+    <!-- The lowest version of the next release. See .github/workflows/release.yml. -->
+    <Version>0.2.0</Version>
   </PropertyGroup>
 </Project>

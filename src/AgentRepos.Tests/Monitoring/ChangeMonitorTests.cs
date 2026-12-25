@@ -201,10 +201,15 @@ public sealed class ChangeMonitorTests : IDisposable
 
         File.AppendAllText(_dir["agent/sessions/2026/one.jsonl"], "2");
         var (_, both) = await m.TakeAsync();
-        Assert.Equal([_dir["agent/sessions/2026"]], both["x"].Folders); Assert.Equal([_dir["agent/sessions/2026"]], both["y"].Folders);
+        foreach (var id in (string[])["x", "y"])
+        {
+            Assert.Contains(_dir["agent/sessions/2026"], both[id].Folders);
+            // The file watcher can also tell that the folder itself changed, and then reports its parent.
+            if (!watcher) Assert.Single(both[id].Folders);
+        }
         Assert.False(both["x"].Full);
 
-        if (!watcher) // the file watcher also tells that "agent/sub" itself changed
+        if (!watcher) // as above: the watcher also tells that "agent/sub" itself changed
         {
             _dir.Write("agent/sub/y.json", "1");
             Assert.Equal("", await Folders("x"));

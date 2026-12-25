@@ -49,6 +49,13 @@ jobs:
       - name: Install the MAUI workload
         run: dotnet workload install maui-windows
 
+      # Usual Windows drives have a change journal. The work drive of the runner has none, and the tests of the monitor need it.
+      - name: Switch the change journal on
+        shell: pwsh
+        run: |
+          fsutil usn createjournal m=33554432 a=4194304 $env:GITHUB_WORKSPACE.Substring(0, 2)
+          if ($LASTEXITCODE) { throw 'The change journal cannot be switched on.' }
+
       - name: Test
         run: dotnet run --project src/AgentRepos.Tests -c Release
 
